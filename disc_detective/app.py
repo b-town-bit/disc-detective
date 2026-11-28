@@ -1254,13 +1254,36 @@ class SplitButton(ttk.Frame):
 SCAN_DIVIDER = "---- scan of"
 
 
+class NotesFormatter(logging.Formatter):
+    """A case-notes line: no traceback (errors.log keeps it), its error's kind and message said instead,
+    and where the details are."""
+
+    def __init__(self):
+        super().__init__("%(asctime)s  %(levelname)-7s %(message)s", "%H:%M:%S")
+
+    def format(self, record):
+        line = self.formatMessage(_notes_record(record, self))
+        exc = record.exc_info[1] if record.exc_info else None
+        if exc is not None:
+            line += ": " + i18n.log("{error}: {detail} (details are in errors.log)", error=type(exc).__name__, detail=exc)
+        return line
+
+
+def _notes_record(record, fmt):
+    """The record's message and time filled in, as Formatter.format does, without its traceback."""
+    record.message = record.getMessage()
+    record.asctime = fmt.formatTime(record, fmt.datefmt)
+    return record
+
+
 class NotesHandler(logging.Handler):
-    """Copies the disc_detective log, DEBUG detail included, into the app (thread-safe: posted)."""
+    """Copies the disc_detective log, DEBUG detail included, into the app (thread-safe: posted).
+    No tracebacks: those are for errors.log (NotesFormatter)."""
 
     def __init__(self, app):
         super().__init__(logging.DEBUG)
         self.app = app
-        self.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s", "%H:%M:%S"))
+        self.setFormatter(NotesFormatter())
 
     def emit(self, record):
         try:

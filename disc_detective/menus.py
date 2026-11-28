@@ -4679,6 +4679,8 @@ class _Crawler:
         fits stays a suspect; more round trips rule out the rest, until one page's layout is left.
         Keeps trying while the page's buttons aren't on yet (intros); the one-way way (_find_one_way)
         is tried too, now and then, for a menu whose buttons don't lead back."""
+        if not candidates:                      # (no page to look for: no menu, not an error)
+            raise Lost(i18n.log("no menu page with buttons to choose from"))
         st = candidates[0]
         if len(candidates) == 1 and len(_state_buttons(self.pages, st)) == 1:
             return self._find_one_way(candidates)
@@ -5132,6 +5134,11 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
             log("  " + i18n.log("looking only among the {count} pages the disc's program reaches", count=len(states)))
     except Exception as e:                      # (a disc it can't read: VLC presses everything)
         log("  " + i18n.log("couldn't run the disc's program ({error}): pressing instead", error=e))
+    if not states:
+        # no page with a choice to make (Merlin: The Return: the disc's program reaches none with two
+        # buttons): no menu to stake out, said before VLC's opened, not an error
+        c.close()
+        raise Lost(i18n.log("no menu page with buttons to choose from"))
     c.menu_key = bool(began.get("menu_key"))
     if c.menu_key:
         log("  " + i18n.log("the disc plays its film by itself: pressing Menu to reach its menus"))

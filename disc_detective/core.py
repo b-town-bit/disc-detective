@@ -9505,17 +9505,22 @@ def main():
         discdb_build_index(args.build_discdb_index, os.path.abspath(args.index_out), args.commit, log=log)
         return
     try:
-        setup_logging()
+        logs = setup_logging()
     except OSError:
-        pass                                  # read-only home: run without log files
+        logs = None                           # read-only home: run without log files
     logger.info(i18n.log("disc-detective {version}: {arguments}", version=VERSION, arguments=" ".join(sys.argv[1:])))
     try:
         _main(args, ap)
     except SystemExit:
         raise
-    except Exception:
+    except Exception as exc:
+        # the traceback to errors.log; the terminal gets what went wrong and where the details are
         logger.exception(i18n.log("command failed"))
-        raise
+        said = ui("command failed: {error}: {detail}", error=type(exc).__name__, detail=exc)
+        if logs:
+            said += "\n" + ui("Details are in {path}", path=os.path.join(logs, "errors.log"))
+        print(said, file=sys.stderr)
+        sys.exit(1)
 
 
 def _main(args, ap):

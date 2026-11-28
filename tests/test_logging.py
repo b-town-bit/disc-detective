@@ -64,3 +64,41 @@ def test_command_line_writes_logs_in_the_home_folder(tmp_path, imdb_dir, isolate
     assert out.returncode == 0, out.stderr
     text = open(os.path.join(str(isolated), "logs", "disc_detective.log"), encoding="utf-8").read()
     assert "disc-detective " in text and "scan " in text
+
+
+def test_a_failed_command_says_what_went_wrong_without_a_traceback(tmp_path, monkeypatch, capsys):
+    # the terminal is the CLI's interface: the error and where its details are; the traceback in errors.log
+    real = core.setup_logging
+    d = str(tmp_path / "logs")
+    monkeypatch.setattr(core, "setup_logging", lambda: real(d))
+    monkeypatch.setattr(sys, "argv", ["disc-detective", "E:"])
+
+    def boom(args, ap):
+        raise IndexError("list index out of range")
+    monkeypatch.setattr(core, "_main", boom)
+    try:
+        with pytest.raises(SystemExit) as out:
+            core.main()
+        assert out.value.code == 1
+        said = capsys.readouterr().err
+        assert "IndexError: list index out of range" in said and "errors.log" in said and "Traceback" not in said
+        assert "Traceback" in read(d, "errors.log")
+    finally:
+        for h in list(core.logger.handlers):
+            core.logger.removeHandler(h)
+            h.close()
+
+
+def test_case_notes_name_an_error_without_its_traceback():
+    from disc_detective import app
+    try:
+        raise IndexError("list index out of range")
+    except IndexError:
+        record = core.logger.makeRecord(core.logger.name, logging.ERROR, __file__, 1, "reading the menus failed",
+                                        (), sys.exc_info())
+    line = app.NotesFormatter().format(record)
+    assert "Traceback" not in line and "\n" not in line
+    assert line.endswith("ERROR   reading the menus failed: IndexError: list index out of range "
+                         "(details are in errors.log)")
+    # the same record still gives errors.log its traceback
+    assert "Traceback" in logging.Formatter().format(record)

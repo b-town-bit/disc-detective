@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-27 12:08-0600\n"
+"POT-Creation-Date: 2026-11-28 09:59-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3946,6 +3946,16 @@ msgstr ""
 
 #: disc_detective/core.py
 msgid "print JSON instead of a report"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "command failed: {error}: {detail}"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "Details are in {path}"
 msgstr ""
 
 #: disc_detective/core.py
