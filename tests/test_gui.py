@@ -313,6 +313,18 @@ def test_title_is_clean_and_details_go_underneath():
     tv = {"content_hash": "0" * 32, "kind": "tv", "match": {"name": "Psych", "year": 2006, "kind": "tv",
                                                           "season": 1, "disc": 2}}
     assert dd_app.display_title(tv) == "Psych (2006)  ·  Season 1, Disc 2"
+    # (a show of only one season: no season said, a disc number still; its episodes' source, not the season's why)
+    one = {"content_hash": "0" * 32, "kind": "tv", "match": {"name": "Merlin", "year": 1998, "kind": "tv",
+                                                           "season": 1, "disc": None, "seasons": 1},
+           "episode_guess": {"source": "TVmaze aired order", "guess": ["S01E01 Part 1", "S01E02 Part 2"],
+                             "note": "season 1: the show has only one season; TVmaze aired order, named in aired order"}}
+    assert dd_app.display_title(one) == "Merlin (1998)"
+    assert dict(dd_app.detail_rows(one))["Episodes"] == "TVmaze aired order, named in aired order"
+    assert dd_app.display_title(dict(one, match=dict(one["match"], disc=2))) == "Merlin (1998)  ·  Disc 2"
+    many = dict(one, match=dict(one["match"], seasons=5), episode_guess=dict(
+        one["episode_guess"], note="season 1: the only season out when the disc was mastered (2010-10); TVmaze aired order"))
+    assert dd_app.display_title(many) == "Merlin (1998)  ·  Season 1"
+    assert dict(dd_app.detail_rows(many))["Episodes"].startswith("season 1: the only season out")
     assert dd_app.display_title({"content_hash": "0" * 32, "best_guess": "Some Label (unconfirmed) | x"}) == "Some Label (unconfirmed)"
 
 
@@ -2757,6 +2769,16 @@ def test_each_labelled_film_rips_to_its_own_folder_and_edition():
                     "Title 2": "The Iron Giant (1999) {edition-Original Edition}.mkv"}
     rep["labels"]["Title 1"]["title"] = "The Iron Giant"
     assert dd_app.plan_rip(rep, dd_app.preview_titles(rep), False)[0]["dest"].endswith("/The Iron Giant (1999).mkv")
+
+
+def test_a_shows_long_episodes_are_no_second_film():
+    """Merlin (1998)'s two 91-minute parts were counted apart while the disc still looked like a film; the disc is
+    a show's, so no second film is looked for or reported ("a second feature we couldn't name")."""
+    film = {"kind": "movie", "name": "In the Navy", "score": 99, "imdb_id": "tt1"}
+    rep = {"format": "DVD", "status": "probable: ...", "films_apart": 2, "candidates": [film], "discdb": {"hit": None}}
+    assert dd_app.App.more_films(rep)
+    show = dict(rep, kind="tv", candidates=[dict(film, kind="tv", name="Merlin", imdb_id="tt0130414")])
+    assert not dd_app.App.more_films(show)
 
 
 def test_a_guess_for_a_disc_of_two_films_asks_the_menus(gui, monkeypatch):

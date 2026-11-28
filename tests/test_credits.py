@@ -1,5 +1,6 @@
 """The credits witness's reading rules (credits.py): years and certificate numbers off a film's cards, the close
 window, the number's pick, and the MPA numbers' table against a small IMDb index of its own."""
+import datetime
 import collections
 import json
 import sqlite3
@@ -810,3 +811,32 @@ def test_end_credits_on_still_cards_are_found():
     assert 918 <= start <= 922 and speed == 0.0
     s.still_kind = lambda t, a: "sparse"
     assert s.find_start() == (None, 0.0)
+
+
+def test_a_years_numerals_misread_are_voted_on():
+    """Cricket on the Hearth's MCMLXVII, its shadow doubling the letters: read MCMEXYII (no (c) beside it), MCMLXV,
+    MCMLLXV, MCMLXVIII. Each film year's numeral (written right) is compared with what was read letter by letter --
+    near in its letters, not its value; the years the most readings are near (the fewest letters off between equals)
+    are the scan's, several when they tie, none after the disc was made."""
+    assert credits.roman_year_token("MCMEXYII") == "MCMEXYII" and credits.roman_year_token("Mcmxciv") == "MCMXCIV"
+    assert credits.roman_year_token("MGM") is None and credits.roman_year_token("MILLER") is None
+    assert all(credits.roman(credits.to_roman(y)) == y for y in range(1900, credits.LATEST_YEAR + 1))
+    assert credits.LATEST_YEAR == datetime.date.today().year + 1               # (no year written in: next year's)
+    assert credits.numeral_slips("MCMLXVIII", "MCMLXVII") == 1 and credits.numeral_slips("MCMEXYII", "MCMLXVII") == 2
+    assert credits.numeral_slips("MCMXCI", "MCMXCIV") == 1                     # (a V lost: one letter, three years)
+    assert credits.numeral_slips("MCMXICV", "MCMXCIV") == 2                    # (a swapped pair: two letters, no rule)
+    assert credits.roman_readings("MCMXCIV")[1994] == 0 and credits.roman_readings("MCMEXYII")[1967] == 2
+    reads = ["MCMEXYII", "MCMLXV", "MCMLLXV", "MCMLXVIII"]
+    assert credits.roman_vote(reads) == {1966, 1967}                           # (three readings near each)
+    assert credits.roman_vote(["MCMXCIV"]) == {1994} and credits.roman_vote(["MCMXCIV", "MCMXCIV"]) == {1994}
+    assert credits.roman_vote(["MMXXV"]) == {2025} and 2025 not in credits.roman_vote(["MMXXV", "MMXXV"], latest=2010)
+    assert credits.roman_vote(["MCMEXYII"]) == set()                          # (alone: 13 years two letters off)
+    assert credits.roman_vote(["ZZZZ"]) == set()
+    assert credits.row_years("© MCMLXV 1965 Films", numerals=False) == {1965} and credits.row_years("© MCMLXVIII") == {1968}
+    s = credits.Scan.__new__(credits.Scan)
+    s.years, s.roman_reads, s._roman_set, s.latest_year = {}, [], set(), credits.LATEST_YEAR
+    frames = [{"rows": [{"text": t}]} for t in ("HEARNH MCMEXYII", "MCMLXV ©", "MCMLLXV Thomas/", "© MCMLXVIII")]
+    s.roman_years(frames[:2])
+    assert s.years == {1962: 1.0, 1967: 1.0}                                  # (MCMEXYII and MCMLXV: two as near)
+    s.roman_years(frames[2:])
+    assert s.years == {1966: 1.0, 1967: 1.0} and s._roman_set == {1966, 1967}  # (the earlier vote's replaced)

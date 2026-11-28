@@ -4020,6 +4020,51 @@ def imdb_season(con, cand, season, disc, n_eps, lengths=None, fmt=None, hints=No
     return info
 
 
+def credits_settled_type(args):
+    """The IMDb type of the title the disc's own credits named clearly (App._credits_seen's winner, not a
+    close list): "tvMiniSeries", "movie" ... -- or None."""
+    win = (getattr(args, "credits_answer", None) or {}).get("winner") or {}
+    return win.get("type") if win.get("imdb_id") else None
+
+
+def show_seasons(imdb_dir, imdb_id):
+    """How many seasons IMDb lists for a show (specials, season 0, not counted), or None unknown: 1 a show
+    with only one (Merlin 1998, The Cape), its season not worth showing."""
+    import sqlite3
+    path = os.path.join(imdb_dir or "", IMDB_DB)
+    if not str(imdb_id or "").startswith("tt") or not os.path.exists(path):
+        return None
+    con = sqlite3.connect(path)
+    try:
+        n = con.execute("SELECT COUNT(DISTINCT season) FROM episodes WHERE parent=? AND season > 0 AND episode > 0",
+                        (int(imdb_id[2:]),)).fetchone()[0]
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+    return n or None
+
+
+def show_season(con, n, name, rep, disc_no):
+    """The season a show's disc holds when its label doesn't say (FIREFLYUS_D1, SHERLOCK DISC 1):
+    the show only ever had one (a mini-series, or a show cancelled after one: Merlin 1998, The
+    Cape), or only one had aired when the disc was mastered, or another disc of the same set you
+    confirmed says which, or a disc number with no season (season 1). n: the show's IMDb number.
+    (season, why) or (None, None)."""
+    first_year = {r[0]: r[1] for r in con.execute(
+        "SELECT season, MIN(year) FROM episodes WHERE parent=? AND episode > 0 "
+        "GROUP BY season", (n,)) if r[0]}
+    season, why = season_from_dates(first_year, rep.get("mastered"))
+    if not why and rep.get("sibling_season") and rep.get("sibling_hint") and \
+            name_score(rep["sibling_hint"], name, False) >= 0.9:
+        season, why = rep["sibling_season"], "the season of another disc of this set"
+    if not why and disc_no and 1 in first_year:
+        # HOGANS_HEROES_D1: a disc number but no season. First-season sets
+        # often leave the season off (later ones say S2, S3...): assume 1
+        season, why = 1, "assumed: the label has a disc number but no season"
+    return season, why
+
+
 def season_from_dates(first_year, mastered):
     """The season a label-less disc must hold, from {season: year its first episode aired}:
     the only season there is, or the only one out by the mastering date. (None, None) if
@@ -6525,6 +6570,26 @@ def identify(root, args):
         facts["episode_minutes"] = round(sorted(t["duration"] for t in eps)[(len(eps) - 1) // 2] / 60)
         facts["episode_count"] = len(eps)
         rep["facts"] = facts
+    settled = credits_settled_type(args)
+    if settled and not anchor and not db["hit"] and not (lp or {}).get("bonus"):
+        # the title the disc's own credits named clearly says what the disc is, as your answer or
+        # TheDiscDB's would: Merlin's Apprentice (2006), IMDb's mini-series, its two 92-minute parts
+        # episodes, not a film's two cuts; the disc's titles must read that way too
+        if settled in IMDB_TV_TYPES and kind != "tv" and as_tv(titles):
+            kind = rep["kind"] = "tv"
+            number_episodes(titles)
+            eps = [t for t in titles if t["role"] == Role.EPISODE]
+            facts = {k: v for k, v in facts.items() if k != "feature_minutes"}
+            facts["episode_minutes"] = round(sorted(t["duration"] for t in eps)[(len(eps) - 1) // 2] / 60)
+            facts["episode_count"] = len(eps)
+            rep["facts"] = facts
+            rep["kind_by"] = "credits"
+        elif settled not in IMDB_TV_TYPES and kind == "tv" and as_movie(titles):
+            kind = rep["kind"] = "movie"
+            facts = movie_facts(titles, facts)
+            rep["facts"] = facts
+            eps = []
+            rep["kind_by"] = "credits"
     if (lp or {}).get("bonus"):
         bonus_disc_extras(titles)
         rep["extras_disc"] = True
@@ -6687,20 +6752,7 @@ def identify(root, args):
                             rep["candidates"] = (ini + [c for c in rep["candidates"] if c["imdb_id"] not in seen])[:5]
                     top = rep["candidates"][0] if rep["candidates"] else None
                     if top and top["kind"] == "tv" and not season and eps and top.get("_n"):
-                        # no season on the label (FIREFLYUS_D1, SHERLOCK DISC 1): the show only
-                        # ever had one, or only one had aired when the disc was mastered, or
-                        # another disc of the same set you confirmed says which
-                        first_year = {r[0]: r[1] for r in con.execute(
-                            "SELECT season, MIN(year) FROM episodes WHERE parent=? AND episode > 0 "
-                            "GROUP BY season", (top["_n"],)) if r[0]}
-                        season, why = season_from_dates(first_year, rep.get("mastered"))
-                        if not why and rep.get("sibling_season") and rep.get("sibling_hint") and \
-                                name_score(rep["sibling_hint"], top["name"], False) >= 0.9:
-                            season, why = rep["sibling_season"], "the season of another disc of this set"
-                        if not why and disc_no and 1 in first_year:
-                            # HOGANS_HEROES_D1: a disc number but no season. First-season sets
-                            # often leave the season off (later ones say S2, S3...): assume 1
-                            season, why = 1, "assumed: the label has a disc number but no season"
+                        season, why = show_season(con, top["_n"], top["name"], rep, disc_no)
                         if why:
                             rep["season_note"] = why
                             rep["label_parsed"] = lp = dict(lp or {}, season=season)
@@ -6735,6 +6787,21 @@ def identify(root, args):
             rep["candidates"] = list(merged.values())[:5]
             imdb_names(args, rep["candidates"])
             top = rep["candidates"][0] if rep["candidates"] else None
+            db_path = os.path.join(getattr(args, "imdb_dir", None) or "", IMDB_DB)
+            if top and top["kind"] == "tv" and not season and eps and str(top.get("imdb_id") or "").startswith("tt") \
+                    and os.path.exists(db_path):
+                # (the season looked for in IMDb was its top show's; TMDB's may be another: Merlin
+                #  (1998)'s two parts, one season, not BBC's Merlin of five)
+                import sqlite3
+                c2 = sqlite3.connect(db_path)
+                try:
+                    s2, why = show_season(c2, int(top["imdb_id"][2:]), top["name"], rep, disc_no)
+                finally:
+                    c2.close()
+                if why:
+                    season = s2
+                    rep["season_note"] = why
+                    rep["label_parsed"] = lp = dict(lp or {}, season=season)
             if top and top.get("source") == "TMDB" and top["kind"] == "tv" and season:
                 rep["episode_guess"] = tmdb_season_guess(key, top, season, disc_no, len(eps))
         except Exception as exc:
@@ -6900,6 +6967,7 @@ def identify(root, args):
                     "sure": is_probable(rep["candidates"]), "source": m.get("source"),
                     "season": season if m["kind"] == "tv" else None,   # 0: specials
                     "disc": disc_no if m["kind"] == "tv" else None,
+                    "seasons": show_seasons(getattr(args, "imdb_dir", None), m.get("imdb_id")) if m["kind"] == "tv" else None,
                     "films": len(m.get("items") or []) or None} if m else None
     if m and not_the_film(rep, titles, m):
         # the film's extras disc, named by you or TheDiscDB but not by its label (Speed Racer's
@@ -8148,7 +8216,13 @@ def set_truth(db_path, h, truth):
     logger.info(i18n.log("answer for {disc}: {truth}", disc=h[:8], truth=truth or i18n.log("(forgotten)")))
 
 
+SETTABLE_FIELDS = ("truth", "notes")   # (the discs table's columns set_field may write: a column name can't be a ? value)
+
+
 def set_field(con, prefix, field, value):
+    """One disc's (a fingerprint's prefix) truth or notes set (--set-truth, --set-notes)."""
+    if field not in SETTABLE_FIELDS:
+        raise ValueError("not a field that can be set: %r" % (field,))
     h = resolve_hash(con, prefix)
     with con:
         con.execute("UPDATE discs SET %s=? WHERE hash=?" % field, (value or None, h))

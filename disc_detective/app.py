@@ -3239,7 +3239,7 @@ class App:
             return False
         if rep.get("personal_hit") or (rep.get("discdb") or {}).get("hit"):
             return False
-        return not di.is_probable(rep.get("candidates")) or rep.get("kind") != "tv" and App.more_films(rep)
+        return not di.is_probable(rep.get("candidates")) or App.more_films(rep)
 
     def credits_vlc(self):
         """VLC's folder, for a DVD's frames (its decryption, the film's sectors scrambled), or None."""
@@ -3315,7 +3315,7 @@ class App:
                     say(i18n.log("{title}:", title=title["id"]))
                     try:
                         answers.append(credits.Scan(ix, certs, casts, log=say).scan(src, want=want, candidates=guesses,
-                                                                                    words=words))
+                                                                                    words=words, mastered=rep.get("mastered")))
                     finally:
                         src.close()
             finally:
@@ -3378,9 +3378,11 @@ class App:
     def more_films(rep):
         """A disc named as one film (not yours, not TheDiscDB's) whose feature-length titles are
         two films' worth of video or more: not cuts of it (they'd share their video), another film
-        too (Abbott and Costello's In the Navy and Hold That Ghost, 85.5 and 85.9 minutes)."""
+        too (Abbott and Costello's In the Navy and Hold That Ghost, 85.5 and 85.9 minutes). Never a
+        show's disc: its long titles are episodes (Merlin's two parts), counted apart before the scan
+        found it a show."""
         cands = rep.get("candidates") or []
-        return rep.get("films_apart", 0) >= 2 and not rep.get("personal_hit") and \
+        return rep.get("kind") != "tv" and rep.get("films_apart", 0) >= 2 and not rep.get("personal_hit") and \
             not (rep.get("discdb") or {}).get("hit") and not (cands and cands[0].get("kind") == "collection")
 
     def scan_done(self, rep, err, gone=False):
@@ -4495,6 +4497,9 @@ def display_title(rep):
         t = "%s (%s)" % (m["name"], m["year"]) if m.get("year") else m["name"]
         if m["kind"] == "tv" and m.get("season") == 0:
             t += "  ·  " + _("Specials")           # Plex's season 0 (a special on its own disc)
+        elif m["kind"] == "tv" and m.get("season") and m.get("seasons") == 1:
+            if m.get("disc"):                       # (a show of one season: its season goes without saying)
+                t += "  ·  " + _("Disc {disc}", disc=m["disc"])
         elif m["kind"] == "tv" and m.get("season"):
             t += "  ·  " + (_("Season {season}, Disc {disc}", season=m["season"], disc=m["disc"]) if m.get("disc")
                             else _("Season {season}", season=m["season"]))
@@ -4634,7 +4639,10 @@ def detail_rows(rep):
                                          title=po["picked"]))))
     g = rep.get("episode_guess") or {}
     if g.get("source"):        # where the episode names came from, and in which order
-        rows.append(("Episodes", g["note"].split(";")[0]))
+        parts = [p.strip() for p in g["note"].split(";")]
+        if len(parts) > 1 and parts[0].startswith("season ") and (rep.get("match") or {}).get("seasons") == 1:
+            parts = parts[1:]  # (a show of one season: where the names came from, as for any disc)
+        rows.append(("Episodes", parts[0]))
     elif g.get("note"):        # no season on the label: why the episodes aren't named
         rows.append(("Episodes", g["note"]))
     if rep.get("mastered"):

@@ -273,6 +273,22 @@ def test_season_from_the_shows_dates():
     assert core.season_from_dates({1: 2002}, None)[0] == 1                    # Firefly: only one season
 
 
+def test_a_show_of_one_season_is_season_one():
+    """Any show IMDb has one season of is season 1 with no season on the label -- a mini-series (Merlin,
+    1998: Part 1, Part 2) or a show cancelled after one (The Cape); a show of several, not without more."""
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    con.execute("CREATE TABLE episodes (parent, season, episode, id, title, runtime, year)")
+    con.executemany("INSERT INTO episodes VALUES (?,?,?,?,?,?,?)",
+                    [(130414, 1, 1, 1720519, "Part 1", 91, 1998), (130414, 1, 2, 1720520, "Part 2", 91, 1998)] +
+                    [(1611594, 1, e, 2000 + e, "Ep %d" % e, 43, 2011) for e in range(1, 11)] +
+                    [(1199099, s, 1, 3000 + s, "Ep", 45, 2007 + s) for s in range(1, 6)])
+    assert core.show_season(con, 130414, "Merlin", {"mastered": "2017-04"}, None) == \
+        (1, "the show has only one season")
+    assert core.show_season(con, 1611594, "The Cape", {}, None)[0] == 1
+    assert core.show_season(con, 1199099, "Merlin", {"mastered": "2017-04"}, None) == (None, None)   # BBC's, five
+
+
 def test_a_year_off_by_one_still_counts(imdb):
     """V for Vendetta is 2006 in TheDiscDB (its release) and 2005 on IMDb (its premiere): a strict
     year match made the same-titled 30-minute making-of from 2006 win over the film itself."""
@@ -587,3 +603,20 @@ def test_a_film_named_after_its_stars_is_weighed_by_the_rest(monkeypatch):
                "Title 2": ["ABBOTT COSTELLO MEET Invisible mAn"]}
     df = core.films_by_title(None, titles, phrases, {}, [], leads=lambda i: leads.get(i, set()))
     assert [i["name"] for i in df["items"]] == ["Comin' Round the Mountain", "Bud Abbott and Lou Costello Meet the Invisible Man"]
+
+
+def test_a_shows_seasons_are_counted(tmp_path):
+    """show_seasons: the seasons IMDb lists for a show, specials (season 0) not counted; None unknown."""
+    import sqlite3
+    con = sqlite3.connect(str(tmp_path / core.IMDB_DB))
+    con.execute("CREATE TABLE episodes (parent, season, episode, id, title, runtime, year)")
+    con.executemany("INSERT INTO episodes VALUES (?,?,?,?,?,?,?)",
+                    [(130414, 1, 1, 1, "Part 1", 91, 1998), (130414, 1, 2, 2, "Part 2", 91, 1998),
+                     (130414, 0, 1, 3, "Making of", 20, 1998)] +
+                    [(1199099, s, 1, 10 + s, "Ep", 45, 2007 + s) for s in range(1, 6)])
+    con.commit()
+    con.close()
+    assert core.show_seasons(str(tmp_path), "tt0130414") == 1
+    assert core.show_seasons(str(tmp_path), "tt1199099") == 5
+    assert core.show_seasons(str(tmp_path), "tt9999999") is None and core.show_seasons(str(tmp_path), None) is None
+    assert core.show_seasons(str(tmp_path / "nowhere"), "tt0130414") is None

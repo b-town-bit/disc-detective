@@ -631,3 +631,24 @@ def test_a_settle_loop_coming_round_again_keeps_classifys_own_names(monkeypatch)
                                 monkeypatch, blocks=[[0, 1], [2, 3]], owners={0: 1, 1: 1, 2: 2, 3: 2})
     assert asked == [None, {0: [0]}, {0: [0], 1: [2]}]
     assert names[1]["idx"] == [1] and names[2]["idx"] == [3] and len(textblocks.SETTLE_CYCLES) == 1
+
+
+def test_buttons_chop_up_a_line_and_a_colon_labels_the_buttons_after_it():
+    """Merlin's Apprentice's menu: "PART 1 PART 2" over "SUBTITLES: ON/OFF", each read as one line across two
+    buttons. The buttons cut the lines (the label too, left of the first button, and at the slash between ON and
+    OFF); the SUBTITLES line is the ON / OFF row's, not PART 2's or PART 1's; and "SUBTITLES:", in no button's box,
+    labels the buttons after it on its row."""
+    p = Page()
+    pad = lambda b: (b[0] - 3, b[1] - 3, b[2] + 3, b[3] + 3)
+    b1 = p.text((410, 355), "PART 1", size=20, line=False)
+    b2 = p.text((520, 355), "PART 2", size=20, line=False)
+    p.lines.append(("PART 1 PART 2", pad((b1[0], b1[1], b2[2], b2[3])), 0.98))
+    b3 = p.text((385, 392), "SUBTITLES:", size=20, line=False)
+    b4 = p.text((b3[2] + 10, 392), "ON", size=20, line=False)
+    b5 = p.text((b4[2] + 3, 392), "/", size=20, line=False)
+    b6 = p.text((b5[2] + 3, 392), "OFF", size=20, line=False)
+    p.lines.append(("SUBTITLES: ON/OFF", pad((b3[0], b3[1], b6[2], b6[3])), 0.99))
+    rects = {1: pad(b1), 2: pad(b2), 3: pad(b4), 4: pad(b6)}
+    assert p.names(rects) == {1: "PART 1", 2: "PART 2", 3: "SUBTITLES: ON", 4: "SUBTITLES: OFF"}
+    assert textblocks._words("SUBTITLES: ON/OFF") == ["SUBTITLES:", "ON", "/", "OFF"]
+    assert textblocks._joined(["ON", "/"]) == "ON" and textblocks._joined(["ON", "/", "OFF"]) == "ON/OFF"

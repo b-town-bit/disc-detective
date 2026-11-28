@@ -22,6 +22,8 @@ Built from the 2026-11 spike over a Plex library of 333 films: 311 right winners
 0 wrong winners."""
 import collections
 import ctypes
+import datetime
+import functools
 import json
 import math
 import os
@@ -955,19 +957,87 @@ def digits(tok):
     return tok.translate(DIGITS) if len(re.findall(r"\d", tok)) >= 2 else None
 
 
-def row_years(text):
-    """The film years a copyright row holds (look-alike letters as digits, Roman numerals of any case)."""
+LATEST_YEAR = datetime.date.today().year + 1   # (a film's year at the latest: next year's, a disc mastered ahead)
+ROMAN_TIED = 2            # (years a vote may leave tied: more, it settles nothing)
+ROMAN_SLIPS = 2           # (letters a misread numeral may be off by: MCMEXYII is MCMLXVII by two)
+ROMAN_YEAR = re.compile(r"(?<![A-Za-z0-9])(M[A-Za-z1|!]{3,10})(?![A-Za-z0-9])")
+
+
+def roman_year_token(tok):
+    """A token read as a film year's numeral, rightly or not: every year 1900-LATEST_YEAR starts MCM or MM (a G for the C,
+    an N for the second M at most) -- found with a (c) mark or without (its shadow read apart, Cricket on the
+    Hearth's "HEARNH MCMEXYII"). Upper case, l / 1 / | as I. None if it can't be one."""
+    t = tok.translate(str.maketrans({"l": "I", "1": "I", "|": "I", "!": "I"})).upper()
+    return t if re.match(r"M(CM|GM|CN|M)", t) and len(t) >= 4 else None
+
+
+def to_roman(n):
+    """n as a Roman numeral, written the standard way (1967: MCMLXVII)."""
+    out = ""
+    for v, r in ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                 (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= v:
+            out, n = out + r, n - v
+    return out
+
+
+def numeral_slips(read, real):
+    """How far a numeral as read is from a real one, by its letters, not its value (a bad read is off by what's
+    seen: a V lost from the end is one letter, however many years): letters changed, added or dropped, one each
+    (Levenshtein's distance; no swapped pair: OCR reads shapes in order -- of 39 slips in 225 title words read, 23
+    wrong letters, 8 extra, 8 missing, none swapped)."""
+    n, m = len(read), len(real)
+    d = [[i + j if not (i and j) else 0 for j in range(m + 1)] for i in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (read[i - 1] != real[j - 1]))
+    return d[n][m]
+
+
+@functools.lru_cache(maxsize=512)          # (a scan votes again each card: its readings kept, not redone)
+def roman_readings(tok, most=ROMAN_SLIPS):
+    """The years a numeral as read may be, fewest slips first: {year: slips}, each film year's numeral (1900 to
+    LATEST_YEAR, to_roman: written right) compared with the reading letter by letter (numeral_slips), `most` at
+    most."""
+    out = {}
+    for y in range(1900, LATEST_YEAR + 1):
+        k = numeral_slips(tok, to_roman(y))
+        if k <= most:
+            out[y] = k
+    return dict(sorted(out.items(), key=lambda x: (x[1], x[0])))
+
+
+def roman_vote(tokens, latest=None):
+    """The years a scan's numeral readings agree on (roman_year_token's, a frame's each once): the years the most of
+    them may be (roman_readings), the fewest slips in all between those -- several when they tie (Cricket on the
+    Hearth's MCMEXYII, MCMLXV, MCMLLXV, MCMLXVIII: 1966 or 1967, three readings each), the scan's ranking weighing
+    each film's year against them. None after `latest` (the disc made then: no film's year later). An empty set:
+    no reading near a year, or more than ROMAN_TIED years as near (MCMEXYII alone is 2 letters off 13 years)."""
+    reads = [{y: k for y, k in roman_readings(t).items() if not latest or y <= latest} for t in tokens]
+    reads = [r for r in reads if r]
+    if not reads:
+        return set()
+    years = {y for r in reads for y in r}
+    key = {y: (sum(1 for r in reads if y in r), -sum(r[y] for r in reads if y in r)) for y in years}
+    best = max(key.values())
+    tied = {y for y, k in key.items() if k == best}
+    return tied if len(tied) <= ROMAN_TIED else set()
+
+
+def row_years(text, numerals=True):
+    """The film years a copyright row holds (look-alike letters as digits, Roman numerals of any case; numerals=False:
+    digits only, its numerals voted on with the rest -- Scan.roman_years)."""
     out = set()
     for tok in re.findall(r"(?<![\w])[12IlL][\dOoIlLSsBZD]{3}(?![\w])", text):   # ("I997", "L999", "2OOO")
         d = tok.translate(DIGITS)
-        if d and d.isdigit() and 1900 <= int(d) <= 2035:
+        if d and d.isdigit() and 1900 <= int(d) <= LATEST_YEAR:
             out.add(int(d))
-    for tok in re.findall(r"(?<![A-Za-z0-9])[O0]?([MDCLXVImdclxvi][MDCLXVImdclxvi1]+)(?![A-Za-z0-9])", text):
+    for tok in re.findall(r"(?<![A-Za-z0-9])[O0]?([MDCLXVImdclxvi][MDCLXVImdclxvi1]+)(?![A-Za-z0-9])", text) if numerals else ():
         t = tok.replace("l", "I").replace("1", "I").upper()   # ("MCMXC11", "MMIli": I as 1 or l; "OMM": the (c) as O)
         if len(t) < 4 and not t.startswith("MM"):
             continue                                            # (a short one only if MM...: 2000-2003)
         v = roman(t)
-        if v and 1900 <= v <= 2035:
+        if v and 1900 <= v <= LATEST_YEAR:
             out.add(v)
     return out
 
@@ -1004,12 +1074,12 @@ def copyright_years(texts):
     for text in texts:
         low = text.lower()
         mark = "©" in text or "copyright" in low or re.search(r"\(c\)|all rights reserved", low)
-        for y in re.findall(r"(?<!\d)(19\d\d|20[0-3]\d)(?!\d)", text):
-            if mark:
+        for y in re.findall(r"(?<!\d)(19\d\d|20\d\d)(?!\d)", text):
+            if mark and int(y) <= LATEST_YEAR:
                 marked.add(int(y))
         for tok in re.findall(r"\b[MDCLXVI]{4,}\b", text):
             v = roman(tok)
-            if v and 1900 <= v <= 2035:
+            if v and 1900 <= v <= LATEST_YEAR:
                 (marked if mark else bare).add(v)
     if marked:
         return {max(marked): 1.0}
@@ -1023,7 +1093,7 @@ def nums_near(rows):
     for r in rows:
         for tok in re.findall(r"(?<![0-9A-Za-z])[0-9OoIlLSsBZD]{4,6}(?![0-9A-Za-z])", r):
             d = digits(tok)
-            if d and d.isdigit() and not (len(d) == 4 and 1900 <= int(d) <= 2035):
+            if d and d.isdigit() and not (len(d) == 4 and 1900 <= int(d) <= LATEST_YEAR):
                 out.append(str(int(d)))
     return out
 
@@ -1413,6 +1483,7 @@ class Scan:
         self.sparse, self.first_crawl, self.head, self.crawl_at = [], None, None, None
         self.cast, self.cast_pts, self.frames = collections.Counter(), {}, []
         self.stopped, self.decided, self.years, self._yr = None, None, {}, {}
+        self.roman_reads, self._roman_set = [], set()   # (the numerals read for years, a frame's each once; their year)
         self.why_of, self.tie_log, self.titles = {}, [], []
         self.cert = [None, None, []]
         self.walk_f = {}
@@ -1569,8 +1640,9 @@ class Scan:
     def _weigh(self, t, dur, base, people):
         title, year, typ, rt = self.ix.title(t)
         m = dur / 60
+        # (a TV movie's or special's IMDb runtime its broadcast slot, ads in: the file up to TV_SLOT_SHORT shorter)
         fits = rt and (abs(rt - m) <= 4 or typ in TV_SLOT_TYPES and m < rt <= m / (1 - TV_SLOT_SHORT))
-        w = base                                    # (a TV special's IMDb runtime its broadcast slot, ads in) * self.year_factor(t) * (0.5 if not fits and self.low_kind(typ, title) else 1.0)
+        w = base * self.year_factor(t) * (0.5 if not fits and self.low_kind(typ, title) else 1.0)
         w += self.year_points(year)
         if fits:
             w += 1.5
@@ -2307,8 +2379,9 @@ class Scan:
             rows = [x["text"] for fr in self.frames[n0:] for x in fr["rows"]]
             for row in rows:
                 if copyright_row(row):
-                    for y in row_years(row):
+                    for y in row_years(row, numerals=False):
                         self.years[y] = 1.0
+            self.roman_years(self.frames[n0:])
             got = nums_in(rows)
             if got:
                 nums += got
@@ -2337,6 +2410,24 @@ class Scan:
             win = [x for x in r if int(x[6][2:]) == self.decided][:1] or \
                 [(99.0, score[self.decided], title, year, typ, rt, "tt%07d" % self.decided)]
         return r, win, stop or ("the cap" if t > FRONT_CAP else "the opening's end")
+
+    def roman_years(self, frames):
+        """A film year's numerals read on these frames (roman_year_token: with a (c) mark or not), voted on with those
+        read before (roman_vote): its years the scan's, in place of the years voted before."""
+        for fr in frames:
+            toks = {t for r in fr["rows"] for m in ROMAN_YEAR.findall(r.get("text") or "")
+                    for t in [roman_year_token(m)] if t}
+            if toks:
+                self.roman_reads.append(toks)
+        reads = [t for toks in self.roman_reads for t in toks]
+        if not reads:
+            return
+        new = roman_vote(reads, getattr(self, "latest_year", None))
+        for y in self._roman_set - new:
+            self.years.pop(y, None)
+        for y in new:
+            self.years[y] = 1.0
+        self._roman_set = new
 
     def backed(self, x):
         """A film alone in the opening's window has enough to win: a number decided it, names read back it, or its
@@ -2590,7 +2681,7 @@ class Scan:
         out["any"] = out["card"] or out["crawl"] or heads > 0 or out["title"] or len(names) >= SEEN_NAMES
         return out
 
-    def scan(self, src, want="film", candidates=None, words=None):
+    def scan(self, src, want="film", candidates=None, words=None, mastered=None):
         """Identify a title by its credits: {"winner": a film or None, "window": [films], "by": "the MPA card" /
         "the end credits" / "the opening credits" / None, "number", "years", "why", "grabs", "seconds", "steps",
         "seen": what of its credits was seen at all (seen), "phrases": the opening's title words (title_phrases)}.
@@ -2601,11 +2692,14 @@ class Scan:
         like one of them boosts its film, the names to agree (title_matches); a short title (SHORT_FILM), or a
         likeliest guess older than OLD_FILM, has its opening read first, then its end credits, then its MPA card.
         words: the disc's own words (its label's, its menus'): a guess's name before its colon ("Wallace & Gromit:
-        A Close Shave") set aside when they or the opening show it (named_like)."""
+        A Close Shave") set aside when they or the opening show it (named_like). mastered: the disc's mastering date
+        ("2017-04"), no year a misread numeral may be after it."""
         t0 = time.time()
         self._reset(src)
         self.want = want
         self.candidates = [c for c in candidates or () if c.get("imdb_id") and c.get("name")]
+        m = re.match(r"(\d{4})", str(mastered or ""))     # (the disc's mastering date: no copyright year after it)
+        self.latest_year = min(LATEST_YEAR, int(m.group(1))) if m else LATEST_YEAR
         self.disc_words = frozenset(w for x in words or () for w in norm(x))
         steps = []
 

@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from disc_detective import core
 import fixtures
 
@@ -46,6 +48,8 @@ def test_your_library_remembers(tmp_path, imdb_dir):
     assert rep["recorded"] and rep["personal_hit"] is None
     con = core.library_open(args.db)
     core.set_field(con, rep["content_hash"][:8], "truth", "Gone in 60 Seconds (2000)")
+    with pytest.raises(ValueError):          # (a column name can't be bound: only truth and notes are written)
+        core.set_field(con, rep["content_hash"][:8], "truth=NULL, notes", "x")
     con.close()
     rep2, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True)
     assert rep2["status"] == "identified (your case files)"
@@ -494,3 +498,27 @@ def test_shared_files_alone_name_no_disc():
     assert "21" not in rep["status"] and rep["status"].startswith("unidentified")
     guess, why = core.best_guess(rep)
     assert guess is None or "21" not in guess
+
+
+def test_the_title_the_credits_name_says_what_the_disc_is(tmp_path, imdb_dir):
+    """Merlin's Apprentice (2006): two 92-minute parts read as a film's two cuts; its credits named IMDb's
+    mini-series, so the disc is a show's and the parts its episodes. And the other way: credits naming a film on
+    a disc shaped like episodes make it a film's. A close list settles nothing."""
+    f = lambda m: m * 60 * fixtures.T45
+    pls = {"00000.mpls": ([("00001", 0, 12 * fixtures.T45)], 1), "00001.mpls": ([("00011", 0, f(92))], 12),
+           "00002.mpls": ([("00012", 0, f(92) + 9000)], 12)}
+    disc = fixtures._bluray(str(tmp_path / "MERLINS_APPRENTICE"), pls, {"00001": 12, "00011": 92 * 60, "00012": 92 * 60 + 1})
+    rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True)
+    assert rep["kind"] == "movie"
+    show = {"winner": {"imdb_id": "tt0463826", "name": "Merlin's Apprentice", "year": 2006, "type": "tvMiniSeries"},
+            "by": "the end credits"}
+    rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True, credits_answer=show)
+    eps = sorted((t for t in rep["titles"] if t["role"] == "episode"), key=lambda t: t["episode_index"])
+    assert rep["kind"] == "tv" and rep["kind_by"] == "credits" and [t["id"] for t in eps] == ["00001.mpls", "00002.mpls"]
+    assert not rep.get("credits_cuts")
+    close = {"winner": None, "window": [show["winner"]], "by": None}
+    assert run(disc, tmp_path, imdb_dir=imdb_dir, offline=True, credits_answer=close)[0]["kind"] == "movie"
+    tv = fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED_S1_D1"))
+    film = {"winner": {"imdb_id": "tt0000001", "name": "A Film", "year": 2010, "type": "movie"}, "by": "the MPA card"}
+    rep, _ = run(tv, tmp_path, imdb_dir=imdb_dir, offline=True, credits_answer=film)
+    assert rep["kind"] == "movie" and rep["kind_by"] == "credits"

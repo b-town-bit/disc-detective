@@ -571,6 +571,7 @@ def test_a_discs_tmdb_id_is_found_from_its_imdb_id_and_kept(tmp_path, monkeypatc
     assert core.find_tmdb("tt0241527") == ("movie", 671)
     assert core.find_tmdb("tt0108778") == ("tv", 1668)
     assert core.find_tmdb("tt9999999") is None and core.find_tmdb("") is None
+    assert core.find_tmdb('tt1" } DELETE') is None and len(asked) == 3     # (not an IMDb id: nothing sent)
     assert all(u.startswith(core.WIKIDATA_SPARQL) for u in asked) and len(asked) == 3
     monkeypatch.setattr(core, "tmdb_get", lambda key, path, **kw: {"movie_results": [{"id": 671}]} if "0241527" in path else {})
     assert core.find_tmdb("tt0241527", key="k") == ("movie", 671) and core.find_tmdb("tt1", key="k") is None

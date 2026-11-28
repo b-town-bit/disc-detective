@@ -26,6 +26,7 @@ from PIL import Image
 
 from . import menus
 
+LABEL_LETTERS = 2.0         # letters' width: a line's ink this far left of the first button it crosses is a label
 SPLIT_LETTERS = 2.0         # letters' width: a gap this wide or wider inside a line splits it
 JOIN_BELOW = 1.0            # empty rows under a line, in line heights: fewer, the same text's next line
 INLINE = 0.5                # share of the shorter line's ink within the other's span: one above the other in line
@@ -418,7 +419,7 @@ def split_line(text, ik, cuts=None):
     ink gaps), else shared out by their letters against each part's ink width."""
     if cuts is None:
         cuts = [(x, w) for x, w in ik["gaps"] if w >= SPLIT_LETTERS * ik["letter"]]
-    words = text.split()
+    words = _words(text)
     if not cuts or len(words) < 2:
         return [(text, ik)]
     edges, x = [], ik["left"]
@@ -426,10 +427,10 @@ def split_line(text, ik, cuts=None):
         edges.append((x, gx - 1))
         x = gx + gw
     edges.append((x, ik["right"]))
-    part = lambda t, a, b: (" ".join(t), dict(ik, left=a, right=b, gaps=[g for g in ik["gaps"] if a <= g[0] <= b],
-                                                 split_from=text))
+    part = lambda t, a, b: (_joined(t), dict(ik, left=a, right=b, gaps=[g for g in ik["gaps"] if a <= g[0] <= b],
+                                                split_from=text))
     spaces = sorted(sorted(ik["gaps"], key=lambda g: -g[1])[:len(words) - 1])
-    if len(spaces) == len(words) - 1 and all(c in spaces for c in cuts):
+    if len(spaces) == len(words) - 1 and all(c in spaces for c in cuts) and "/" not in words:
         parts, k = [], 0
         for i, (a, b) in enumerate(edges):
             n = len(words) if i == len(edges) - 1 else spaces.index(cuts[i]) + 1
@@ -452,9 +453,24 @@ def split_line(text, ik, cuts=None):
                 if best is None or d < best:
                     best, n = d, j
             take, k = words[k:n], n
-        if take:
+        if [w for w in take if w != "/"]:
             parts.append(part(take, a, b))
     return parts if len(parts) > 1 else [(text, ik)]
+
+
+def _words(text):
+    """A line's words as split_line shares them out: at its spaces, and either side of a slash -- options written
+    "ON/OFF", each a button of its own."""
+    return [w for w in re.split(r"\s+|(/)", text) if w]
+
+
+def _joined(words):
+    """Words back into text, a slash with no spaces round it, none left at either end ("ON /" is ON)."""
+    while words and words[0] == "/":
+        words = words[1:]
+    while words and words[-1] == "/":
+        words = words[:-1]
+    return re.sub(r"\s*/\s*", "/", " ".join(words))
 
 
 def _rgb(image, box):
@@ -701,7 +717,7 @@ def box_cut(lines, rects):
     same, such lines in parts."""
     out = []
     for text, ik in lines:
-        if ik.get("split_from") or len(text.split()) < 2:
+        if ik.get("split_from") or len(_words(text)) < 2:
             out.append((text, ik))
             continue
         mid = (ik["top"] + ik["bottom"]) / 2
@@ -713,6 +729,14 @@ def box_cut(lines, rects):
             between = [g for g in ik["gaps"] if lo <= g[0] + g[1] / 2 <= hi]
             if between:
                 g = max(between, key=lambda g: g[1])
+                if g not in cuts:
+                    cuts.append(g)
+        if over and ik["left"] < over[0][0] - LABEL_LETTERS * ik["letter"]:
+            # (its ink well left of the first button it runs across: a label of its own -- Merlin's Apprentice's
+            # "SUBTITLES: ON/OFF", its ON and OFF the buttons; cut at the widest gap before that button)
+            before = [g for g in ik["gaps"] if g[0] + g[1] / 2 <= over[0][0] + ik["letter"]]
+            if before:
+                g = max(before, key=lambda g: g[1])
                 if g not in cuts:
                     cuts.append(g)
         out += split_line(text, ik, sorted(cuts)) if cuts else [(text, ik)]
@@ -1690,6 +1714,8 @@ def page_names(image, lines, rects, corners=None, boxes=None, reach=None, level=
     for n, idx in paired.items():       # (a button with no text in its box: its block, whole)
         names[n] = {"name": " ".join(measured[i][0] for i in idx), "lines": [measured[i] for i in idx], "idx": idx}
     inline_whole(measured, names)
+    row_owned(names, boxes)
+    labelled(measured, names, boxes)
     out = {}
     for n, v in names.items():
         got = Named()
@@ -1702,6 +1728,44 @@ def page_names(image, lines, rects, corners=None, boxes=None, reach=None, level=
         if got:
             out[n] = got
     return out
+
+
+def _level(ik, box):
+    """A line level with a button's box: its middle down within the box's top and bottom."""
+    return box[1] <= (ik["top"] + ik["bottom"]) / 2 <= box[3]
+
+
+def row_owned(names, boxes):
+    """The buttons' places chop the text up, the user's: a button's name keeps no line level with another button's
+    box and not with its own -- that's the other button's row (Merlin's Apprentice's "PART 1 / SUBTITLES:", the
+    SUBTITLES of the ON / OFF buttons' row under it). A button left with no lines keeps what it had."""
+    for n, v in names.items():
+        lines = v.get("lines") or []
+        if n not in boxes or not lines:
+            continue
+        keep = [(t, ik) for t, ik in lines
+                if _level(ik, boxes[n]) or not any(_level(ik, b) for m, b in boxes.items() if m != n)]
+        if keep and len(keep) < len(lines):
+            v["lines"] = keep
+            v["name"] = " ".join(t for t, _ in keep)
+            v.pop("idx", None)
+
+
+def labelled(measured, names, boxes):
+    """A label, the user's: a line ending in a colon, in no button's box and no button's name, names the buttons
+    after it on its row -- each its own name with the label before it (Merlin's Apprentice's "SUBTITLES:" and its
+    ON and OFF buttons: "SUBTITLES: ON", "SUBTITLES: OFF")."""
+    taken = {id(ik) for v in names.values() for _, ik in v.get("lines") or []}
+    inside = lambda ik, b: b[0] <= (ik["left"] + ik["right"]) / 2 <= b[2] and _level(ik, b)
+    for text, ik in measured:
+        if not text.rstrip().endswith(":") or id(ik) in taken or any(inside(ik, b) for b in boxes.values()):
+            continue
+        after = [n for n, b in boxes.items() if n in names and _level(ik, b) and b[0] >= ik["right"] - ik["letter"]]
+        for n in after:
+            v = names[n]
+            v["lines"] = [(text, ik)] + list(v.get("lines") or [])
+            v["name"] = " ".join(t for t, _ in v["lines"])
+            v.pop("idx", None)
 
 
 class Named(list):
