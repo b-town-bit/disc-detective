@@ -5,6 +5,7 @@ import collections
 import json
 import sqlite3
 
+import fixtures
 import pytest
 
 from disc_detective import core, credits
@@ -294,7 +295,7 @@ def test_credits_asked_only_when_nothing_is_sure():
            "candidates": [_cand(1, "A", 62), _cand(2, "B", 58)]}
 
     def wanted(r, vlc="C:/VLC", **st):
-        s = Scan(st)
+        s = fixtures.settings_scan(st)
         s.credits_vlc = lambda: vlc
         return s.credits_wanted(r)
     assert wanted(rep)
@@ -389,7 +390,7 @@ def test_one_unlock_a_scan(monkeypatch):
     monkeypatch.setattr(hdmv_menus, "Disc", lambda root, aacs=None: opened.append(root) or object())
     from disc_detective import bdhdmv
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: None)
-    a = Scan({})
+    a = Scan()
     rep = {"path": "E:\\", "content_hash": "AAAA"}
     a.bd_open = {}
     first = a.bd_disc(rep)

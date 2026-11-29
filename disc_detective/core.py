@@ -7415,6 +7415,8 @@ def step(key):
     logger.info(i18n.log("step: {step}", step=i18n.log(plain)))
     if status_hook:
         status_hook(i18n.ui(story) + "\u2026")
+    else:
+        _job_said("status", text=i18n.ui(story) + "\u2026", key=key)
 
 
 def log(msg, tone="info"):
@@ -7423,8 +7425,14 @@ def log(msg, tone="info"):
     logger.info(i18n.for_log(msg))
     if status_hook:
         status_hook(i18n.for_ui(msg), tone)
-    else:
+    elif not _job_said("status", text=i18n.for_ui(msg), tone=tone):    # (a job's: its listeners show it)
         print(i18n.for_ui(msg), file=sys.stderr, flush=True)
+
+
+def _job_said(event, **data):
+    """An event for the job running here (jobs.emit), if one is: True if told."""
+    from . import jobs
+    return jobs.emit(event, **data)
 
 
 
@@ -9511,7 +9519,59 @@ def make_parser():
     ap.add_argument("--no-art", action="store_true", help=ui("don't look up a poster / box art"))
     ap.add_argument("--art-dir", help=ui("artwork cache (default: 'art' beside the library)"))
     ap.add_argument("--json", action="store_true", help=ui("print JSON instead of a report"))
+    ap.add_argument("--events", action="store_true",
+                    help=ui("print the scan's progress as JSON lines on stdout (\"api\": 1), its report in the last"))
+    ap.add_argument("--steps", type=_scan_steps, metavar="STEPS",
+                    help=ui("the scan's optional steps to run, comma-separated: menus (a look at a DVD's menus in VLC "
+                            "when nothing names the disc), detect (Detect titles), credits (its rating card and credits "
+                            "read when nothing names it for sure). Default: all. The disc's own files are always read"))
+    ap.add_argument("--skip", type=_scan_steps, default=(), metavar="STEPS", help=ui("optional steps to leave out"))
+    ap.add_argument("--detect-when", choices=("uncertain", "unknown"), default="uncertain",
+                    help=ui("Detect titles during a scan when the film isn't certain (default), or on every disc "
+                            "whose titles aren't known yet"))
+    ap.add_argument("--detect-formats", type=_disc_formats, default=("DVD", "Blu-ray"), metavar="FORMATS",
+                    help=ui("the formats Detect titles runs on during a scan, comma-separated: dvd, bluray (default both)"))
+    ap.add_argument("--every-title", action="store_true",
+                    help=ui("Detect titles reads menus for copies and Play Alls too (slower: a picture for every title)"))
+    ap.add_argument("--vlc", help=ui("VLC's folder (default: where it's installed)"))
     return ap
+
+
+SCAN_STEPS = ("menus", "detect", "credits")     # (a scan's steps that can be left out; identifying it always runs)
+
+
+def _scan_steps(text):
+    """--steps/--skip: a comma-separated list of SCAN_STEPS."""
+    got = tuple(w.strip().lower() for w in text.split(",") if w.strip())
+    bad = [w for w in got if w not in SCAN_STEPS]
+    if bad:
+        raise argparse.ArgumentTypeError(ui("no such step: {steps} (the steps: {known})", steps=", ".join(bad),
+                                            known=", ".join(SCAN_STEPS)))
+    return got
+
+
+def _disc_formats(text):
+    """--detect-formats: dvd, bluray."""
+    names = {"dvd": "DVD", "bluray": "Blu-ray", "blu-ray": "Blu-ray", "bd": "Blu-ray"}
+    got = tuple(w.strip().lower() for w in text.split(",") if w.strip())
+    bad = [w for w in got if w not in names]
+    if bad:
+        raise argparse.ArgumentTypeError(ui("no such format: {formats} (dvd, bluray)", formats=", ".join(bad)))
+    return tuple(dict.fromkeys(names[w] for w in got))
+
+
+def scan_steps(args):
+    """The optional steps a scan runs (args: the command line's): --steps (default all), less --skip."""
+    steps = getattr(args, "steps", None)
+    return set(SCAN_STEPS if steps is None else steps) - set(getattr(args, "skip", None) or ())
+
+
+def cli_args(argv):
+    """The command line's settings from its words (a front end's, the GUI's settings put as a command line: one way
+    in for every client)."""
+    args = make_parser().parse_args(list(argv))
+    args.db = os.path.abspath(args.db)
+    return args
 
 
 def default_args(**overrides):
@@ -9537,7 +9597,10 @@ def makemkv_old_log_store(h):
 
 def main():
     ap = make_parser()
-    args = ap.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] == ["scan"]:          # (disc-detective scan E: ..., the same as disc-detective E: ...)
+        argv = argv[1:]
+    args = ap.parse_args(argv)
     if args.build_discdb_index:
         discdb_build_index(args.build_discdb_index, os.path.abspath(args.index_out), args.commit, log=log)
         return
@@ -9558,6 +9621,55 @@ def main():
             said += "\n" + ui("Details are in {path}", path=os.path.join(logs, "errors.log"))
         print(said, file=sys.stderr)
         sys.exit(1)
+
+
+CLI_API = 1          # (the shape of --json's and --events' output: jobs.API)
+# what a scan's end says to the shell: done 0, failed 1, bad arguments 2 (argparse's)
+EXIT_CODES = {"failed": 1, "stopped": 1, "disc-removed": 3, "drive-busy": 4, "cancelled": 130}
+
+
+def cli_scan(path, args):
+    """One disc scanned from the command line (scan.Scan, as a jobs.Job: the drive taken for it alone): its report
+    and its exit code (EXIT_CODES; 0 when done). --events: each event a JSON line on stdout, the report in the last;
+    otherwise the scan's lines on stderr, as ever. Ctrl+C calls it off (cancelled, 130); twice, it's left at once."""
+    from . import jobs
+    from . import scan as scan_mod
+
+    def work(job):
+        return scan_mod.Scan(args, events=job.emit, stop=job.stop).run(path, args)
+    job = jobs.Job("scan", work, drive=path)
+    if args.events:
+        job.on(lambda ev: print(json.dumps(ev, default=str), flush=True))
+    else:
+        job.on(_said_on_stderr)
+    job.start()
+    asked = False
+    while True:
+        try:
+            if job.wait(0.2):
+                break
+        except KeyboardInterrupt:
+            if asked:
+                print(ui("called off"), file=sys.stderr, flush=True)
+                return None, EXIT_CODES["cancelled"]
+            asked = True
+            print(ui("calling the scan off (Ctrl+C again to leave at once)..."), file=sys.stderr, flush=True)
+            job.cancel()
+    if job.error:
+        return None, EXIT_CODES.get(job.error["code"], 1)
+    return job.result, 0
+
+
+def _said_on_stderr(ev):
+    """A scan's events, for someone reading (no --events): its lines and notices on stderr, what stopped it."""
+    kind = ev.get("event")
+    if kind == "status" and not ev.get("key"):          # (core.log's lines, as the command line always showed them)
+        print(ev.get("text"), file=sys.stderr, flush=True)
+    elif kind == "notice":
+        words = {"unsupported": ui("Detect titles couldn't read this disc's menus (the log has why)")}
+        print(words.get(ev.get("what"), ev.get("what")), file=sys.stderr, flush=True)
+    elif kind == "error":
+        print(ui("the scan stopped: {error}", error=ev.get("message")), file=sys.stderr, flush=True)
 
 
 def _main(args, ap):
@@ -9633,18 +9745,23 @@ def _main(args, ap):
             args.tmp_out = tmp
             if args.corpus:
                 corpus_summary(args.library, args)
-            reports = []
+            reports, worst = [], 0
             for path in args.paths:
                 a = argparse.Namespace(**vars(args))
                 if len(args.paths) > 1 and args.out:
                     a.out = os.path.join(args.out, re.sub(r"[^\w.-]+", "_", path).strip("_") or "disc")
-                a.tmp_out = os.path.join(tmp, str(len(reports)))
-                rep = identify(path, a)
+                rep, code = cli_scan(path, a)
+                worst = worst or code
+                if rep is None:
+                    continue
                 reports.append(rep)
-                if not args.json:
+                if not (args.json or args.events):
                     print_report(rep)
-            if args.json and reports:
-                print(json.dumps(reports if len(reports) > 1 else reports[0], indent=2, default=str))
+            if args.json and reports and not args.events:
+                out = [dict(r, api=CLI_API) for r in reports]
+                print(json.dumps(out if len(out) > 1 else out[0], indent=2, default=str))
+            if worst:
+                sys.exit(worst)
         if not (args.paths or args.corpus or args.list or args.set_truth or args.set_notes
                 or args.import_samples or args.packet or args.to_submit or args.to_improve):
             ap.error(ui("give a disc path, or one of --list, --to-submit, --to-improve, --corpus, --set-truth, "
