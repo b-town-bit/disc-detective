@@ -56,12 +56,41 @@ def menu_video(cm, model, titles=()):
     return clips[0] if clips else None
 
 
-def video_still(disc, root, clip, log=print):
+def unreadable_menus(plan, title_for, log=print):
+    """The menu streams the disc itself wouldn't give (a crawl plan's "unreadable", hdmv-menus 0.1.5 on: a damaged or
+    dirty stretch, core.disc_read_error; not a clip missing): [{"file", "what": "menu", "error", "titles": those whose
+    menu it is, by the playlists naming it}] (Hitch's film's pop-up, 00039, a CRC error: 00034.mpls). Each told in
+    the log."""
+    from .core import disc_read_error
+    out = []
+    for u in plan.get("unreadable") or []:
+        if u.get("kind") != "read" or not disc_read_error(code=u.get("os_error")):
+            continue
+        tids = [t for t in (title_for(int(p)) for p in u.get("playlists") or [] if str(p).isdigit()) if t]
+        out.append({"file": "%s.m2ts" % u["clip"], "what": "menu", "error": u.get("error") or "", "titles": tids})
+        log(i18n.log("hdmv-menus: the disc wouldn't read {file}, the menu of {titles}: {error}", file=out[-1]["file"],
+                     titles=", ".join(tids) or "-", error=out[-1]["error"]))
+    return out
+
+
+def unreadable_clips(refused, titles):
+    """Clips the disc itself wouldn't give (video_still's refused: [(clip, error)]), as unreadable_menus has them, what
+    "video": the titles playing each one (their clip_list)."""
+    out = []
+    for clip, error in refused:
+        tids = [t["id"] for t in titles if clip in (t.get("clip_list") or t.get("clips") or "").split(",")]
+        out.append({"file": "%s.m2ts" % clip, "what": "video", "error": error, "titles": tids})
+    return out
+
+
+def video_still(disc, root, clip, log=print, refused=None):
     """A frame of a clip's video, as RGB (Pillow), for a menu page's photo; None if there's no way to one. The
     clip's first PHOTO_BYTES read off the disc as it's open already (hdmv-menus' read_clip: decrypted with the
     user's own library, as the menus were; nothing fetched or shipped), into a temporary file OpenCV decodes, and
     deleted at once; with a library too old for read_clip, the file itself, for an unencrypted copy (a decrypted
-    backup) only. PHOTO_AT seconds in, past a fade from black; later, if that's dark, as far as the bytes go."""
+    backup) only. PHOTO_AT seconds in, past a fade from black; later, if that's dark, as far as the bytes go.
+    refused: a list the disc's own refusal is added to (core.disc_read_error: a damaged or dirty stretch), as
+    (clip, error)."""
     import tempfile
     from PIL import Image, ImageStat
     try:
@@ -82,6 +111,9 @@ def video_still(disc, root, clip, log=print):
                 data += fh.read(PHOTO_BYTES - len(data))
     except (OSError, RuntimeError, ValueError) as exc:
         log(i18n.log("hdmv-menus: no still of clip {clip}: {error}", clip=clip, error=exc))
+        from .core import disc_read_error
+        if refused is not None and isinstance(exc, OSError) and disc_read_error(exc):
+            refused.append((clip, str(exc)))
         return None
     if not data:
         return None
@@ -264,7 +296,7 @@ def button_words(picture, read=None, selected=None, page=None, is_word=None):
     return tried[0][0], tried[0][1], list(dict.fromkeys(others))
 
 
-def page_headings(menu, page, buttons, drawn, lines):
+def page_headings(menu, page, buttons, drawn, lines, elsewhere=()):
     """A page's words that aren't its buttons', its heading line, whether it has several: (words, line,
     mixed), a DVD's way (menus.page_words), off its lines as it was read whole (lines: its own pixels, not
     read again). buttons: those the crawl kept (their names where they were read: "words"); a button not
@@ -272,7 +304,9 @@ def page_headings(menu, page, buttons, drawn, lines):
     line among the lines the kept buttons don't hold (decoration's box may hold it: Chuck's first-row name
     button, "EPISODES" in it); its words, those no button on it holds, the bar's tabs' too ("SPECIAL
     FEATURES": the library can't tell what they do, "ended"; left in, every episode on the page is a bonus
-    feature), its heading line always among them."""
+    feature), its heading line always among them. elsewhere: [(box, words)], the buttons read on the menu's other
+    pages: a button drawn here at one's place, never selected here, is that one (Hitch's Featurettes page, the
+    Special Features tab bar behind it), its words a button's, not a heading."""
     sx, sy = SIZE[0] / drawn.width, SIZE[1] / drawn.height
     by = {x["id"]: x for x in menu.buttons(page)}
     kept = {b["n"] for b in buttons}
@@ -282,6 +316,10 @@ def page_headings(menu, page, buttons, drawn, lines):
         boxes = name_boxes(menu.button_image(page, x), menu.button_image(page, x, "selected"), lines) if lines else []
         return [[a * sx, c * sy, e * sx, f * sy] for a, c, e, f in boxes]
     names = [b["text"] for b in buttons]
+    at = lambda r, o: abs((r[0] + r[2]) - (o[0] + o[2])) <= 8 and abs((r[1] + r[3]) - (o[1] + o[3])) <= 8
+    for x in menu.buttons(page):
+        r = _box(menu, page, x) if x["id"] not in kept else None
+        names += [t for o, t in elsewhere if r and t and at(r, o)]
     _, line, mixed = menus.page_words(drawn, menus.name_rects(buttons, unread), SIZE, names, lines=lines)
     rest = [{"n": x["id"], "rect": r} for x in menu.buttons(page) if x["id"] not in kept for r in [_box(menu, page, x)] if r]
     words = menus.page_words(drawn, [r for b in rest for r in (unread(b) or [b["rect"]])] + menus.name_rects(buttons, unread),
@@ -449,7 +487,7 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
     tell("setup")                       # (opening it: its files read, an encrypted disc unlocked)
     # (each step timed in the log, the user's: where a slow scan's time went -- Order of the Phoenix's opening)
     t_open = time.time()
-    if opener is not None:              # (opener: the scan's disc, unlocked once a scan -- App.bd_disc)
+    if opener is not None:              # (opener: the scan's disc, unlocked once a scan -- scan.Scan.bd_disc)
         disc = opener()
     else:
         disc = hdmv_menus.Disc(root, aacs=aacs)
@@ -470,6 +508,7 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
         return None
     lengths = {t["id"]: t.get("duration") for t in titles}
     title_for = lambda playlist: "%05d.mpls" % playlist if "%05d.mpls" % playlist in lengths else None
+    unreadable = unreadable_menus(plan, title_for, log)
     opening = _opening(plan["menus"], title_for)
     # (what plays while a menu shows, the first play let run, nothing pressed: a pop-up's film, the menu in
     # its own stream; Chamber of Secrets' 00023 under menu 00157)
@@ -664,12 +703,14 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
         video = {t["id"]: copies.get(t["id"], t["id"]) for t in titles}
         tries, videos = [], set()
         # (each title's buttons, the library's best first, by what they play as own_titles has it: Chuck's episode
-        # buttons, the Play All at each episode's start, each its episode's own title)
+        # buttons, the Play All at each episode's start, each its episode's own title). Not a button no one can get to,
+        # left out of the write-up (worth): Hitch's Featurettes page, its tab bar's GAG REEL drawn but never selected
+        # there, would name the title and so leave its own button on the Special Features page unread
         by_title = {}
         for t in plan["titles"]:
             for b in t["buttons"]:
                 key = (b["clip"], b["pid"], b["page"], b["button"])
-                if key[:2] not in loaded:
+                if key[:2] not in loaded or worth(loaded[key[:2]], key[2], key[3])[0] is None:
                     continue
                 o = loaded[key[:2]]["outcome"].get(key[2:]) or {}
                 pl = o["playlist"] if o.get("kind") == "play" and o.get("playlist") is not None else t["playlist"]
@@ -804,6 +845,10 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
                     entry["words"] = [round(v) for v in beside[key + (page["id"], b["id"])]]
                 if it[0] == "plays":
                     entry["plays"] = {"title": it[1], "chapter": (o.get("mark") or 0) + 1, "seconds": lengths[it[1]], "engine": True}
+                    # (the titles the disc goes on to after it, the button's: Hitch's PLAY MOVIE, 00010 then 00012, the film)
+                    then = [title_for(pl) for pl in m["then"].get((page["id"], b["id"])) or [] if title_for(pl)]
+                    if then:
+                        entry["plays"]["then"] = then
                     scenes = scenes or bool(o.get("mark"))
                 else:
                     entry["goes_to"] = {"page": it[1], "program": it[2] if len(it) > 2 else n_menu, "engine": True}
@@ -873,10 +918,12 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
         tell("photos")
         t_photos = time.time()
         log(i18n.log_n("hdmv-menus: capturing {n} still", "hdmv-menus: capturing {n} stills", len(under)))
+        refused = []
         for k in menu_of.values():
             clip = loaded[k]["under"]
             if clip is not None and clip not in stills:
-                stills[clip] = video_still(disc, root, clip, log)
+                stills[clip] = video_still(disc, root, clip, log, refused=refused)
+        unreadable += unreadable_clips(refused, titles)
         took = sum(v is not None for v in stills.values())
         seconds = time.time() - t_photos
         if took == len(stills):
@@ -889,6 +936,10 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
             log(i18n.log_n("hdmv-menus: captured {took} of {n} still in {seconds:.1f} s (an encrypted disc's need hdmv-menus "
                            "0.1.2 or later)", "hdmv-menus: captured {took} of {n} stills in {seconds:.1f} s (an encrypted "
                            "disc's need hdmv-menus 0.1.2 or later)", len(stills), took=took, seconds=seconds))
+    # (the buttons read on each menu's pages, where they are: a page's tab bar, its buttons' words)
+    read_at = {}
+    for p in pages:
+        read_at.setdefault((p["menu"], p["program"]), []).extend((p["page"], b["rect"], b["text"]) for b in p["buttons"])
     for p in pages:
         k = menu_of[(p["menu"], p["program"])]
         page = p.pop("_page")
@@ -913,7 +964,9 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
             _keep_page(loaded[k]["menu"], page, {x["id"] for x in own}, drawn, out_dir, p["image"])
         if p.pop("read"):               # (its heading: only where its buttons were read)
             lines = seen[k + (page["id"],)][1] if k + (page["id"],) in seen else None
-            p["heading"], p["heading_line"], p["mixed"] = page_headings(loaded[k]["menu"], page, p["buttons"], drawn, lines)
+            p["heading"], p["heading_line"], p["mixed"] = page_headings(
+                loaded[k]["menu"], page, p["buttons"], drawn, lines,
+                [(r, t) for n, r, t in read_at[(p["menu"], p["program"])] if n != page["id"]])
     log(i18n.log("hdmv-menus: {scope} crawl, {count} buttons read in {seconds:.0f} s", scope=scope, count=len(got), seconds=time.time() - started))
     if not any(b.get("plays") for p in pages for b in p["buttons"]):
         log(i18n.log("hdmv-menus: no button plays one of the scan's titles"))
@@ -925,7 +978,8 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
            "scan_play_alls": sorted(menus._play_alls_of(titles, str)), "under_menu": under_menu,
            # (every line of the pages read whole, and how sure: the disc's own words, menus.disc_words)
            "page_lines": {t: round(c, 3) for _, lines, _ in seen.values() for t, _, c in lines or []},
-           "suspects": sum(1 for p in pages for b in p["buttons"] if b.get("plays")), "watch": {}}
+           "suspects": sum(1 for p in pages for b in p["buttons"] if b.get("plays")), "watch": {},
+           **({"unreadable": unreadable} if unreadable else {})}
     # (a show's: its readings as a DVD's are (menus.tv_titles), Play Alls, ads, kinds and all: Chuck's
     # PLAY ALL plays its first episode's own playlist, which its own row names)
     out["tv"] = menus.tv_titles(out)

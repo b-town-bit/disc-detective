@@ -623,12 +623,12 @@ def test_a_blu_rays_episodes_become_labels_under_its_own_ids():
 
 def test_the_apps_own_labelling_takes_a_blu_rays_ids():
     pytest.importorskip("tkinter")
-    from disc_detective import app
+    from disc_detective import app, scan
     found = {"tv": True, "episodes": [{"title": "00018.m2ts", "season": 2, "episode": 10, "name": "Chuck Versus the DeLorean",
                                        "read": "10) Chuck Versus the DeLorean", "by": "name"}],
              "extras": [], "promos": [], "play_alls": [], "suspects": 6}
     rep = {"titles": [dict(t, role="episode", kind="tv") for t in TITLES], "kind": "tv", "format": "Blu-ray", "content_hash": "AB"}
-    assert app.menu_played(found) == {"00018.m2ts"} and app.menu_title_id(3) == "Title 3" and app.menu_title_id("3") == "Title 3"
+    assert scan.menu_played(found) == {"00018.m2ts"} and app.menu_title_id(3) == "Title 3" and app.menu_title_id("3") == "Title 3"
     assert app.detected_for(rep, found)["00018.m2ts"]["episode"] == 10
     assert app.films_by_menus(rep, found) is None
     assert app.suspect_report(found) == "The suspects named 1 episode"
@@ -767,15 +767,10 @@ def test_a_title_left_out_of_the_menus_reads_as_other_with_nothing_to_confirm():
     assert app.NOT_IN_MENUS == menus.NOT_IN_MENUS
 
 
-class Wanting:
-    """The app's say on when to ask a disc's menus, without its window."""
-    from disc_detective.app import App as _App
-    stakeout_in_scan, menus_wanted, scan_menus_mode, more_films, reads_without_vlc = (
-        _App.stakeout_in_scan, _App.menus_wanted, _App.scan_menus_mode, staticmethod(_App.more_films),
-        staticmethod(_App.reads_without_vlc))
-
-    def __init__(self, mode, on=True):
-        self.settings = {"menu_detect": on, "detect_in_scan": mode}
+def Wanting(mode, on=True):
+    """The scan's say on when to ask a disc's menus, as these settings have it."""
+    from disc_detective import scan
+    return scan.Scan({"menu_detect": on, "detect_in_scan": mode})
 
 
 def test_the_scan_only_crawls_a_dvd_as_the_setting_says():
@@ -821,58 +816,55 @@ def test_during_a_scan_goes_by_each_formats_own_switch(monkeypatch):
 
 def test_a_blu_rays_crawl_in_a_scan_feeds_the_search(monkeypatch):
     """The crawl's readings named and settled as a DVD's are: what it says changes the answer."""
-    from disc_detective import app
-    from disc_detective import bdhdmv
+    from disc_detective import bdhdmv, scan
     monkeypatch.setattr(bdhdmv, "available", lambda: True)            # (a Blu-ray's menus read from its files:
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd.so")  # the library, MakeMKV's to open it)
-    a = app.App.__new__(app.App)
-    a.settings = {"bluray_menus": True, "detect_in_scan": "unknown"}
-    a._before, a._stakeouts = None, {}
+    a = scan.Scan({"bluray_menus": True, "detect_in_scan": "unknown"})
     raw = {"tv": {"readings": []}, "pages": [], "found": {}}
-    a._menu_files = lambda rep: None
-    a._stakeout = lambda rep, vlc: raw
-    a._menus_witness = lambda drive, args, rep, staked=False: rep
-    a._name_titles = lambda got, rep: {"episodes": [], "settles": {"answer": "Show"}}
+    a.menu_files = lambda rep: None
+    a.stakeout = lambda rep, vlc: raw
+    a.menus_witness = lambda drive, args, rep, staked=False: rep
+    a.name_titles = lambda got, rep: {"episodes": [], "settles": {"answer": "Show"}}
     settled = []
-    a._settle_by_menus = lambda drive, args, rep, got: settled.append(got) or dict(rep, settled=True)
+    a.settle_by_menus = lambda drive, args, rep, got: settled.append(got) or dict(rep, settled=True)
     monkeypatch.setattr(menus, "find_vlc", lambda setting=None: "vlc")
     monkeypatch.setattr(menus, "feature_phrases", lambda *args: [])
     monkeypatch.setattr(core, "word_checker", lambda *args: None)
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "tv", "status": "unidentified",
            "candidates": []}
-    got = a._menus_seen("E:\\", types.SimpleNamespace(), dict(rep))
-    assert settled == [raw] and got["settled"] and got["staked_out"] and a._stakeouts["AB"] is raw
+    got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
+    assert settled == [raw] and got["settled"] and got["staked_out"] and a.stakeouts["AB"] is raw
     # the switch off: the scan as it was
     a.settings["bluray_menus"] = False
-    a._stakeouts, settled[:] = {}, []
-    a._stakeout = lambda rep, vlc: pytest.fail("no crawl with the switch off")
-    got = a._menus_seen("E:\\", types.SimpleNamespace(), dict(rep))
+    a.stakeouts.clear()
+    settled[:] = []
+    a.stakeout = lambda rep, vlc: pytest.fail("no crawl with the switch off")
+    got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
     assert not settled and "menu_raw" not in got
 
 
 def test_a_blu_rays_menu_files_are_part_of_any_scan_whatever_the_settings(monkeypatch):
     """Nothing played, nothing to wait for: better results for free, every setting off."""
-    from disc_detective import app
-    a = app.App.__new__(app.App)
-    a.settings, a._before, a._stakeouts = {}, None, {}
+    from disc_detective import scan
+    a = scan.Scan({})
     asked = []
-    a._menu_files = lambda rep: asked.append(rep) or {"tv": {"readings": []}}
-    a._menus_witness = lambda drive, args, rep, staked=False: rep
-    a._name_titles = lambda raw, rep: {"episodes": []}
-    a._settle_by_menus = lambda drive, args, rep, raw: rep
+    a.menu_files = lambda rep: asked.append(rep) or {"tv": {"readings": []}}
+    a.menus_witness = lambda drive, args, rep, staked=False: rep
+    a.name_titles = lambda raw, rep: {"episodes": []}
+    a.settle_by_menus = lambda drive, args, rep, raw: rep
     monkeypatch.setattr(menus, "feature_phrases", lambda *args: [])
     monkeypatch.setattr(core, "word_checker", lambda *args: None)
-    got = a._menus_seen("E:\\", types.SimpleNamespace(), {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie"})
+    got = a.menus("E:\\", types.SimpleNamespace(), {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie"})
     assert asked and got["menu_raw"] == {"tv": {"readings": []}} and got["menu_found"] == {"episodes": []}
     assert not got.get("staked_out")
     # Sony's menu project too
     read = []
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: read.append(root) or [])
-    app.App._bd_menus_seen(types.SimpleNamespace(settings={}), "E:\\", None, {"format": "Blu-ray", "kind": "movie"})
+    scan.Scan({}).bd_menus("E:\\", None, {"format": "Blu-ray", "kind": "movie"})
     assert read == ["E:\\"]
     # a saved sample or a DVD: no files to read
-    assert app.App._menu_files({"format": "Blu-ray", "path": "E:\\", "from_sample": True}) is None
-    assert app.App._menu_files({"format": "DVD", "path": "E:\\"}) is None
+    assert scan.Scan.menu_files({"format": "Blu-ray", "path": "E:\\", "from_sample": True}) is None
+    assert scan.Scan.menu_files({"format": "DVD", "path": "E:\\"}) is None
 
 
 def test_the_menu_files_say_which_disc_of_the_set(tmp_path):
@@ -884,88 +876,91 @@ def test_the_menu_files_say_which_disc_of_the_set(tmp_path):
 
 
 def test_the_disc_number_from_the_files_corrects_the_answer_but_not_yours():
-    from disc_detective.app import App
+    from disc_detective.scan import Scan
     got = {"season": 1, "picks": {0: {"by": "disc", "season": 1, "number": 1, "name": "Pilot"}}}
     match = {"name": "Show", "year": 2012, "imdb_id": "tt1", "season": 1, "disc": None}
-    assert "S1 D2" in App._tv_settles({"match": match}, [], got, None, 2)["answer"]
-    assert App._tv_settles({"match": dict(match, disc=2)}, [], got, None, 2) is None
-    assert App._tv_settles({"match": dict(match, disc=1), "personal_hit": True}, [], got, None, 2) is None
+    assert "S1 D2" in Scan.tv_settles({"match": match}, [], got, None, 2)["answer"]
+    assert Scan.tv_settles({"match": dict(match, disc=2)}, [], got, None, 2) is None
+    assert Scan.tv_settles({"match": dict(match, disc=1), "personal_hit": True}, [], got, None, 2) is None
 
 
 def test_a_blu_ray_stakeout_says_so_when_rapidocr_cant_run(monkeypatch):
-    from disc_detective.app import App
-    a = App.__new__(App)
-    a.post = lambda *args: None
-    a._menu_files = lambda rep: None
+    from disc_detective.scan import Scan
+    a = Scan({})
+    a.menu_files = lambda rep: None
     monkeypatch.setattr(menus, "rapid_missing", lambda: True)
     monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "HDMV", "framework": None})
     with pytest.raises(menus.NoReader):
-        a._stakeout({"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "titles": []}, "vlc")
+        a.stakeout({"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "titles": []}, "vlc")
     assert issubclass(menus.NoReader, menus.Lost)             # (never an error for a scan)
 
 
 def test_an_unsupported_menu_style_is_logged_and_not_crawled(monkeypatch, caplog):
-    from disc_detective.app import App
-    a = App.__new__(App)
-    a.post = lambda *args: pytest.fail("nothing to tell: no stakeout")
-    a._menu_files = lambda rep: None
+    from disc_detective.scan import Scan
+    a = Scan({}, notice=lambda what: pytest.fail("nothing to tell: no stakeout"))
+    a.menu_files = lambda rep: None
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "titles": []}
     for style in ({"menu": "BD-J", "framework": "onQ"}, {"menu": "BD-J", "framework": None}, {"menu": None, "framework": None}):
         monkeypatch.setattr(bdmenus, "menu_style", lambda root: style)
         caplog.clear()
         with caplog.at_level("INFO", logger=core.logger.name), pytest.raises(menus.Unsupported):
-            a._stakeout(rep, "vlc")
+            a.stakeout(rep, "vlc")
         assert "menus: menu style not yet supported" in caplog.text
     assert issubclass(menus.Unsupported, menus.Lost)
 
 
 def test_a_scan_goes_on_after_an_unsupported_menu_style(monkeypatch, caplog):
-    from disc_detective import app
-    from disc_detective import bdhdmv
+    from disc_detective import bdhdmv, scan
     monkeypatch.setattr(bdhdmv, "available", lambda: True)            # (a Blu-ray's menus read from its files:
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd.so")  # the library, MakeMKV's to open it)
-    a = app.App.__new__(app.App)
-    a.settings = {"bluray_menus": True, "detect_in_scan": "unknown"}
-    a._before, a._stakeouts = None, {}
-    a._menu_files = lambda rep: None
+    told = []
+    a = scan.Scan({"bluray_menus": True, "detect_in_scan": "unknown"}, notice=told.append)
+    a.menu_files = lambda rep: None
 
     def unsupported(rep, vlc):
         raise menus.Unsupported("BD-J, onQ")
-    a._stakeout = unsupported
-    told = []
-    a.tell = "tell"
-    a.post = lambda fn, line: told.append(line)
-    a._menus_witness = lambda drive, args, rep, staked=False: rep
+    a.stakeout = unsupported
+    a.menus_witness = lambda drive, args, rep, staked=False: rep
     monkeypatch.setattr(menus, "find_vlc", lambda setting=None: "vlc")
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie", "status": "unidentified", "candidates": []}
     with caplog.at_level("INFO", logger=core.logger.name):
-        got = a._menus_seen("E:\\", types.SimpleNamespace(), dict(rep))
-    assert got["path"] == "E:\\" and "menu_raw" not in got and "AB" not in a._stakeouts
+        got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
+    assert got["path"] == "E:\\" and "menu_raw" not in got and "AB" not in a.stakeouts
     assert "no menu answered" not in caplog.text
+    assert told == ["unsupported"]
+
+
+def test_the_app_tells_a_stakeout_that_couldnt_go_ahead():
+    from disc_detective.app import App
+    a = App.__new__(App)
+    told = []
+    a.tell = "tell"
+    a.post = lambda fn, line: told.append(line)
+    App._scan_notice(a, "unsupported")
     assert told == ["Could not go on Stakeout"]
 
 
 def test_a_dvd_films_crawl_keeps_its_feature(monkeypatch):
     """A DVD's crawl has "tv" readings besides its pages, whatever the disc is: a film goes by its pages, its
     Play Movie the feature, not one more extra (3 Ninjas: Knuckle Up)."""
-    from disc_detective import app
-    a = app.App.__new__(app.App)
-    a.scan_args = lambda: types.SimpleNamespace(imdb_dir=None, offline=True, db=None, tmdb_key=None)
-    monkeypatch.setattr(a, "_name_episodes", lambda *args: pytest.fail("no episodes on a film"), raising=False)
+    from disc_detective import scan
+    a = scan.Scan({})
+    a.args = lambda: types.SimpleNamespace(imdb_dir=None, offline=True, db=None, tmdb_key=None)
+    monkeypatch.setattr(a, "name_episodes", lambda *args: pytest.fail("no episodes on a film"), raising=False)
     monkeypatch.setattr(core, "imdb_open", lambda *args, **kw: (_ for _ in ()).throw(OSError()))
     monkeypatch.setattr(core, "library_open", lambda *args: types.SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(core, "film_credits", lambda *args, **kw: [])
     raw = {"tv": {"readings": [{"title": 1, "text": "PLAY MOVIE", "seconds": 5277, "bonus": True}]},
            "pages": [{"domain": 1, "page": 5, "program": 1}], "suspects": 1,
            "found": {"feature": 1, "feature_name": "", "extras": [], "promos": [], "promo_said": {}, "play_alls": [], "opening": []}}
-    found = a._name_titles(raw, {"kind": "movie", "content_hash": "AB", "match": {"name": "Film", "imdb_id": "tt1"}})
+    found = a.name_titles(raw, {"kind": "movie", "content_hash": "AB", "match": {"name": "Film", "imdb_id": "tt1"}})
     assert found["feature"] == 1
 
 
 def test_a_title_id_is_a_dvds_number_or_a_blu_rays_own():
-    from disc_detective import app
+    from disc_detective import scan
     assert menus.title_id(5) == menus.title_id("5") == "Title 5" and menus.title_id("00800.mpls") == "00800.mpls"
-    assert app.menu_title_number("Title 5") == 5 and app.menu_title_number("00800.mpls") == "00800.mpls"
+    assert scan.menu_title_number("Title 5") == 5 and scan.menu_title_number("00800.mpls") == "00800.mpls"
     assert menus.found_text({"feature": "00800.mpls", "extras": [], "promos": []}) == "Feature:  title 00800.mpls"
 
 
@@ -984,13 +979,13 @@ def test_detect_titles_is_offered_by_each_formats_own_switch():
 
 
 def test_each_scan_of_a_blu_ray_logs_its_style(tmp_path, caplog):
-    from disc_detective.app import App
+    from disc_detective.scan import Scan
     root = wb_disc(tmp_path)
     with caplog.at_level("INFO", logger=core.logger.name):
-        App._menu_style({"format": "Blu-ray", "kind": "tv", "path": root, "content_hash": "4C7D8D17" + "0" * 24, "label": "A_DISC"})
+        Scan.menu_style({"format": "Blu-ray", "kind": "tv", "path": root, "content_hash": "4C7D8D17" + "0" * 24, "label": "A_DISC"})
         assert "menus: BD-J, Warner  [4C7D8D17 A_DISC]" in caplog.text
         caplog.clear()
-        App._menu_style({"format": "DVD", "path": root})
+        Scan.menu_style({"format": "DVD", "path": root})
     assert "menus:" not in caplog.text
 def test_rapidocr_really_reads_a_picture():
     """The real thing, models and all, on whichever Python this is (not on 3.15: no runtime for it yet)."""
@@ -1030,14 +1025,11 @@ def test_a_reading_called_off_stops_at_its_next_step_and_doesnt_fall_back(monkey
     fall back to VLC's crawl."""
     import threading
     from disc_detective import bdhdmv
-    from disc_detective.app import App
-    a = App.__new__(App)
-    a.detect_stop, a.detecting = threading.Event(), True
-    a.post = lambda *args: None
-    a.tell = lambda *args: None
-    a._menu_files = lambda rep: None
-    a.settings = {}
-    a.scan_args = lambda: type("A", (), {"imdb_dir": None})()
+    from disc_detective.scan import Scan
+    stop = threading.Event()
+    a = Scan({}, stop=stop)
+    a.menu_files = lambda rep: None
+    a.args = lambda: type("A", (), {"imdb_dir": None})()
     monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "HDMV"})
     monkeypatch.setattr(bdmenus, "crawlable", lambda style: True)
     monkeypatch.setattr(menus, "rapid_missing", lambda: False)
@@ -1045,13 +1037,13 @@ def test_a_reading_called_off_stops_at_its_next_step_and_doesnt_fall_back(monkey
 
     def reading(root, titles, out, log, progress=None, **k):
         progress("setup")
-        a.detect_stop.set()                     # (called off while it opens the disc)
+        stop.set()                              # (called off while it opens the disc)
         progress("start")
         pytest.fail("went on after being called off")
     monkeypatch.setattr(bdhdmv, "read", reading)
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "titles": []}
     with pytest.raises(menus.Cancelled):
-        a._stakeout(rep, "vlc")
+        a.stakeout(rep, "vlc")
     assert not issubclass(menus.Cancelled, menus.Lost)
 
 
@@ -1074,17 +1066,17 @@ def test_a_known_films_stakeout_reads_with_its_peoples_names(monkeypatch):
     """The stakeout's dictionary, a disc known already: its film's people's words with the titles' (Enchanted's
     "Nathaniel", no well-known title's word: a name, not a misreading to read again); a disc not known yet, the
     titles' alone, no credits asked for."""
-    from disc_detective import app
+    from disc_detective.scan import Scan
     asked = []
     monkeypatch.setattr(core, "word_checker", lambda d: lambda w: w.lower() in {"revelation"})
     monkeypatch.setattr(core, "library_open", lambda *args: types.SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(core, "film_credits", lambda con, imdb_id, *a, **kw: asked.append(imdb_id) or
                         [("Timothy Spall", "Nathaniel", "actor")])
     args = types.SimpleNamespace(imdb_dir="d", offline=True, db=None, tmdb_key=None)
-    known = app.App._crawl_words({"match": {"name": "Enchanted", "imdb_id": "tt0461770"}}, args)
+    known = Scan.crawl_words({"match": {"name": "Enchanted", "imdb_id": "tt0461770"}}, args)
     assert known("Nathaniel") and known("Revelation") and known("spall") and not known("Revelat")
     assert asked == ["tt0461770"]
-    fresh = app.App._crawl_words({"status": "unidentified"}, args)
+    fresh = Scan.crawl_words({"status": "unidentified"}, args)
     assert not fresh("Nathaniel") and fresh("Revelation") and asked == ["tt0461770"]
     monkeypatch.setattr(core, "word_checker", lambda d: None)
-    assert app.App._crawl_words({"match": {"imdb_id": "tt0461770"}}, args) is None
+    assert Scan.crawl_words({"match": {"imdb_id": "tt0461770"}}, args) is None

@@ -1,4 +1,6 @@
 """The crawl's search: for titles, words only ordering it."""
+import pytest
+
 from disc_detective import menus
 
 
@@ -324,6 +326,31 @@ def test_the_crawl_follows_its_plan_and_a_failed_reading_changes_it(monkeypatch,
     finally:
         SLOW_WORDS.clear()
     assert FakeCrawler.made[0].visited == [MAIN, BONUS, AUDIO]
+
+
+def test_a_disc_whose_program_reaches_no_page_to_choose_on_has_no_menu_to_stake_out(monkeypatch, tmp_path):
+    # Merlin: The Return: menu pages on the disc, but none the disc's program reaches has two buttons.
+    # The crawl says there's no menu (Lost, which the scan goes on past), before VLC's opened
+    from disc_detective import dvdvm
+    real = menus._Crawler
+    monkeypatch.setattr(menus, "_Crawler", FakeCrawler)
+    monkeypatch.setattr(menus, "_pages", lambda structure: EE_PAGES)
+    monkeypatch.setattr(menus, "keeping_test_data", lambda: False)
+    monkeypatch.setattr(dvdvm, "Disc", lambda drive, structure: None)
+    monkeypatch.setattr(dvdvm, "Engine", lambda disc: None)
+    # (sure of the one button it followed, which plays the film: no page reached)
+    sure = {(1, 1, 1, 1): [{"plays": {"title": 1, "chapter": 1}}]}
+    monkeypatch.setattr(dvdvm, "explore", lambda eng: ({}, sure, []))
+    monkeypatch.setattr(dvdvm, "opening", lambda eng: [])
+    opened = []
+    monkeypatch.setattr(FakeCrawler, "open", lambda self: opened.append(self))
+    FakeCrawler.made.clear()
+    with pytest.raises(menus.Lost):
+        menus._crawl("E:\\", "vlc", {}, str(tmp_path), log=lambda m: None)
+    assert opened == []
+    # and a search among no pages says the same, rather than failing
+    with pytest.raises(menus.Lost):
+        real.find(FakeCrawler.made[0], [])
 
 
 def test_a_button_leading_to_menus_by_route_needs_no_press_if_they_can_be_reached(monkeypatch, tmp_path):

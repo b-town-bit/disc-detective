@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-27 12:08-0600\n"
+"POT-Creation-Date: 2026-11-28 18:32-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -36,6 +36,10 @@ msgid "{n} title reads short"
 msgid_plural "{n} titles read short"
 msgstr[0] ""
 msgstr[1] ""
+
+#: disc_detective/app.py
+msgid "The disc had read errors affecting this title. The log has the details."
+msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
@@ -309,6 +313,10 @@ msgstr ""
 msgid ""
 "Titles the disc's menus named that you haven't confirmed yet: click to "
 "check them in Edit titles"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "READ ERRORS"
 msgstr ""
 
 #: disc_detective/app.py
@@ -704,6 +712,17 @@ msgstr ""
 #, python-brace-format
 msgid "{count} UNCONFIRMED"
 msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid ""
+"The disc had read errors affecting {n} title you're ripping. The log has "
+"the details. Click to see it in Edit titles."
+msgid_plural ""
+"The disc had read errors affecting {n} titles you're ripping. The log has"
+" the details. Click to see which in Edit titles."
+msgstr[0] ""
+msgstr[1] ""
 
 #: disc_detective/app.py
 msgid "MakeMKV linked"
@@ -3651,6 +3670,15 @@ msgid "many feature-length playlists: possible playlist obfuscation"
 msgstr ""
 
 #: disc_detective/core.py
+#, python-brace-format
+msgid "the disc had read errors in {file} ({titles})"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "no title of its own"
+msgstr ""
+
+#: disc_detective/core.py
 msgid "found (save it with --out DIR)"
 msgstr ""
 
@@ -3946,6 +3974,16 @@ msgstr ""
 
 #: disc_detective/core.py
 msgid "print JSON instead of a report"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "command failed: {error}: {detail}"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "Details are in {path}"
 msgstr ""
 
 #: disc_detective/core.py

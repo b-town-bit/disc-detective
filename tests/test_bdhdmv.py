@@ -73,6 +73,7 @@ class Disc:
     ranked as the library does (one starting its title first, then as the menus and buttons come)."""
     read, plans = [], []
     shown = []                          # [(clip, its menu, its links, the way there)]
+    unreadable = []                     # (the plan's menu streams that couldn't be decoded, hdmv-menus 0.1.5 on)
 
     def __init__(self, root, aacs=None):
         self.root, self.aacs = root, aacs
@@ -88,7 +89,7 @@ class Disc:
                     place = {"clip": clip, "pid": 0x1400, "page": x["page"], "button": x["button"], "item": None, "mark": o["mark"]}
                     ranked.setdefault(o["playlist"], []).append(((bool(o["mark"]), mi, bi), place))
         titles = [{"playlist": t, "buttons": [p for _, p in sorted(v, key=lambda kv: kv[0])]} for t, v in sorted(ranked.items())]
-        return {"scope": scope, "menus": out, "titles": titles}
+        return dict({"scope": scope, "menus": out, "titles": titles}, **({"unreadable": Disc.unreadable} if Disc.unreadable else {}))
 
     def menu(self, clip, pid=0x1400):
         Disc.read.append(clip)
@@ -102,7 +103,7 @@ class Disc:
 
 @pytest.fixture
 def library(monkeypatch):
-    Disc.read, Disc.plans, Disc.traced = [], [], []
+    Disc.read, Disc.plans, Disc.traced, Disc.unreadable = [], [], [], []
     Disc.shown = [("00072", Menu(), LINKS, ["first play", "plays 00060"])]
     monkeypatch.setitem(sys.modules, "hdmv_menus", types.SimpleNamespace(Disc=Disc))
     monkeypatch.setattr(menus, "page_headings", lambda image, rects, size, names=(), lines=None: (None, False))
@@ -441,7 +442,7 @@ def test_each_kept_page_is_photographed_over_its_menus_video(library, tmp_path, 
     pictures read (menus.photo_of); those stay the drawing over black, as they were read."""
     asked = []
 
-    def still(disc, root, clip, log=print):
+    def still(disc, root, clip, log=print, refused=None):
         asked.append((root, clip))
         return Image.new("RGB", (1920, 1080), (180, 20, 20))
 
@@ -621,3 +622,83 @@ def test_a_pages_other_buttons_are_read_unless_their_title_has_been_already(libr
         assert "The Explosion of Decrees" in seen and "The Explosion of Decrees, again" not in seen
     finally:
         del NAMES[(2, 26)], WIDTHS[(2, 26)]
+
+
+def test_a_button_no_one_can_get_to_is_never_read_for_its_title(library, tmp_path):
+    """Hitch's Featurettes page: the Special Features tab bar drawn behind it, its GAG REEL among it but never
+    selected there, no arrow leading to it. The library ranks it first for its title; read, it would name the title
+    and leave the real button on the Special Features page unread -- and the write-up leaves it out (worth), the
+    name lost with it. Only the buttons a viewer can get to are read."""
+    arrows = lambda bid, x, y: dict(button(bid, x, y), neighbours={"up": bid, "down": bid, "left": bid, "right": bid})
+    tabs = {"id": 4, "groups": [{"default": 9, "buttons": [arrows(9, 300, 500), arrows(21, 735, 300)]}]}
+
+    class Tabbed(Menu):
+        pages = [BAR, EXTRAS, SCENES, tabs]
+    NAMES.update({(4, 9): "Play All, its own", (4, 21): "The Explosion of Decrees, its tab"})
+    WIDTHS.update({(4, 9): 910, (4, 21): 920})
+    try:
+        # (its page read first: the library's first for both its titles, the Play All its own button there)
+        links = [{"page": 4, "button": 21, "outcome": {"kind": "play", "playlist": 83, "mark": None, "title": 25}},
+                 {"page": 4, "button": 9, "outcome": {"kind": "play", "playlist": 89, "mark": None, "title": 34}}] + LINKS
+        library.shown = [("00072", Tabbed(), links, ["first play", "plays 00060"])]
+        seen = []
+        got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
+        assert "The Explosion of Decrees, its tab" not in seen
+        assert [(e["title"], e["name"]) for e in got["found"]["extras"]] == [("00083.mpls", "The Explosion of Decrees")]
+    finally:
+        for k in ((4, 9), (4, 21)):
+            del NAMES[k], WIDTHS[k]
+
+
+def test_a_tab_bar_drawn_behind_a_page_is_its_buttons_not_its_headings(monkeypatch):
+    """Hitch's Featurettes page: the Special Features page's tabs (FEATURETTES, TRAILERS) still drawn, buttons
+    never selected there, at the places the Special Features page's buttons are. Their words are a button's
+    readings, never one of its headings -- or two of them naming a type would make a page of several headings."""
+    class Tabbed(Menu):
+        def button_image(self, page, b, state="normal"):
+            return Picture(150, 40, b["x"], b["y"])
+    page = {"id": 8, "groups": [{"default": 0, "buttons": [button(0, 700, 500), button(1, 700, 600)]},
+                                {"default": 20, "buttons": [button(20, 0, 300), button(22, 0, 400)]}]}
+    kept = [{"n": 0, "rect": [262, 222, 318, 240], "text": "THE DATING EXPERTS"},
+            {"n": 1, "rect": [262, 267, 318, 284], "text": "DANCE STEPS MADE EASY"}]
+    named = []
+    monkeypatch.setattr(menus, "page_words", lambda image, rects, size, names=(), lines=None: (named.append(list(names)) or "", None, False))
+    elsewhere = [([0, 133, 56, 151], "FEATURETTES"), ([0, 178, 56, 196], "TRAILERS"), ([300, 400, 350, 420], "GAG REEL")]
+    bdhdmv.page_headings(Tabbed(), page, kept, Image.new("RGB", (1920, 1080)), [], elsewhere)
+    assert named[0] == ["THE DATING EXPERTS", "DANCE STEPS MADE EASY", "FEATURETTES", "TRAILERS"]
+
+
+def test_a_menu_stream_the_disc_wouldnt_read_is_told_with_the_titles_whose_menu_it_is(library, tmp_path):
+    """Hitch's film's pop-up, in a clip on a damaged stretch (a CRC error): in the crawl, with the film it's the menu
+    of, by the playlists naming it, for a warning by that title. A clip that isn't there is no damage: left out."""
+    from disc_detective import core
+    bad = min(core.DISC_READ_ERRORS)
+    library.unreadable = [{"clip": "00039", "pid": 0x1400, "playlists": ["00060"], "kind": "read", "error": "Data error", "os_error": bad},
+                          {"clip": "00040", "pid": 0x1400, "playlists": ["00083"], "kind": "read", "error": "not found", "os_error": 2},
+                          {"clip": "00041", "pid": 0x1400, "playlists": ["00089"], "kind": "format", "error": "junk", "os_error": None}]
+    said = []
+    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=counting([]))
+    assert got["unreadable"] == [{"file": "00039.m2ts", "what": "menu", "error": "Data error", "titles": ["00060.mpls"]}]
+    assert any("00039.m2ts" in m and "00060.mpls" in m for m in said)
+    # a still the disc wouldn't give: the titles playing that clip
+    assert bdhdmv.unreadable_clips([("00060", "Data error")], [{"id": "00060.mpls", "clip_list": "00059,00060"}, {"id": "00083.mpls", "clip_list": "00083"}]) == \
+        [{"file": "00060.m2ts", "what": "video", "error": "Data error", "titles": ["00060.mpls"]}]
+
+
+def test_the_disc_refusing_a_still_is_told_not_a_file_missing(tmp_path):
+    from disc_detective import core
+    code = min(core.DISC_READ_ERRORS)
+
+    class Refusing:
+        def __init__(self, error):
+            self.error = error
+
+        def read_clip(self, clip, offset, length):
+            raise self.error
+    pytest.importorskip("cv2")
+    refused = []
+    assert REAL_STILL(Refusing(OSError("Data error (cyclic redundancy check). (os error %d)" % code)), str(tmp_path),
+                              "00039", log=lambda m: None, refused=refused) is None
+    assert REAL_STILL(Refusing(OSError("The system cannot find the file specified. (os error 2)")), str(tmp_path),
+                              "00040", log=lambda m: None, refused=refused) is None
+    assert [c for c, _ in refused] == ["00039"]

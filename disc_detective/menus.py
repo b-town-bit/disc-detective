@@ -4679,6 +4679,8 @@ class _Crawler:
         fits stays a suspect; more round trips rule out the rest, until one page's layout is left.
         Keeps trying while the page's buttons aren't on yet (intros); the one-way way (_find_one_way)
         is tried too, now and then, for a menu whose buttons don't lead back."""
+        if not candidates:                      # (no page to look for: no menu, not an error)
+            raise Lost(i18n.log("no menu page with buttons to choose from"))
         st = candidates[0]
         if len(candidates) == 1 and len(_state_buttons(self.pages, st)) == 1:
             return self._find_one_way(candidates)
@@ -5132,6 +5134,11 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
             log("  " + i18n.log("looking only among the {count} pages the disc's program reaches", count=len(states)))
     except Exception as e:                      # (a disc it can't read: VLC presses everything)
         log("  " + i18n.log("couldn't run the disc's program ({error}): pressing instead", error=e))
+    if not states:
+        # no page with a choice to make (Merlin: The Return: the disc's program reaches none with two
+        # buttons): no menu to stake out, said before VLC's opened, not an error
+        c.close()
+        raise Lost(i18n.log("no menu page with buttons to choose from"))
     c.menu_key = bool(began.get("menu_key"))
     if c.menu_key:
         log("  " + i18n.log("the disc plays its film by itself: pressing Menu to reach its menus"))
@@ -5824,6 +5831,33 @@ def heading_kind(heading):
     return kinds.pop() if len(kinds) == 1 else None
 
 
+def specific_kind(*kinds):
+    """Of the types a title's signs give (its page's heading, the button opening the page, its own name), the
+    one they agree on, the signs weighed alike: a hub's ("Special Features") or none says only Extra, so the
+    one naming a type wins (Hitch's Trailers page: its heading the Special Features tab bar, its button
+    TRAILERS). None for none, or two types told apart: the menus contradict themselves."""
+    found = {k for k in kinds if k}
+    return found.pop() if len(found) == 1 else None
+
+
+def page_type(page, way):
+    """The type a page's titles are by its menus (specific_kind): its heading's (page_kind) and the nearest
+    button on the way there that names one (way: the buttons' words, the page's opening button last; The Iron
+    Giant's deleted scenes: no heading read, a "Deleted Scenes" button, then "Next"), up to a button back to
+    a hub, which says nothing of the kinds it holds (WALL-E's Bonus Features page, reached back from its
+    Deleted Scenes page: not deleted scenes). None for a page of several headings (page_kind)."""
+    if page.get("mixed"):
+        return None
+    opened = None
+    for w in reversed(way):
+        if HUB_RE.search(w) or MAIN_MENU_RE.search(w):
+            break
+        opened = heading_kind(w)
+        if opened:
+            break
+    return specific_kind(page_kind(page), opened)
+
+
 def kind_name(name, kind=None):
     """(kind, name) for a title its menu names with its kind first, then a colon or a dash: the kind
     it says, and its name without it ("Music Video: “Shining Star” by The Dust Brothers": Music,
@@ -5857,15 +5891,8 @@ def menu_titles(out):
         # Bonus Features page; The Sorcerer's Apprentice's labels sit beside its buttons)
         way = [words.get((x, r["button"]), "") for x, r in zip(on_way, p["route"])]
         via = " ".join(way + [p.get("heading") or ""])
-        # what the page holds: its heading says, else the nearest button on the way that does (The
-        # Iron Giant's deleted scenes: no heading to read, a "Deleted Scenes" button, then "Next");
-        # up to a button back to a hub, which says nothing of the kinds it holds (WALL-E's Bonus
-        # Features page, reached back from its Deleted Scenes page: not deleted scenes)
-        kind = page_kind(p)
-        for w in reversed([] if p.get("mixed") else way):
-            if kind or HUB_RE.search(w) or MAIN_MENU_RE.search(w):
-                break
-            kind = heading_kind(w)
+        # what the page holds: its heading and the button on the way there, alike (page_type)
+        kind = page_type(p, way)
         singles = {b["plays"]["title"] for b in p["buttons"] if b.get("plays")}
         ads = _ads_page(way, p.get("heading"), p["buttons"], p.get("heading_line"))
         for b in p["buttons"]:
@@ -5980,6 +6007,10 @@ def menu_titles(out):
         if any(x["promo"] for x in xs):
             promos.append(t)
             promo_said[t] = ad_words(xs)           # (named after: ad_name)
+            continue
+        # (a moment the film's Play plays first, going on into it: a logo, a warning -- the film's start, no extra;
+        # Hitch's PLAY MOVIE, 00010, 6 s, then 00012, then the film)
+        if (xs[0]["seconds"] or 0) < PREVIEW_SECONDS and all(feature in (x.get("then") or ()) for x in xs):
             continue
         text = max((x["text"] for x in xs), key=_wordy)
         if PLAY_ALL_RE.search(text):            # a page's "Play All": its titles, one after another
@@ -6834,11 +6865,7 @@ def tv_titles(out):
         on_way = [(s[0], r["page"], r["program"]) for r in p["route"]]
         way = [words.get((x, r["button"]), "") for x, r in zip(on_way, p["route"])]
         via = " ".join(way + [p.get("heading") or ""])
-        kind = page_kind(p)
-        for w in reversed([] if p.get("mixed") else way):
-            if kind or HUB_RE.search(w) or MAIN_MENU_RE.search(w):
-                break
-            kind = heading_kind(w)
+        kind = page_type(p, way)
         bonus = bool(TV_BONUS_RE.search(way[-1] if way else "") or TV_BONUS_RE.search(p.get("heading") or ""))
         ads = _ads_page(way, p.get("heading"), p["buttons"], p.get("heading_line"))
         for b in p["buttons"]:
@@ -7219,11 +7246,13 @@ def _trailer_word(w):
 
 
 def title_kind(name, kind=None):
-    """(kind, name): what a title is (kind: its page's heading's, its menu project's), else what its own
-    words say (heading_kind; a trailer, "THEATRICAL TAAILER"), else an Extra; its kind first in its name,
-    "Music Video: “Shining Star”", taken off it (kind_name)."""
-    kind = kind or heading_kind(name) or \
+    """(kind, name): what a title is by its page (kind: page_type's, its menu project's) and its own words
+    (heading_kind; a trailer, "THEATRICAL TAAILER") weighed alike, the one naming a type winning
+    (specific_kind), else an Extra; its kind first in its name, "Music Video: “Shining Star”", taken off
+    it (kind_name)."""
+    own = heading_kind(name) or \
         (Type.TRAILER if any(_trailer_word(w) for w in re.findall(r"[a-z]+", (name or "").lower())) else None)
+    kind = specific_kind(kind, own)
     kind, name = kind_name(name, kind or Type.EXTRA)
     return kind or Type.EXTRA, name
 

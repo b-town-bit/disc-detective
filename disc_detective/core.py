@@ -4021,7 +4021,7 @@ def imdb_season(con, cand, season, disc, n_eps, lengths=None, fmt=None, hints=No
 
 
 def credits_settled_type(args):
-    """The IMDb type of the title the disc's own credits named clearly (App._credits_seen's winner, not a
+    """The IMDb type of the title the disc's own credits named clearly (scan.Scan.credits's winner, not a
     close list): "tvMiniSeries", "movie" ... -- or None."""
     win = (getattr(args, "credits_answer", None) or {}).get("winner") or {}
     return win.get("type") if win.get("imdb_id") else None
@@ -6491,7 +6491,7 @@ def identify(root, args):
                    if (t.get("item") or {}).get("season")]
         if seasons:
             anchor += " S%s" % max(set(seasons), key=seasons.count)
-    # what its menus' episodes say, where nothing confirmed has (App._name_episodes): a show, not saved
+    # what its menus' episodes say, where nothing confirmed has (scan.Scan.name_episodes): a show, not saved
     menu_answer = getattr(args, "menu_answer", None) if not anchor else None
     anchor = anchor or menu_answer
     if not anchor and lp and lp.get("bonus") and lib is not None and not sample:
@@ -6887,7 +6887,7 @@ def identify(root, args):
             ask_gemini(rep, covers, args, kind)
         except Exception as exc:          # a bonus witness: never fail a scan over it
             rep["ai_error"] = str(exc)
-    answer = getattr(args, "credits_answer", None)        # (the film's own credits read: App._credits_seen)
+    answer = getattr(args, "credits_answer", None)        # (the film's own credits read: scan.Scan.credits)
     before_credits = list(rep["candidates"])              # (the scan's own guesses: credits_films' film it had)
     if answer and not db["hit"] and not personal:
         try:
@@ -6917,7 +6917,7 @@ def identify(root, args):
             except Exception as exc:
                 rep["candidates_error"] = "IMDb: %s" % exc
         per_credits = getattr(args, "credits_per_title", None)
-        if per_credits:                   # (each title's own credits: App._credits_seen)
+        if per_credits:                   # (each title's own credits: scan.Scan.credits)
             cf = credits_films(titles, per_credits, before_credits)
             if cf:                        # (ahead of the film the credits named alone: probable as the disc's films)
                 cf["score"] = round(max(cf["score"], max((c.get("score", 0) for c in rep["candidates"]), default=0)
@@ -7593,7 +7593,7 @@ CREDITS_CLOSE_SCORE = 50     # (a close film nothing else found: listed, never p
 
 
 def credits_seen(rep, answer, con):
-    """What the film's own credits say (credits.Scan's answer, read by App._credits_seen) put with the candidates
+    """What the film's own credits say (credits.Scan's answer, read by scan.Scan.credits) put with the candidates
     found otherwise. A winner (its MPA card's number, or its end or opening credits, clearly) goes first, far
     enough ahead to be probable. No winner: its close films, those the search found too raised (the label's
     guess and the credits agreeing), the rest listed below them, the better known first; never a winner on that
@@ -7637,7 +7637,7 @@ CREDITS_FILMS_SCORE = 95.0
 
 
 def credits_films(titles, per_title, cands):
-    """A disc's films as each title's own credits name them (App._credits_seen read them a title at a time:
+    """A disc's films as each title's own credits name them (scan.Scan.credits read them a title at a time:
     {title id: credits.Scan's answer}): two or more different films, the disc's films (a collection candidate,
     films_on_disc), with a film the scan already had for a title it didn't read (In the Navy, named by its menus,
     and Hold That Ghost, by its credits). A second film only a feature (CREDITS_FILM_TYPES), as long as its title
@@ -8741,6 +8741,40 @@ def parse_makemkv_log(text):
     return {"disc_name": disc.get(2, ""), "volume": disc.get(32, ""), "titles": out}
 
 
+# A read the disc itself refused: a damaged or dirty stretch, not a file missing or a lock. Windows' codes (CRC,
+# seek, sector not found, read fault, device hardware, I/O device), else POSIX's EIO. Copy protection's refusals
+# ("access denied") aren't among them: a protected disc gives those where it reads fine with its key.
+DISC_READ_ERRORS = {23, 25, 27, 30, 483, 1117} if os.name == "nt" else {5}
+
+
+def disc_read_error(exc=None, code=None):
+    """Whether an error (an OSError, or its system code) says the disc wouldn't read there: DISC_READ_ERRORS. The code
+    from the error, or from its words where it isn't kept (hdmv-menus': "Data error (cyclic redundancy check). (os
+    error 23)")."""
+    if code is None and exc is not None:
+        code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
+        m = re.search(r"\(os error (\d+)\)", str(exc)) if code is None else None
+        code = int(m.group(1)) if m else code
+    return code in DISC_READ_ERRORS
+
+
+def unreadable_titles(rep, short=()):
+    """What of each title the disc wouldn't give (rep's "unreadable": its menus' reading's, its own reads', each
+    {"file", "what", "error", "titles"}; short: lab_short_titles', MakeMKV's reading well short): {title id:
+    [{"what": "video" (its own video) or "short" (MakeMKV read it short),
+    "file", "error", "seconds"}]}. For a warning by the title. A menu's stream (a pop-up's clip) isn't the title's: its
+    rip never reads it, so it's left out (the log has it; the menus were read as far as they would)."""
+    out = {}
+    for u in rep.get("unreadable") or []:
+        if u.get("what") == "menu":
+            continue
+        for tid in u.get("titles") or []:
+            out.setdefault(tid, []).append({"what": u.get("what") or "video", "file": u.get("file"), "error": u.get("error")})
+    for s in short or ():
+        out.setdefault(s["id"], []).append({"what": "short", "seconds": s.get("seconds")})
+    return out
+
+
 # A title MakeMKV reads this much short of the disc's own word on its length: part of it couldn't be
 # read. Of 242 titles on 46 discs, one is over 1.6% short, by 5.2% (Galavant S2's scratched episode).
 # MakeMKV's own messages won't do: "corrupt" and read errors come with protected discs that rip fine.
@@ -9341,6 +9375,9 @@ def print_report(rep):
                                      po["decoys"], title=po["picked"])))
     elif po:
         fact(N_("warning"), ui("many feature-length playlists: possible playlist obfuscation"))
+    for u in rep.get("unreadable") or []:     # (the disc had read errors there)
+        fact(N_("warning"), ui("the disc had read errors in {file} ({titles})", file=u["file"],
+                               titles=", ".join(u.get("titles") or []) or ui("no title of its own")))
     if rep.get("cover"):
         c = rep["cover"]
         where = c.get("image") if c.get("saved") else ui("found (save it with --out DIR)")
@@ -9505,17 +9542,22 @@ def main():
         discdb_build_index(args.build_discdb_index, os.path.abspath(args.index_out), args.commit, log=log)
         return
     try:
-        setup_logging()
+        logs = setup_logging()
     except OSError:
-        pass                                  # read-only home: run without log files
+        logs = None                           # read-only home: run without log files
     logger.info(i18n.log("disc-detective {version}: {arguments}", version=VERSION, arguments=" ".join(sys.argv[1:])))
     try:
         _main(args, ap)
     except SystemExit:
         raise
-    except Exception:
+    except Exception as exc:
+        # the traceback to errors.log; the terminal gets what went wrong and where the details are
         logger.exception(i18n.log("command failed"))
-        raise
+        said = ui("command failed: {error}: {detail}", error=type(exc).__name__, detail=exc)
+        if logs:
+            said += "\n" + ui("Details are in {path}", path=os.path.join(logs, "errors.log"))
+        print(said, file=sys.stderr)
+        sys.exit(1)
 
 
 def _main(args, ap):
