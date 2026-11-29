@@ -3901,11 +3901,11 @@ def test_titles_the_disc_wouldnt_read_all_of_are_marked(gui, monkeypatch, tmp_pa
     monkeypatch.setattr(app, "lab_short", lambda r: [{"id": "00009.mpls", "seconds": 40}])
     app.extras.set(True)
     app.rep = rep
-    app.show_waiting()
-    root.update()
+    app.show_plan_summary()                 # (the rip card shown, its pills with it)
     assert app.trouble_tag.winfo_manager() and "read errors" in app.trouble_note()   # (on the card)
     opened = []
     monkeypatch.setattr(app, "edit_titles", lambda: opened.append(1))
+    on_screen(pump, app.trouble_badge)      # (drawn before it's clicked: macOS drops events to a widget not shown)
     app.trouble_badge.event_generate("<Button-1>")
     assert opened
     warning = str(dd_app.th.icon("warning"))
