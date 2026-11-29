@@ -1,13 +1,16 @@
 """The scan: a disc identified, step by step, with nothing of a window in it -- the app and the command line run
 the same steps (the user's, 2026-11-28: all the program's work behind a plain interface, any front end on top).
 
-Scan(settings).run(drive) is the whole of it: the disc identified (core.identify), then what its program, its
+Scan(args).run(drive) is the whole of it: the disc identified (core.identify), then what its program, its
 menus and its credits say. Each step is a method of its own, under a plain name. What a front end gives it, all
-optional: its settings (the app's settings.json, as a dict), a stakeout kept from earlier ({fingerprint: raw}),
-and its callbacks -- progress(stage, k, n) for a crawl's (menus.CRAWL_STAGES), notice(what) for a word the user
-should see ("unsupported": the stakeout couldn't go ahead), disc_gone(drive) to ask the drive whether its disc
-was taken out, and stop (a threading.Event: set, a stakeout is called off).
+optional: the command line's settings (core.cli_args: a front end puts its own settings as a command line, the
+scan reads no settings of its own -- the user's, 2026-11-29), a stakeout kept from earlier ({fingerprint: raw}),
+events(event, **data) for what it tells as it goes (jobs.Job.emit: "step", "progress" for a crawl's stages,
+menus.CRAWL_STAGES, "notice" for a word the user should see -- "unsupported": the stakeout couldn't go ahead),
+disc_gone(drive) to ask the drive whether its disc was taken out, and stop (a threading.Event: set, a stakeout is
+called off, and the scan at its next step: jobs.Cancelled).
 """
+import argparse
 import os
 import re
 import threading
@@ -16,13 +19,6 @@ import time
 from . import core as di
 from . import i18n
 from .kinds import Role, Type, join_title
-
-
-def scan_args(settings):
-    """The identifier's settings from a front end's (a plain dict: safe to read off any thread)."""
-    st = settings or {}
-    return di.default_args(tmdb_key=st.get("tmdb_key") or None, gemini_key=st.get("gemini_key") or None,
-                           episode_order=st.get("episode_order", "aired"))
 
 
 def anchored_titles(rep, number=False):
@@ -235,14 +231,6 @@ ROLE_TYPES = {Role.FEATURE: Type.MAIN_MOVIE, Role.VERSION: Type.MAIN_MOVIE, Role
               Role.PROMO: Type.PROMO}
 
 
-def menus_on(settings, disc_format):
-    """Whether a disc of this format may have its menus crawled, Detect titles on offer for it: Settings >
-    Disc's own switch for each. Any Blu-ray with its switch on, whatever it is: "experimental" is
-    for those it can't read yet, and a crawl that finds nothing leaves the scan as it was. Not a Blu-ray's
-    menu files: those are part of any scan, and cost nothing."""
-    return bool(settings.get({"DVD": "menu_detect", "Blu-ray": "bluray_menus"}.get(disc_format)))
-
-
 def title_word(t, mine, items, detected, guesses):
     """The best word on what a title is, and whose it is: yours, then TheDiscDB's, then the
     menus' (Detect titles), then the scan's guess. ({"type", "title", "season", "episode"}, source)
@@ -277,11 +265,11 @@ class Scan:
 
     DISC_CHECK = 3.0          # seconds between asking a drive whether its disc is still in
 
-    def __init__(self, settings=None, stakeouts=None, progress=None, notice=None, disc_gone=None, stop=None):
-        self.settings = settings if settings is not None else {}
+    def __init__(self, args=None, stakeouts=None, events=None, disc_gone=None, stop=None):
+        self.options = args if args is not None else di.cli_args([])
+        self.steps = di.scan_steps(self.options)
         self.stakeouts = stakeouts if stakeouts is not None else {}
-        self.progress = progress or (lambda stage, k=0, n=0: None)
-        self.notice = notice or (lambda what: None)
+        self.events = events or (lambda event, **data: None)
         self.disc_gone = disc_gone or (lambda drive: False)
         self.stop = stop
         self.bd_open = None       # {(path, fingerprint): the Blu-ray unlocked}, during a run (bd_disc)
@@ -289,7 +277,33 @@ class Scan:
         self.menus_again = None   # a fingerprint: Detect titles found several films, the menus read again
 
     def args(self):
-        return scan_args(self.settings)
+        """The command line's settings, a copy of its own for each use."""
+        return argparse.Namespace(**vars(self.options))
+
+    def progress(self, stage, k=0, n=0):
+        """A crawl's stage, k of n (menus.CRAWL_STAGES)."""
+        self.events("progress", stage=stage, k=k, n=n)
+
+    def notice(self, what):
+        """A word the user should see ("unsupported")."""
+        self.events("notice", what=what)
+
+    def step(self, name):
+        """A step of the scan begun (identify, program, menus, detect, disc-menus, credits), told; called off, the
+        scan ends here (jobs.Cancelled)."""
+        self.check()
+        self.events("step", step=name)
+
+    def check(self):
+        """Called off (stop set): jobs.Cancelled."""
+        if self.stop is not None and self.stop.is_set():
+            from . import jobs
+            raise jobs.Cancelled()
+
+    def vlc(self):
+        """VLC's folder: the command line's (--vlc), else where it's installed; None without it."""
+        from . import menus
+        return menus.find_vlc(getattr(self.options, "vlc", None) or None)
 
     def run(self, drive, args=None, before=None, menus_again=None):
         """The disc in drive identified, every step: core.identify, then what its program says its menus do, its
@@ -304,7 +318,10 @@ class Scan:
         try:
             with tempfile.TemporaryDirectory(prefix="disc_detective_") as tmp:
                 args.tmp_out = tmp
+                self.step("identify")
                 rep = di.identify(drive, args)
+                self.events("found", what="match", status=rep.get("status"), best_guess=rep.get("best_guess"),
+                            content_hash=rep.get("content_hash"), format=rep.get("format"), kind=rep.get("kind"))
                 pmap = self.program_map(drive, rep)
                 self.menu_style(rep)
                 rep = self.menus(drive, args, rep)
@@ -324,6 +341,7 @@ class Scan:
         asked = [time.time()]
 
         def check(stage=None, *a):
+            self.check()
             if time.time() - asked[0] >= self.DISC_CHECK:
                 asked[0] = time.time()
                 if self.disc_gone(drive):
@@ -358,10 +376,11 @@ class Scan:
         from . import menus
         if not rep or rep.get("format") != "DVD" or not rep.get("content_hash"):
             return None
+        self.step("program")
         di.step("routes")
         t0 = time.time()
         try:
-            vlc = menus.find_vlc(self.settings.get("vlc") or None)
+            vlc = self.vlc()
             # (VLC's waits told: the disc taken out meanwhile ends the scan there, SystemExit, not minutes on)
             with menus.waits_told(self.gone_check(drive)):
                 structure = menu_data(drive, rep["content_hash"], vlc, lambda m: di.logger.info(i18n.log("menus: {line}", line=m.strip())),
@@ -382,6 +401,7 @@ class Scan:
         from . import bdmenus
         if not rep or rep.get("format") != "Blu-ray" or rep.get("kind") == "tv":
             return
+        self.step("disc-menus")
         try:
             entries, texts = bdmenus.menu_project(drive), None
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
@@ -488,15 +508,17 @@ class Scan:
             if before is not None and before.get("staked_out"):
                 rep["staked_out"] = True          # (its titles still wait for you in Edit titles)
             return rep
-        vlc = menus.find_vlc(self.settings.get("vlc") or None)
+        vlc = self.vlc()
         if not self.stakeout_in_scan(rep, vlc):
             return self.menus_witness(drive, args, rep)
+        self.step("detect")
         di.step("stakeout")
         try:
             raw = self.stakeouts[h] = self.stakeout(rep, vlc)
         except menus.Cancelled:          # (its disc taken out: the scan ends there, as a disc gone mid-scan)
             if self.disc_gone(drive):
                 raise SystemExit("the disc was removed")
+            self.check()                 # (the scan called off: it ends here)
             return self.menus_witness(drive, args, rep)
         except menus.Unsupported:        # (why, in the log: the scan goes on)
             self.notice("unsupported")
@@ -592,8 +614,12 @@ class Scan:
         return bdhdmv.available() and bdhdmv.aacs_library() is not None
 
     def menus_mode(self, rep):
-        """Settings > Disc: "never", or when the scan asks the menus of a disc like this."""
-        return self.settings.get("detect_in_scan", "never") if menus_on(self.settings, rep.get("format")) else "never"
+        """When the scan runs Detect titles on a disc like this (--detect-when: "uncertain", "unknown"), or "never":
+        not a step it runs (--steps, --skip), or not for its format (--detect-formats)."""
+        o = self.options
+        if "detect" not in self.steps or rep.get("format") not in (getattr(o, "detect_formats", None) or ()):
+            return "never"
+        return getattr(o, "detect_when", None) or "uncertain"
 
     def menus_wanted(self, rep):
         """Whether the scan asks a disc's menus (Settings > Disc, with Detect titles on): when
@@ -619,7 +645,7 @@ class Scan:
         feature: its menu's posters. The scan's answer as it was when the menus say nothing new
         (for a guess: unless they make it several films, or sure)."""
         from . import menus
-        vlc = menus.find_vlc(self.settings.get("vlc") or None)
+        vlc = self.vlc() if "menus" in self.steps or staked else None     # (its look in VLC: the menus step)
         asked = self.menus_again == (rep or {}).get("content_hash")      # (Detect titles found several films)
         self.menus_again = None
         # (a Blu-ray's: its stakeout's pages only, drawn from its files, no VLC needed or looked through)
@@ -635,6 +661,7 @@ class Scan:
             not di.is_probable(rep.get("candidates"))
         if not (unnamed or several or asked or guess):
             return rep
+        self.step("menus")
         di.step("menus")
         phrases = menus.menu_phrases(drive, vlc, rep.get("content_hash"), log=di.logger.info,
                                      is_word=di.word_checker(getattr(args, "imdb_dir", None)))
@@ -663,7 +690,7 @@ class Scan:
         default): a disc nothing has named for sure (not yours, not TheDiscDB's, no probable candidate) -- a
         film's or a show's -- or one film named whose titles hold another film's worth of video (more_films:
         In the Navy, and Hold That Ghost beside it). Not a disc of extras."""
-        if not self.settings.get("use_credits", True) or not rep or rep.get("from_sample") or not rep.get("path"):
+        if "credits" not in self.steps or not rep or rep.get("from_sample") or not rep.get("path"):
             return False
         if rep.get("format") not in self.CREDITS_FORMATS or rep.get("extras_disc"):
             return False
@@ -675,8 +702,7 @@ class Scan:
 
     def credits_vlc(self):
         """VLC's folder, for a DVD's frames (its decryption, the film's sectors scrambled), or None."""
-        from . import menus
-        return menus.find_vlc(self.settings.get("vlc") or None)
+        return self.vlc()
 
     @staticmethod
     def credits_titles(rep):
@@ -722,9 +748,11 @@ class Scan:
             return rep
         want = "episode" if rep.get("kind") == "tv" else "film"     # (what each title's thought to be)
         guesses = credits_guesses(rep)
-        words = [re.sub(r"[_.]+", " ", rep.get("label") or "")] + list(getattr(args, "menu_phrases", None) or []) +             [x.get("name") or "" for v in (rep.get("menu_found") or {}).values() if isinstance(v, list)
+        words = [re.sub(r"[_.]+", " ", rep.get("label") or "")] + list(getattr(args, "menu_phrases", None) or []) + \
+            [x.get("name") or "" for v in (rep.get("menu_found") or {}).values() if isinstance(v, list)
              for x in v if isinstance(x, dict)]                # (the disc's own words: its label's, its menus')
         from . import credits
+        self.step("credits")
         di.step("footage")
         t0 = time.time()
         say = lambda line: di.logger.info(i18n.log("credits: {line}", line=line))
@@ -844,11 +872,9 @@ class Scan:
         def log(line):
             di.logger.info(i18n.log("menus: {line}", line=line.strip()))
             check()
-        told = self.progress
-
         def progress(stage, k=0, n=0):
             check()
-            told(stage, k, n)
+            self.progress(stage, k, n)
         root = rep["path"]
         if rep.get("format") == "Blu-ray":        # (its menus read from its own files, nothing played)
             from . import bdmenus
@@ -873,7 +899,7 @@ class Scan:
                                   opener=lambda: self.bd_disc(rep, log),
                                   tv=rep.get("kind") == "tv",
                                   # (a quick crawl, each title's best button; every one, if Settings ask)
-                                  scope="language" if self.settings.get("menu_every_title") else "titles",
+                                  scope="language" if getattr(self.options, "every_title", False) else "titles",
                                   is_word=self.crawl_words(rep, self.args()), anchored=anchored_titles(rep))
             except (menus.Cancelled, menus.Unsupported):
                 raise                    # (called off; a Java menu after all)
@@ -892,7 +918,7 @@ class Scan:
         args = self.args()
         # (the IMDb index as a dictionary: which of Windows OCR's two readings has real words)
         result = menus.crawl(root, vlc, structure, out, log=log, is_word=self.crawl_words(rep, args),
-                             tv=rep.get("kind") == "tv", every_title=bool(self.settings.get("menu_every_title")),
+                             tv=rep.get("kind") == "tv", every_title=bool(getattr(self.options, "every_title", False)),
                              progress=progress, anchored=anchored_titles(rep, number=True))
         result["suspects"] = sum(1 for p in result["pages"] for b in p["buttons"] if "chain" in b)
         return result

@@ -352,3 +352,12 @@ class FakeGitHub:
     def stop(self):
         self.srv.shutdown()
         self.srv.server_close()
+
+
+def settings_scan(settings=None, notice=None, **kw):
+    """A scan (scan.Scan) as the app runs one for these settings: put as the command line (app.settings_cli), the
+    scan reading no settings of its own. notice: told each notice's word."""
+    from disc_detective import app, core, scan
+    if notice is not None:
+        kw["events"] = lambda event, **data: notice(data["what"]) if event == "notice" else None
+    return scan.Scan(core.cli_args(app.settings_cli(settings or {})), **kw)

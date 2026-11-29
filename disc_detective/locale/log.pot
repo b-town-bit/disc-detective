@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-28 16:23-0600\n"
+"POT-Creation-Date: 2026-11-29 09:20-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -71,17 +71,7 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "scan of {drive}: {error}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "scan of {drive}: the disc was removed ({msg})"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "scan of {drive} failed"
+msgid "scan: disc-detective scan {drive} {options}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -762,6 +752,40 @@ msgstr ""
 #: disc_detective/credits.py
 #, python-brace-format
 msgid "MPA certificate numbers: {count}"
+msgstr ""
+
+#: disc_detective/jobs.py
+msgid "a job's listener failed"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "{job} of {drive}: called off"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "{job} of {drive}: {error}"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "scan of {drive}: {error}"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "scan of {drive}: the disc was removed ({msg})"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "scan of {drive} failed"
+msgstr ""
+
+#: disc_detective/jobs.py
+#, python-brace-format
+msgid "{job} of {drive} failed"
 msgstr ""
 
 #: disc_detective/makemkv.py

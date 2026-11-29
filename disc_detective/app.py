@@ -38,7 +38,7 @@ from .kinds import Role, Type, join_title, title_parts
 from . import makemkv
 from . import tools
 from . import scan as sc
-from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, menus_on, short_films,
+from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, short_films,
                    title_word, NOT_IN_MENUS, ROLE_TYPES)
 from .makemkv import MAKEMKV_SWITCHES, makemkv_source
 from . import theme as th
@@ -624,6 +624,55 @@ def linked_dest(episode_file, name, kind):
     if opening and words.lower().startswith(opening.lower()) and words[len(opening):].strip():
         words = words[len(opening):].strip()
     return "%s - %s-%s.mkv" % (stem, words, EXTRA_SUFFIXES.get(kind, "other"))
+
+
+def menus_on(settings, disc_format):
+    """Whether a disc of this format may have its menus crawled, Detect titles on offer for it: Settings >
+    Disc's own switch for each. Any Blu-ray with its switch on, whatever it is: "experimental" is
+    for those it can't read yet, and a crawl that finds nothing leaves the scan as it was. Not a Blu-ray's
+    menu files: those are part of any scan, and cost nothing."""
+    return bool(settings.get({"DVD": "menu_detect", "Blu-ray": "bluray_menus"}.get(disc_format)))
+
+
+SECRET_FLAGS = ("--tmdb-key", "--gemini-key")
+
+
+def settings_cli(settings):
+    """The app's settings as the command line puts them (core.make_parser's words): the scan reads no settings of
+    its own, the app's are turned into its call (the user's, 2026-11-29). Detect titles in a scan (Settings > Disc,
+    "During a scan") for the formats whose switch is on; credits as "Use credits to help identify" says."""
+    st = settings or {}
+    argv = []
+    skip = []
+    formats = [f for f, key in (("dvd", "menu_detect"), ("bluray", "bluray_menus")) if st.get(key)]
+    when = {"weak": "uncertain", "unknown": "unknown"}.get(st.get("detect_in_scan", "never"))
+    if when and formats:
+        argv += ["--detect-when", when, "--detect-formats", ",".join(formats)]
+    else:
+        skip.append("detect")
+    if not st.get("use_credits", True):
+        skip.append("credits")
+    if skip:
+        argv += ["--skip", ",".join(skip)]
+    if st.get("menu_every_title"):
+        argv.append("--every-title")
+    if st.get("vlc"):
+        argv += ["--vlc", st["vlc"]]
+    if st.get("episode_order", "aired") != "aired":
+        argv += ["--episode-order", st["episode_order"]]
+    for flag, key in (("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key")):
+        if st.get(key):
+            argv += [flag, st[key]]
+    return argv
+
+
+def shown_cli(argv):
+    """A command line as the log may show it: its keys hidden."""
+    out = list(argv)
+    for i, w in enumerate(out[:-1]):
+        if w in SECRET_FLAGS:
+            out[i + 1] = "***"
+    return " ".join('"%s"' % w if " " in w else w for w in out)
 
 
 def plan_rip(rep, mk_titles, include_extras, selected=None):
@@ -1254,6 +1303,7 @@ class App:
         self._menus_again = None      # a disc to identify again from its menus (Detect titles found several films)
         self._before = None           # the case on the desk before a scan cleared it (scan_done carries its menus over)
         self._stakeouts = {}          # {fingerprint: a stakeout's raw result}: this session's, reused by its scans
+        self.scan_job = None          # (the scan running: jobs.Job, its cancel() calls it off)
         # each drive as last asked, off the Tk thread (a stuck drive mustn't freeze the window):
         # {drive: ("ready", label) | ("empty", None) | ("busy", None)}; the asking, one at a time per drive
         self._drive_state, self._probes, self._drive_recheck, self._drives = {}, {}, None, []
@@ -2121,8 +2171,10 @@ class App:
 
     # ---- settings ----
     def scan_args(self):
-        """Identifier settings from the Settings dialog (scan.scan_args: safe to read off the Tk thread)."""
-        return sc.scan_args(self.settings)
+        """The command line's settings for the Settings dialog's (settings_cli, core.cli_args: safe to read off the
+        Tk thread). Given as core.default_args' overrides: the settings the command line's defaults don't have."""
+        said, plain = vars(di.cli_args(settings_cli(self.settings))), vars(di.cli_args([]))
+        return di.default_args(**{k: v for k, v in said.items() if plain.get(k) != v})
 
     def makemkv_exe(self):
         exe = self.settings.get("makemkv")
@@ -2649,11 +2701,24 @@ class App:
         self.tell(_("Arriving at the scene…"))
         self.run_bg(self._scan_worker, drive, lab)
 
-    def scanner(self):
-        """The scan's steps (scan.Scan), as this window runs them: its settings, this session's stakeouts, a
-        crawl's progress on the status line, the drive asked whether its disc is still in, Detect titles' stop."""
-        return sc.Scan(self.settings, stakeouts=self._stakeouts, progress=self._crawl_progress(),
-                       notice=self._scan_notice, disc_gone=self.disc_gone, stop=self.detect_stop)
+    def scanner(self, stop=None):
+        """The scan's steps (scan.Scan), as this window runs them: its settings as the command line puts them, this
+        session's stakeouts, its events told here (scan_events), the drive asked whether its disc is still in,
+        Detect titles' stop (or the scan job's)."""
+        return sc.Scan(self.scan_args(), stakeouts=self._stakeouts, events=self.scan_events(),
+                       disc_gone=self.disc_gone, stop=stop or self.detect_stop)
+
+    def scan_events(self):
+        """A scan's events (jobs.Job's) as this window tells them: a crawl's progress on the status line, a notice
+        in the app's words. Posted: the scan runs off the Tk thread."""
+        progress = self._crawl_progress()
+
+        def told(event, **data):
+            if event == "progress":
+                progress(data.get("stage"), data.get("k", 0), data.get("n", 0))
+            elif event == "notice":
+                self._scan_notice(data.get("what"))
+        return told
 
     def _scan_notice(self, what):
         """A scan's word for the user (scan.Scan's notice), in the app's: posted, the scan runs off the Tk thread."""
@@ -2661,28 +2726,30 @@ class App:
             self.post(self.tell, _(self.UNSUPPORTED_STAKEOUT))
 
     def _scan_worker(self, drive, lab=None):
-        try:
-            self.wait_for_lab(lab)
-            again, self._menus_again = self._menus_again, None     # (Detect titles found several films: once)
-            rep = self.scanner().run(drive, before=self._before, menus_again=again)
+        """The scan as a job (jobs.Job, on this thread): its drive taken for it alone, its events told here, its
+        answer or what stopped it shown once the story's been told."""
+        from . import jobs
+        self.wait_for_lab(lab)
+        again, self._menus_again = self._menus_again, None     # (Detect titles found several films: once)
+        di.logger.info(i18n.log("scan: disc-detective scan {drive} {options}", drive=drive,
+                                options=shown_cli(settings_cli(self.settings))))
+
+        def work(job):
+            rep = self.scanner(stop=job.stop).run(drive, before=self._before, menus_again=again)
             # (taken out once the disc's been read, a step left out for it: no answer shown for a disc that isn't in)
             if self.disc_gone(drive):
                 raise SystemExit("the disc was removed")
+            return rep
+        job = jobs.Job("scan", work, drive=drive, disc_gone=self.disc_gone)
+        self.scan_job = job
+        try:
+            rep = job.run()
+        finally:
+            self.scan_job = None
+        if job.error is None:
             self.post(self.tell, lambda: self.scan_done(rep, None))   # once the story has been told
-        except SystemExit as exc:
-            msg = str(exc)               # (exc is gone once the except ends: the message is kept)
-            gone = self.disc_gone(drive)
-            # (a disc taken out isn't a problem to report: the log has it, errors.log doesn't)
-            (di.logger.info if gone else di.logger.warning)(i18n.log("scan of {drive}: {error}", drive=drive, error=exc))
-            self.post(self.tell, lambda: self.scan_done(None, msg, gone))
-        except Exception as exc:   # show it rather than dying silently in a thread
-            msg = "%s: %s" % (type(exc).__name__, exc)
-            gone = self.disc_gone(drive)     # (the disc taken out mid-scan: said so, plainly)
-            # (a read failing for its disc taken out, "the device is not ready": the log has it, errors.log doesn't)
-            if gone:
-                di.logger.info(i18n.log("scan of {drive}: the disc was removed ({msg})", drive=drive, msg=msg))
-            else:
-                di.logger.exception(i18n.log("scan of {drive} failed", drive=drive))
+        else:
+            msg, gone = job.error["message"], job.error["code"] == "disc-removed"
             self.post(self.tell, lambda: self.scan_done(None, msg, gone))
 
     def scan_done(self, rep, err, gone=False):

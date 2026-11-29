@@ -2605,7 +2605,7 @@ def test_the_scan_runs_the_discs_program(monkeypatch):
     monkeypatch.setattr(menus, "find_vlc", lambda folder=None: None)
     pmap = {"plays": {7: [{"page": [7, 26, 1], "button": 4, "chapter": 1}]}, "chains": {}, "chained": [6], "opening": []}
     monkeypatch.setattr(menus, "program_map", lambda root, s: pmap)
-    app = dd_scan.Scan({})
+    app = dd_scan.Scan()
     app.gone_check = lambda drive: (lambda *a: None)
     rep = {"format": "DVD", "content_hash": "A" * 32,
            "titles": [{"id": "Title 6", "role": "feature", "note": ""},
@@ -2643,7 +2643,7 @@ def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
     args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
     rep = {"format": "Blu-ray", "content_hash": h, "kind": "movie", "candidates": [],
            "labels": core.get_labels(con, h), "titles": [{"id": k, "role": "extra"} for k in labels]}
-    dd_scan.Scan({}).bd_menus("E:\\", args, rep)
+    dd_scan.Scan().bd_menus("E:\\", args, rep)
     saved = core.get_labels(con, h)
     assert sorted(saved) == ["00004.mpls", "00745.mpls", "00751.mpls"]
     assert saved["00745.mpls"]["title"] == "Cardshark Serenade" and saved["00751.mpls"]["title"] == "Eyes Wide Shut (mine)"
@@ -2676,7 +2676,7 @@ def test_a_menu_projects_whole_or_its_pieces_whichever_has_buttons(monkeypatch, 
                 con.execute("INSERT INTO titles (hash, title_id, role, duration) VALUES (?,?,?,?)",
                             (rep["content_hash"], x["id"], x["role"], x["duration"]))
         args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
-        dd_scan.Scan({}).bd_menus("E:\\", args, rep)
+        dd_scan.Scan().bd_menus("E:\\", args, rep)
         stored = dict(con.execute("SELECT title_id, role FROM titles").fetchall())
         assert stored == {x["id"]: x["role"] for x in rep["titles"]}      # (in your case files too)
         return {x["id"]: x["role"] for x in rep["titles"]}, set(rep["detected"])
@@ -3000,8 +3000,7 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     sure = {"format": "DVD", "kind": "movie", "path": "E:\\", "content_hash": "676F", "status": "probable: x",
             "candidates": [film], "discdb": {"hit": None}, "labels": {}, "films_apart": 1}
     guess = dict(sure, status="best guess: x", candidates=[dict(film, score=70), dict(film, imdb_id="tt2", score=66)])
-    scanner = app.scanner()
-    ask = lambda rep: scanner.stakeout_in_scan(rep, "vlc")
+    ask = lambda rep: app.scanner().stakeout_in_scan(rep, "vlc")       # (a scan's options: the settings as it began)
     assert not ask(guess)                                                # Detect titles is off
     app.settings.update(menu_detect=True, detect_in_scan="weak")
     assert ask(guess) and not ask(sure) and not ask(dict(guess, personal_hit={"truth": "x"}))
@@ -3015,6 +3014,7 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     app.settings["detect_in_scan"] = "weak"
     from disc_detective import menus
     monkeypatch.setattr(menus, "find_vlc", lambda d=None: "vlc")
+    scanner = app.scanner()
     calls = []
     raw = {"found": {"feature": 1, "extras": [], "promos": []}, "pages": [], "suspects": 2}
     monkeypatch.setattr(scanner, "stakeout", lambda rep, vlc: calls.append("stakeout") or raw)
