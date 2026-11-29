@@ -8,6 +8,7 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 from disc_detective import app as dd_app, core, menus  # noqa: E402
+from disc_detective import scan as dd_scan  # noqa: E402
 import fixtures  # noqa: E402
 
 pytestmark = pytest.mark.gui
@@ -1650,10 +1651,10 @@ def test_detected_titles_shape_the_rip_plan_under_your_labels():
                       {"id": "Title 11", "role": "extra", "duration": 316}],
            "labels": {"Title 11": {"type": "Interview", "title": "My Own Name"}},
            "discdb": {"hit": {"titles": [{"source": "09", "item": {"type": "Trailer", "title": "Teaser"}}]}}}
-    assert dd_app.discdb_named(rep) == {"Title 9"}
+    assert dd_scan.discdb_named(rep) == {"Title 9"}
     found = {"feature": 1, "extras": [{"title": 10, "name": "An Invitation to Film"},
                                       {"title": 11, "name": "Menu Name"}], "promos": []}
-    rep["detected"] = menus.detected_labels(found, rep["titles"], keep=set(rep["labels"]) | dd_app.discdb_named(rep))
+    rep["detected"] = menus.detected_labels(found, rep["titles"], keep=set(rep["labels"]) | dd_scan.discdb_named(rep))
     core.apply_labels(rep["titles"], dd_app.all_labels(rep))
     roles = {t["id"]: t["role"] for t in rep["titles"]}
     assert roles == {"Title 1": "feature", "Title 5": "promo", "Title 6": "promo", "Title 9": "extra",
@@ -2604,17 +2605,18 @@ def test_the_scan_runs_the_discs_program(monkeypatch):
     monkeypatch.setattr(menus, "find_vlc", lambda folder=None: None)
     pmap = {"plays": {7: [{"page": [7, 26, 1], "button": 4, "chapter": 1}]}, "chains": {}, "chained": [6], "opening": []}
     monkeypatch.setattr(menus, "program_map", lambda root, s: pmap)
-    app = types.SimpleNamespace(settings={}, gone_check=lambda drive: (lambda *a: None))
+    app = dd_scan.Scan({})
+    app.gone_check = lambda drive: (lambda *a: None)
     rep = {"format": "DVD", "content_hash": "A" * 32,
            "titles": [{"id": "Title 6", "role": "feature", "note": ""},
                       {"id": "Title 7", "role": "duplicate", "note": "same video as Title 6"}]}
-    assert dd_app.App._program_map(app, "E:", rep) is pmap and read == ["E:"] and "A" * 32 in kept
-    assert dd_app.App._program_map(app, "E:", rep) is pmap and read == ["E:"]        # (kept: not read again)
-    dd_app.App._program_seen(app, rep, pmap)
+    assert app.program_map("E:", rep) is pmap and read == ["E:"] and "A" * 32 in kept
+    assert app.program_map("E:", rep) is pmap and read == ["E:"]        # (kept: not read again)
+    app.program_seen(rep, pmap)
     assert [t["role"] for t in rep["titles"]] == ["duplicate", "feature"]
-    assert dd_app.App._program_map(app, "E:", dict(rep, format="Blu-ray")) is None
+    assert app.program_map("E:", dict(rep, format="Blu-ray")) is None
     monkeypatch.setattr(menus, "program_map", lambda root, s: (_ for _ in ()).throw(OSError("no disc")))
-    assert dd_app.App._program_map(app, "E:", rep) is None                            # (never fails the scan)
+    assert app.program_map("E:", rep) is None                            # (never fails the scan)
 
 
 def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
@@ -2641,7 +2643,7 @@ def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
     args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
     rep = {"format": "Blu-ray", "content_hash": h, "kind": "movie", "candidates": [],
            "labels": core.get_labels(con, h), "titles": [{"id": k, "role": "extra"} for k in labels]}
-    dd_app.App._bd_menus_seen(types.SimpleNamespace(settings={}), "E:\\", args, rep)
+    dd_scan.Scan({}).bd_menus("E:\\", args, rep)
     saved = core.get_labels(con, h)
     assert sorted(saved) == ["00004.mpls", "00745.mpls", "00751.mpls"]
     assert saved["00745.mpls"]["title"] == "Cardshark Serenade" and saved["00751.mpls"]["title"] == "Eyes Wide Shut (mine)"
@@ -2674,7 +2676,7 @@ def test_a_menu_projects_whole_or_its_pieces_whichever_has_buttons(monkeypatch, 
                 con.execute("INSERT INTO titles (hash, title_id, role, duration) VALUES (?,?,?,?)",
                             (rep["content_hash"], x["id"], x["role"], x["duration"]))
         args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
-        dd_app.App._bd_menus_seen(types.SimpleNamespace(settings={}), "E:\\", args, rep)
+        dd_scan.Scan({}).bd_menus("E:\\", args, rep)
         stored = dict(con.execute("SELECT title_id, role FROM titles").fetchall())
         assert stored == {x["id"]: x["role"] for x in rep["titles"]}      # (in your case files too)
         return {x["id"]: x["role"] for x in rep["titles"]}, set(rep["detected"])
@@ -2703,13 +2705,13 @@ def test_a_menus_play_alls_put_the_scan_right():
               ((1, 3392, "play-all", "plays Title 2, Title 3"), (2, 1469, "feature", ""), (3, 1923, "feature", ""),
                (7, 1862, "duplicate", "same video as Title 6"), (16, 425, "extra", "episode-length"),
                (17, 140, "junk", ""), (18, 140, "extra", ""), (19, 140, "extra", ""))]
-    dd_app.menu_play_alls(titles, found)
+    dd_scan.menu_play_alls(titles, found)
     assert [(t["role"], t["note"]) for t in titles if t["id"] in ("Title 1", "Title 16")] == \
         [("play-all", "plays Title 2, Title 3, Title 7"), ("play-all", "plays Title 17, Title 18, Title 19")]
     # a Play All whose page leaves out a title the scan saw in it, or not as long as its page's: as it was
     titles[4].update(role="extra", duration=900, note="episode-length")
     titles[0]["note"] = "plays Title 2, Title 5"
-    dd_app.menu_play_alls(titles, found)
+    dd_scan.menu_play_alls(titles, found)
     assert titles[0]["note"] == "plays Title 2, Title 5" and titles[4]["role"] == "extra"
 
 
@@ -2776,9 +2778,9 @@ def test_a_shows_long_episodes_are_no_second_film():
     a show's, so no second film is looked for or reported ("a second feature we couldn't name")."""
     film = {"kind": "movie", "name": "In the Navy", "score": 99, "imdb_id": "tt1"}
     rep = {"format": "DVD", "status": "probable: ...", "films_apart": 2, "candidates": [film], "discdb": {"hit": None}}
-    assert dd_app.App.more_films(rep)
+    assert dd_scan.Scan.more_films(rep)
     show = dict(rep, kind="tv", candidates=[dict(film, kind="tv", name="Merlin", imdb_id="tt0130414")])
-    assert not dd_app.App.more_films(show)
+    assert not dd_scan.Scan.more_films(show)
 
 
 def test_a_guess_for_a_disc_of_two_films_asks_the_menus(gui, monkeypatch):
@@ -2800,24 +2802,25 @@ def test_a_guess_for_a_disc_of_two_films_asks_the_menus(gui, monkeypatch):
            "candidates": [film, dict(film, name="Hollywood", score=80.6, imdb_id="tt2")], "discdb": {"hit": None}}
     pair = {"kind": "collection", "name": "One Night in the Tropics & Buck Privates", "score": 95, "items": []}
     args = SimpleNamespace()
+    witness = app.scanner().menus_witness
     monkeypatch.setattr(core, "identify", lambda drive, args: {"candidates": [pair], "status": "best guess: x"})
-    assert app._menus_witness("E:\\", args, rep)["candidates"][0] is pair and read == ["E00F"]
+    assert witness("E:\\", args, rep)["candidates"][0] is pair and read == ["E00F"]
     monkeypatch.setattr(core, "identify", lambda drive, args: {"candidates": rep["candidates"], "status": "best guess: x"})
-    got = app._menus_witness("E:\\", args, rep)
+    got = witness("E:\\", args, rep)
     assert got is rep and got["more_films"]                                       # nothing better: the guess stands
     read.clear()
     sure = dict(rep, candidates=[dict(film, score=99)])
-    got = app._menus_witness("E:\\", args, sure)
+    got = witness("E:\\", args, sure)
     assert got is sure and read == ["E00F"] and got["more_films"]                 # asked; it stands, another film?
     monkeypatch.setattr(core, "identify", lambda drive, args: {"candidates": [pair], "status": "best guess: x"})
-    assert app._menus_witness("E:\\", args, dict(sure))["candidates"][0] is pair  # the menus make it two films
+    assert witness("E:\\", args, dict(sure))["candidates"][0] is pair  # the menus make it two films
     read.clear()
     mine = dict(sure, personal_hit={"truth": "In the Navy (1941)"})
     mine.pop("more_films")
-    assert app._menus_witness("E:\\", args, mine) is mine and not read and not mine.get("more_films")
+    assert witness("E:\\", args, mine) is mine and not read and not mine.get("more_films")
     one = dict(rep, films_apart=1)
     one.pop("more_films")
-    assert app._menus_witness("E:\\", args, one) is one and not read and not one.get("more_films")   # cuts
+    assert witness("E:\\", args, one) is one and not read and not one.get("more_films")   # cuts
     # Detect titles finds two films on a disc named as one: it's identified again, from the menus
     scans = []
     monkeypatch.setattr(app, "scan", lambda: scans.append(app._menus_again))
@@ -2997,7 +3000,8 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     sure = {"format": "DVD", "kind": "movie", "path": "E:\\", "content_hash": "676F", "status": "probable: x",
             "candidates": [film], "discdb": {"hit": None}, "labels": {}, "films_apart": 1}
     guess = dict(sure, status="best guess: x", candidates=[dict(film, score=70), dict(film, imdb_id="tt2", score=66)])
-    ask = lambda rep: app.stakeout_in_scan(rep, "vlc")
+    scanner = app.scanner()
+    ask = lambda rep: scanner.stakeout_in_scan(rep, "vlc")
     assert not ask(guess)                                                # Detect titles is off
     app.settings.update(menu_detect=True, detect_in_scan="weak")
     assert ask(guess) and not ask(sure) and not ask(dict(guess, personal_hit={"truth": "x"}))
@@ -3013,29 +3017,29 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     monkeypatch.setattr(menus, "find_vlc", lambda d=None: "vlc")
     calls = []
     raw = {"found": {"feature": 1, "extras": [], "promos": []}, "pages": [], "suspects": 2}
-    monkeypatch.setattr(app, "_stakeout", lambda rep, vlc: calls.append("stakeout") or raw)
-    monkeypatch.setattr(app, "_menus_witness", lambda drive, args, rep, staked=False: calls.append(("read", staked)) or rep)
-    monkeypatch.setattr(app, "_name_titles", lambda r, rep: dict(r["found"], named_for=rep["candidates"][0]["name"]))
-    got = app._menus_seen("E:\\", SimpleNamespace(), dict(guess))
+    monkeypatch.setattr(scanner, "stakeout", lambda rep, vlc: calls.append("stakeout") or raw)
+    monkeypatch.setattr(scanner, "menus_witness", lambda drive, args, rep, staked=False: calls.append(("read", staked)) or rep)
+    monkeypatch.setattr(scanner, "name_titles", lambda r, rep: dict(r["found"], named_for=rep["candidates"][0]["name"]))
+    got = scanner.menus("E:\\", SimpleNamespace(), dict(guess))
     assert calls == ["stakeout", ("read", True)] and got["staked_out"] and got["menu_raw"] is raw
     assert got["menu_found"]["named_for"] == "Keep 'Em Flying"
     calls.clear()
-    app._before = dict(got)                                              # the same disc again: kept
-    again = app._menus_seen("E:\\", SimpleNamespace(), dict(guess))
+    scanner.before = dict(got)                                           # the same disc again: kept
+    again = scanner.menus("E:\\", SimpleNamespace(), dict(guess))
     assert "stakeout" not in calls and again["menu_raw"] is raw and again["staked_out"]
     # a disc with no menu to answer (Psych's bonus disc): no error, the scan goes on without one
     def no_menu(rep, vlc):
         raise menus.Lost("couldn't tell which menu VLC is on")
-    monkeypatch.setattr(app, "_stakeout", no_menu)
+    monkeypatch.setattr(scanner, "stakeout", no_menu)
     app._stakeouts.clear()
-    app._before = None
+    scanner.before = None
     calls.clear()
     errors = []
     monkeypatch.setattr(core.logger, "exception", lambda *a, **k: errors.append(a))
-    quiet = app._menus_seen("E:\\", SimpleNamespace(), dict(guess))
+    quiet = scanner.menus("E:\\", SimpleNamespace(), dict(guess))
     assert calls == [("read", False)] and not errors and "menu_raw" not in quiet and not quiet.get("staked_out")
     app._stakeouts["%s" % guess.get("content_hash")] = raw
-    monkeypatch.setattr(app, "_stakeout", lambda rep, vlc: raw)
+    monkeypatch.setattr(scanner, "stakeout", lambda rep, vlc: raw)
     # what it named waits in Edit titles: the footer says so
     app._before = None
     titles = [{"id": "Title 1", "role": "feature", "duration": 5160}, {"id": "Title 3", "role": "extra", "duration": 100}]
@@ -3166,10 +3170,10 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
     # in, the scan called off; and so for one taken out as its answer waits its turn on the desk
     rep = {"path": "Z:\\", "format": "DVD", "content_hash": "A" * 32}
     monkeypatch.setattr(dd_app.di, "identify", lambda drive, args: dict(rep))
-    for step in ("_menu_style", "_files_saved", "_program_seen", "_bd_menus_seen"):
-        monkeypatch.setattr(app, step, lambda *a: None)
-    monkeypatch.setattr(app, "_program_map", lambda drive, r: None)
-    monkeypatch.setattr(app, "_menus_seen", lambda drive, args, r: r)
+    for step in ("menu_style", "files_saved", "program_seen", "bd_menus"):
+        monkeypatch.setattr(dd_scan.Scan, step, lambda *a: None)
+    monkeypatch.setattr(dd_scan.Scan, "program_map", lambda self, drive, r: None)
+    monkeypatch.setattr(dd_scan.Scan, "menus", lambda self, drive, args, r: r)
     monkeypatch.setattr(app, "disc_gone", lambda drive: True)
     app.set_status("")
     app._scan_worker("Z:\\")
@@ -3467,9 +3471,9 @@ def test_a_disc_taken_out_mid_stakeout_ends_it_within_seconds(gui, tmp_path, mon
     from disc_detective import menus
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
-    monkeypatch.setattr(dd_app.App, "DISC_CHECK", 0.0)
+    monkeypatch.setattr(dd_scan.Scan, "DISC_CHECK", 0.0)
     monkeypatch.setattr(core, "same_disc", lambda root, h: True)      # (the disc scanned, at first)
-    monkeypatch.setattr(dd_app, "menu_data", lambda *a, **k: {})
+    monkeypatch.setattr(dd_scan, "menu_data", lambda *a, **k: {})
     out = {"in": True}
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: not out["in"])
     waits = []
@@ -3506,14 +3510,14 @@ def test_detect_titles_reads_a_menu_project_again_with_no_stakeout(gui, monkeypa
     def bd_seen(self, drive, args, rep):
         seen.append(drive)
         rep["detected"] = {"00758.mpls": {"type": "Music", "title": "Shining Star", "note": "its menu button"}}
-    monkeypatch.setattr(dd_app.App, "_bd_menus_seen", bd_seen)
-    monkeypatch.setattr(dd_app.App, "_stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Unsupported("BD-J")))
+    monkeypatch.setattr(dd_scan.Scan, "bd_menus", bd_seen)
+    monkeypatch.setattr(dd_scan.Scan, "stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Unsupported("BD-J")))
     outcomes = []
     monkeypatch.setattr(app, "detect_outcome", lambda text, colour: outcomes.append(text))
     rep = {"content_hash": "D8A7ED9A" + "0" * 24, "format": "Blu-ray", "kind": "movie", "path": "E:\\", "bd_project": 41,
            "titles": [{"id": "00758.mpls", "role": "extra", "duration": 124.0}], "labels": {}}
     app.rep = rep
-    assert app.reads_without_vlc(rep)                         # (no VLC needed to ask)
+    assert dd_scan.Scan.reads_without_vlc(rep)                # (no VLC needed to ask)
     app._detect_worker(rep, None)
     assert pump(lambda: outcomes, 5)
     assert seen == ["E:\\"] and outcomes == ["The disc's own files name 1 of its titles"]
@@ -3558,16 +3562,16 @@ def test_a_disc_taken_out_during_the_scans_stakeout_ends_the_scan(gui, monkeypat
     from disc_detective import menus
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
-    monkeypatch.setattr(dd_app.App, "stakeout_in_scan", lambda self, rep, vlc: True)
-    monkeypatch.setattr(dd_app.App, "_menu_files", lambda self, rep: None)
-    monkeypatch.setattr(dd_app.App, "_stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Cancelled()))
-    monkeypatch.setattr(dd_app.App, "_menus_witness", lambda self, drive, args, rep, staked=False: dict(rep, witnessed=True))
+    monkeypatch.setattr(dd_scan.Scan, "stakeout_in_scan", lambda self, rep, vlc: True)
+    monkeypatch.setattr(dd_scan.Scan, "menu_files", lambda self, rep: None)
+    monkeypatch.setattr(dd_scan.Scan, "stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Cancelled()))
+    monkeypatch.setattr(dd_scan.Scan, "menus_witness", lambda self, drive, args, rep, staked=False: dict(rep, witnessed=True))
     rep = {"content_hash": "9" * 32, "format": "Blu-ray", "kind": "movie", "path": "E:\\", "titles": []}
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: True)
     with pytest.raises(SystemExit):
-        app._menus_seen("E:\\", SimpleNamespace(), rep)
+        app.scanner().menus("E:\\", SimpleNamespace(), rep)
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: False)
-    assert app._menus_seen("E:\\", SimpleNamespace(), rep).get("witnessed")
+    assert app.scanner().menus("E:\\", SimpleNamespace(), rep).get("witnessed")
 
 
 def test_another_disc_in_the_drive_isnt_ripped(gui, tmp_path, monkeypatch):
@@ -3596,7 +3600,7 @@ def test_a_disc_taken_out_during_the_scans_program_step_ends_the_scan(gui, monke
     from disc_detective import menus
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
-    monkeypatch.setattr(dd_app.App, "DISC_CHECK", 0.0)
+    monkeypatch.setattr(dd_scan.Scan, "DISC_CHECK", 0.0)
     out = {"in": True}
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: not out["in"])
 
@@ -3604,9 +3608,9 @@ def test_a_disc_taken_out_during_the_scans_program_step_ends_the_scan(gui, monke
         for i in range(1000):                    # (VLC waiting on the drive)
             out["in"] = i < 2
             menus.pause(0)
-    monkeypatch.setattr(dd_app, "menu_data", menu_data)
+    monkeypatch.setattr(dd_scan, "menu_data", menu_data)
     with pytest.raises(SystemExit):
-        app._program_map("E:\\", {"format": "DVD", "content_hash": "B" * 32})
+        app.scanner().program_map("E:\\", {"format": "DVD", "content_hash": "B" * 32})
     out["in"] = True                            # (not after the step: nothing asked)
     menus.pause(0)
 
@@ -3875,6 +3879,69 @@ def test_the_main_movies_and_episodes_anchored_for_the_menus_search():
                       {"id": "Title 3", "role": "extra"}, {"id": "Title 4", "role": "episode"},
                       {"id": "Title 5", "role": "feature"}],
            "labels": {"Title 3": {"type": "MainMovie"}, "Title 5": {"type": "Extra"}}}
-    assert dd_app.anchored_titles(rep, number=True) == {1: "main", 2: "main", 3: "main", 4: "episode"}
+    assert dd_scan.anchored_titles(rep, number=True) == {1: "main", 2: "main", 3: "main", 4: "episode"}
     bd = {"titles": [{"id": "00030.mpls", "role": "extra"}, {"id": "00059.mpls", "role": "feature"}], "labels": {}}
-    assert dd_app.anchored_titles(bd) == {"00059.mpls": "main"}
+    assert dd_scan.anchored_titles(bd) == {"00059.mpls": "main"}
+
+
+def test_titles_the_disc_wouldnt_read_all_of_are_marked(gui, monkeypatch, tmp_path):
+    """Where the disc wouldn't read a title's video (a CRC error), and a title MakeMKV read short: a warning
+    icon by each such title in Choose titles and Edit titles, its note saying the disc had read errors there; a READ
+    ERRORS pill on the rip card (a click: Edit titles) only while such a title is being ripped. A menu's stream that
+    wouldn't read (Hitch's film's pop-up menu) is the log's alone: the rip never reads it."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    rep = {"content_hash": "7" * 32, "format": "Blu-ray", "kind": "movie", "best_guess": "Film (2005)", "path": str(tmp_path),
+           "candidates": [{"kind": "movie", "name": "Film", "year": 2005, "imdb_id": "tt0000002", "score": 90}],
+           "titles": [{"id": "00034.mpls", "role": "feature", "duration": 7096},
+                      {"id": "00009.mpls", "role": "extra", "duration": 229}], "labels": {},
+           "unreadable": [{"file": "00038.m2ts", "what": "video", "error": "Data error (cyclic redundancy check). (os error 23)",
+                           "titles": ["00034.mpls"]}]}
+    monkeypatch.setattr(app, "lab_short", lambda r: [{"id": "00009.mpls", "seconds": 40}])
+    app.extras.set(True)
+    app.rep = rep
+    app.show_waiting()
+    root.update()
+    assert app.trouble_tag.winfo_manager() and "read errors" in app.trouble_note()   # (on the card)
+    opened = []
+    monkeypatch.setattr(app, "edit_titles", lambda: opened.append(1))
+    app.trouble_badge.event_generate("<Button-1>")
+    assert opened
+    warning = str(dd_app.th.icon("warning"))
+
+    def marked(top):
+        out, todo = [], [top]
+        while todo:
+            w = todo.pop()
+            todo.extend(w.winfo_children())
+            img = w.cget("image") if isinstance(w, dd_app.ttk.Label) else ()
+            if warning in [str(x) for x in (img if isinstance(img, (tuple, list)) else [img])]:
+                out.append(w)
+        return out
+    picker = dd_app.TitlePicker(root, app)
+    assert len(marked(picker.top)) == 2
+    picker.top.destroy()
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert len(marked(d.top)) == 2
+    assert d.trouble["00034.mpls"][0]["what"] == "video"
+    assert d.trouble["00009.mpls"][0]["what"] == "short"
+    assert dd_app.trouble_tip(d.trouble["00034.mpls"]) == "The disc had read errors affecting this title. The log has the details."
+    d.close()
+    app.selected = {"00009.mpls"}         # (only the extra read short: still a title being ripped)
+    app.show_waiting()
+    assert app.trouble_tag.winfo_manager() and "1 title you're ripping" in app.trouble_note()
+    monkeypatch.setattr(app, "lab_short", lambda r: [])     # (the film's video alone, the film not ripped: no pill)
+    app.show_waiting()
+    assert not app.trouble_tag.winfo_manager()
+    app.selected = None
+    app.extras.set(False)
+    app.show_waiting()
+    assert app.trouble_tag.winfo_manager()            # (the film ripped again)
+    # (Hitch: only the film's pop-up menu wouldn't read, 00039; its rip never reads it: no pill, no icon, the log's)
+    rep["unreadable"] = [{"file": "00039.m2ts", "what": "menu", "error": "Data error", "titles": ["00034.mpls"]}]
+    app.show_waiting()
+    assert not app.trouble_tag.winfo_manager()
+    picker = dd_app.TitlePicker(root, app)
+    assert not marked(picker.top)
+    picker.top.destroy()

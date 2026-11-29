@@ -2747,3 +2747,36 @@ def test_ocrs_slips_in_numbers_are_put_right_but_codes_are_left_alone():
     for code in ("SN124B", "SN12O4B", "UNIT 4O7B", "OO7", "1OO", "T-1000", "PG-13", "MP3", "R2-D2", "CX.00013", "4K", "1080P"):
         assert fix(code) == code, code
     assert menus.number_slips("SE7EN", lambda w: w.lower() in {"se7en", "seven"}) == "SE7EN"   # (a word it knows)
+
+
+def test_a_pages_heading_and_the_button_opening_it_weigh_alike():
+    """Of a page's heading and the button it's opened by, the one naming a type says what its titles are: a hub's
+    heading ("SPECIAL FEATURES", Hitch's tab bar on every page under it) says only Extra; two types told apart,
+    neither. A title's own words weigh as much."""
+    hub, trailers = {"heading_line": "SPECIAL FEATURES"}, {"heading_line": "TRAILERS"}
+    assert menus.page_type(hub, ["SPECIAL FEATURES", "TRAILERS"]) == "Trailer"
+    assert menus.page_type(trailers, ["SPECIAL FEATURES"]) == "Trailer"
+    assert menus.page_type(trailers, ["TRAILERS"]) == "Trailer"
+    assert menus.page_type({"heading_line": "FEATURETTES"}, ["TRAILERS"]) is None
+    assert menus.page_type(dict(hub, mixed=True), ["TRAILERS"]) is None           # (several headings: the user's)
+    assert menus.page_type(hub, ["TRAILERS", "Next"]) == "Trailer"                  # (past a Next)
+    assert menus.page_type(hub, ["DELETED SCENES", "BONUS FEATURES"]) is None      # (back to a hub: nothing)
+    assert menus.title_kind("Theatrical Trailer", None) == ("Trailer", "Theatrical Trailer")
+    assert menus.title_kind("Making of", "Featurette") == ("Featurette", "Making of")
+    assert menus.title_kind("Deleted Scenes", "Featurette")[0] == "Extra"
+
+
+def test_a_moment_the_films_play_plays_first_is_no_extra():
+    """Hitch's PLAY MOVIE: 00010, 6 s, then 00012 and the film -- the film's start, not an extra of no name. A title
+    as short a button plays on its own is still one."""
+    plays = lambda t, s, then=None: dict({"title": t, "chapter": 1, "seconds": s}, **({"then": then} if then else {}))
+    out = {"reader": "rapidocr", "pages": [
+        {"domain": "bd", "page": 1, "program": 1, "heading": "", "route": [], "buttons": [
+            {"n": 0, "rect": [0, 0, 9, 9], "text": "PLAY MOVIE", "plays": plays("00010.mpls", 6.0, ["00012.mpls", "00034.mpls"])},
+            {"n": 1, "rect": [0, 20, 9, 29], "text": "LOGO", "plays": plays("00011.mpls", 6.0)}]},
+        {"domain": "bd", "page": 5, "program": 1, "heading": "", "route": [{"page": 1, "program": 1, "button": 2}], "buttons": [
+            {"n": i, "rect": [0, i, 9, i + 9], "text": str(i), "plays": dict(plays("00034.mpls", 7096.0), chapter=i)}
+            for i in range(1, 5)]}]}
+    found = menus.menu_titles(out)
+    assert found["feature"] == "00034.mpls"
+    assert [e["title"] for e in found["extras"]] == ["00011.mpls"]

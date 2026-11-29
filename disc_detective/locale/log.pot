@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-28 09:59-0600\n"
+"POT-Creation-Date: 2026-11-28 16:23-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,23 +18,6 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the disc's menu data, as read before: {count} menu pages (set up in "
-"{seconds:.0f} s)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc's menu data read: {count} menu pages (set up in {seconds:.0f} s)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "couldn't keep the disc's menu data for next time ({error})"
-msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
@@ -102,162 +85,6 @@ msgid "scan of {drive} failed"
 msgstr ""
 
 #: disc_detective/app.py
-msgid "the disc is already unlocked (this scan's)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc opened and unlocked in {seconds:.1f} s"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "menus: {line}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc's program couldn't be read ({name}: {error})"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the disc's program: {played} titles its buttons play, {chained} only a "
-"chain reaches, {first} before the menu ({time:.1f} s)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc's menu project couldn't be read ({name}: {error})"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the disc's menus name {count} of its titles exactly (their buttons' "
-"words): saved"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the disc's menu project names {count} of its titles ({entries} entries; "
-"{waiting} waiting for you)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc's program put these titles right: {titles}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "no menu answered on this disc ({error}): the scan goes on without one"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "reading the menus failed: the scan goes on without them"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "menus: {style}  [{disc} {label}]"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "no label"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "reading the disc's menu files failed"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the disc's menu files settle {saved} of its titles: saved"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the menus show: {phrases}"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "the menus show: nothing to read"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "named by its menus: {guess}"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "the menus didn't name more films: the scan's answer stands"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"its titles are {films_apart} films' worth of video, one named: another "
-"film?"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "the film's credits weren't read: IMDb's credits aren't downloaded yet"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "credits: {line}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "{title}:"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "reading the film's credits failed: the scan goes on without them"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"{title} shows no credits at all (no rating card, no end crawl, no names):"
-" most likely an extra, not the film"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the credits name {film} ({year}), by {how}: {grabs} frames in "
-"{seconds:.0f} s"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"the credits name no one film; close: {films} ({grabs} frames in "
-"{seconds:.0f} s)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the credits named nothing ({grabs} frames in {seconds:.0f} s)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the opening's title reads: {phrases}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the credits name {film} on {titles}: its cuts"
-msgstr ""
-
-#: disc_detective/app.py
 msgid "the disc was removed: scan aborted"
 msgstr ""
 
@@ -291,48 +118,6 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "reading the menus failed"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "menus: setting up the stakeout on {path}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "menu style not yet supported ({style})"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "reading the HDMV menus failed"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "reading the menus of {root} with VLC {vlc}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the show's credits: {count} words of names"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the film's credits: {count} words of names"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "the film's credits couldn't be read"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "the menus say: {settles}"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "searching IMDb's episodes for the menus' names failed"
 msgstr ""
 
 #: disc_detective/app.py
@@ -553,6 +338,11 @@ msgstr ""
 #: disc_detective/bdcrawl.py
 #, python-brace-format
 msgid "the disc's menu files list {count} of its titles, nothing played"
+msgstr ""
+
+#: disc_detective/bdhdmv.py
+#, python-brace-format
+msgid "hdmv-menus: the disc wouldn't read {file}, the menu of {titles}: {error}"
 msgstr ""
 
 #: disc_detective/bdhdmv.py
@@ -1288,6 +1078,221 @@ msgstr ""
 #: disc_detective/menus.py
 #, python-brace-format
 msgid "couldn't read the disc's titles for its Play All ({error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the disc's menu data, as read before: {count} menu pages (set up in "
+"{seconds:.0f} s)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc's menu data read: {count} menu pages (set up in {seconds:.0f} s)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "couldn't keep the disc's menu data for next time ({error})"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "the disc is already unlocked (this scan's)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc opened and unlocked in {seconds:.1f} s"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "menus: {line}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc's program couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the disc's program: {played} titles its buttons play, {chained} only a "
+"chain reaches, {first} before the menu ({time:.1f} s)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc's menu project couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the disc's menus name {count} of its titles exactly (their buttons' "
+"words): saved"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the disc's menu project names {count} of its titles ({entries} entries; "
+"{waiting} waiting for you)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc's program put these titles right: {titles}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "no menu answered on this disc ({error}): the scan goes on without one"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "reading the menus failed: the scan goes on without them"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "menus: {style}  [{disc} {label}]"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "no label"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "reading the disc's menu files failed"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the disc's menu files settle {saved} of its titles: saved"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the menus show: {phrases}"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "the menus show: nothing to read"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "named by its menus: {guess}"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "the menus didn't name more films: the scan's answer stands"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"its titles are {films_apart} films' worth of video, one named: another "
+"film?"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "the film's credits weren't read: IMDb's credits aren't downloaded yet"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "credits: {line}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{title}:"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "reading the film's credits failed: the scan goes on without them"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{title} shows no credits at all (no rating card, no end crawl, no names):"
+" most likely an extra, not the film"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the credits name {film} ({year}), by {how}: {grabs} frames in "
+"{seconds:.0f} s"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the credits name no one film; close: {films} ({grabs} frames in "
+"{seconds:.0f} s)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the credits named nothing ({grabs} frames in {seconds:.0f} s)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the opening's title reads: {phrases}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the credits name {film} on {titles}: its cuts"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "menus: setting up the stakeout on {path}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "menu style not yet supported ({style})"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "reading the HDMV menus failed"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "reading the menus of {root} with VLC {vlc}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the show's credits: {count} words of names"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the film's credits: {count} words of names"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "the film's credits couldn't be read"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the menus say: {settles}"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "searching IMDb's episodes for the menus' names failed"
 msgstr ""
 
 #: disc_detective/tools.py

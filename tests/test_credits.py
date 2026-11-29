@@ -287,15 +287,16 @@ def test_credits_close_films_raise_the_search_s_own():
 
 def test_credits_asked_only_when_nothing_is_sure():
     """The scan reads credits for a Blu-ray film nothing named for sure, with the setting on (its default)."""
-    import types
-    from disc_detective import app
+    from disc_detective.scan import Scan
     from disc_detective.kinds import Role
-    me = types.SimpleNamespace(settings={}, CREDITS_FORMATS=app.App.CREDITS_FORMATS)
     feature = {"id": "00800.mpls", "role": Role.FEATURE, "duration": 7200}
     rep = {"path": "E:\\", "format": "Blu-ray", "kind": "movie", "discdb": {"hit": None}, "titles": [feature],
            "candidates": [_cand(1, "A", 62), _cand(2, "B", 58)]}
-    wanted = lambda r, vlc="C:/VLC", **st: app.App.credits_wanted(
-        types.SimpleNamespace(**dict(vars(me), settings=st, credits_vlc=lambda: vlc)), r)
+
+    def wanted(r, vlc="C:/VLC", **st):
+        s = Scan(st)
+        s.credits_vlc = lambda: vlc
+        return s.credits_wanted(r)
     assert wanted(rep)
     assert not wanted(rep, use_credits=False)
     assert not wanted(dict(rep, candidates=[_cand(1, "A", 80)]))
@@ -308,26 +309,26 @@ def test_credits_asked_only_when_nothing_is_sure():
     assert wanted(dict(rep, format="DVD"))                     # (a DVD's through VLC)
     assert not wanted(dict(rep, format="DVD"), vlc=None)
     assert not wanted(dict(rep, format="Ultra HD"))
-    assert app.App.credits_titles(rep) == [feature]
+    assert Scan.credits_titles(rep) == [feature]
     extra = {"id": "00001.mpls", "role": Role.EXTRA, "duration": 1200}
     copy = {"id": "00002.mpls", "role": Role.DUPLICATE, "duration": 7200}
-    assert app.App.credits_titles(dict(rep, titles=[extra, copy])) == []
+    assert Scan.credits_titles(dict(rep, titles=[extra, copy])) == []
     # (each title of type MainMovie: yours too, whatever the scan read it as)
     both = dict(rep, titles=[feature, extra, copy], labels={"00001.mpls": {"type": "MainMovie"}})
-    assert app.App.credits_titles(both) == [feature, extra]
+    assert Scan.credits_titles(both) == [feature, extra]
 
 
 def test_credits_of_several_films_together():
     """Several titles' credits: the same film named (its cuts) is that film; different films, no winner, both
     close."""
-    from disc_detective import app
+    from disc_detective import scan
     a = {"winner": {"imdb_id": "tt1", "name": "A"}, "window": [{"imdb_id": "tt1"}], "by": "the MPA card"}
     b = {"winner": {"imdb_id": "tt2", "name": "B"}, "window": [{"imdb_id": "tt2"}], "by": "the end credits"}
     none_a = {"winner": None, "window": [{"imdb_id": "tt3"}, {"imdb_id": "tt1"}]}
-    assert app.credits_together([a]) is a
-    assert app.credits_together([a, dict(a, by="the end credits")])["winner"]["imdb_id"] == "tt1"
-    assert app.credits_together([none_a, a])["winner"]["imdb_id"] == "tt1"
-    two = app.credits_together([a, b])
+    assert scan.credits_together([a]) is a
+    assert scan.credits_together([a, dict(a, by="the end credits")])["winner"]["imdb_id"] == "tt1"
+    assert scan.credits_together([none_a, a])["winner"]["imdb_id"] == "tt1"
+    two = scan.credits_together([a, b])
     assert two["winner"] is None and [f["imdb_id"] for f in two["window"]] == ["tt1", "tt2"]
 
 
@@ -383,18 +384,18 @@ def test_one_unlock_a_scan(monkeypatch):
     """A Blu-ray's opened (unlocked) once a scan, its menus and its credits sharing it; another disc, or outside a
     scan, opened afresh."""
     import hdmv_menus
-    from disc_detective import app as app_mod
+    from disc_detective.scan import Scan
     opened = []
     monkeypatch.setattr(hdmv_menus, "Disc", lambda root, aacs=None: opened.append(root) or object())
     from disc_detective import bdhdmv
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: None)
-    a = app_mod.App.__new__(app_mod.App)
+    a = Scan({})
     rep = {"path": "E:\\", "content_hash": "AAAA"}
-    a._bd_open = {}
+    a.bd_open = {}
     first = a.bd_disc(rep)
     assert a.bd_disc(rep) is first and opened == ["E:\\"]
     assert a.bd_disc({"path": "E:\\", "content_hash": "BBBB"}) is not first and len(opened) == 2
-    a._bd_open = None
+    a.bd_open = None
     a.bd_disc(rep)
     a.bd_disc(rep)
     assert len(opened) == 4
@@ -408,30 +409,31 @@ def _film(n, name, runtime, typ="movie"):
 def test_credits_read_for_the_other_film_and_a_shows_first_episode(monkeypatch):
     """One film named for sure beside another film's worth of video: the other title's credits read, not the named
     one's. A show's disc: its first episode only."""
-    from disc_detective import app, core
+    from disc_detective import core
+    from disc_detective.scan import Scan
     from disc_detective.kinds import Role
     navy = {"id": "Title 1", "role": Role.FEATURE, "duration": 85.5 * 60}
     ghost = {"id": "Title 2", "role": Role.EXTRA, "duration": 85.9 * 60}
     monkeypatch.setattr(core, "apart_titles", lambda titles: [t for t in titles if t["duration"] >= 40 * 60])
     top = dict(_cand(1, "In the Navy", 80), runtime=86)
     rep = {"kind": "movie", "titles": [navy, ghost], "candidates": [top], "films_apart": 2, "discdb": {"hit": None}}
-    assert app.App.credits_titles(rep) == [navy, ghost]               # (both 86 min: which is In the Navy's, unknown)
+    assert Scan.credits_titles(rep) == [navy, ghost]               # (both 86 min: which is In the Navy's, unknown)
     short = dict(ghost, duration=70 * 60)                             # (only one as long as it: that one skipped)
-    assert app.App.credits_titles(dict(rep, titles=[navy, short])) == [short]
-    assert app.App.credits_titles(dict(rep, films_apart=1)) == [navy]
+    assert Scan.credits_titles(dict(rep, titles=[navy, short])) == [short]
+    assert Scan.credits_titles(dict(rep, films_apart=1)) == [navy]
     # (the report's titles have no segments: which are their own video, as the scan kept them)
     monkeypatch.setattr(core, "apart_titles", lambda titles: [])
     doc = {"id": "Title 3", "role": Role.EXTRA, "duration": 51 * 60}
-    got = app.App.credits_titles(dict(rep, titles=[navy, doc], apart_ids=["Title 1", "Title 3"]))
+    got = Scan.credits_titles(dict(rep, titles=[navy, doc], apart_ids=["Title 1", "Title 3"]))
     assert got == [doc]                                               # (In the Navy the only one its length fits)
     # (the film's own titles read first, a title it may be after last: whatever their disc order)
     early = dict(doc, id="Title 0")
-    got = app.App.credits_titles(dict(rep, titles=[early, navy], apart_ids=["Title 0", "Title 1"], films_apart=2,
+    got = Scan.credits_titles(dict(rep, titles=[early, navy], apart_ids=["Title 0", "Title 1"], films_apart=2,
                                       candidates=[_cand(1, "A", 50)]))
     assert got == [navy, early]
     e1 = {"id": "Title 2", "role": Role.EPISODE, "duration": 42 * 60}
     e2 = {"id": "Title 3", "role": Role.EPISODE, "duration": 41 * 60}
-    assert app.App.credits_titles({"kind": "tv", "titles": [e1, e2], "discdb": {"hit": None}}) == [e1]
+    assert Scan.credits_titles({"kind": "tv", "titles": [e1, e2], "discdb": {"hit": None}}) == [e1]
 
 
 def test_a_second_film_named_by_its_own_credits(monkeypatch):
@@ -751,13 +753,13 @@ def test_a_short_or_an_old_film_reads_its_opening_first(monkeypatch):
 
 def test_credits_guesses():
     """The credits are handed the scan's likeliest films, a collection's own among them; a show's on a TV disc."""
-    from disc_detective import app
+    from disc_detective import scan
     navy = {"imdb_id": "tt0033754", "name": "In the Navy", "year": 1941, "runtime": 86}
     ghost = {"imdb_id": "tt0033723", "name": "Hold That Ghost", "year": 1941, "runtime": 86}
     rep = {"kind": "movie", "candidates": [{"kind": "collection", "name": "x", "items": [navy, ghost]},
                                            dict(navy, kind="movie", score=80), {"kind": "tv", "imdb_id": "tt9", "name": "Show"}]}
-    assert app.credits_guesses(rep) == [navy, ghost]
-    assert app.credits_guesses(dict(rep, kind="tv")) == [{"imdb_id": "tt9", "name": "Show", "year": None, "runtime": None}]
+    assert scan.credits_guesses(rep) == [navy, ghost]
+    assert scan.credits_guesses(dict(rep, kind="tv")) == [{"imdb_id": "tt9", "name": "Show", "year": None, "runtime": None}]
 
 
 def test_a_series_prefix_set_aside_when_the_disc_shows_it():

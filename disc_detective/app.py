@@ -37,6 +37,9 @@ from .i18n import N_, ui as _, ui_n
 from .kinds import Role, Type, join_title, title_parts
 from . import makemkv
 from . import tools
+from . import scan as sc
+from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, menus_on, short_films,
+                   title_word, NOT_IN_MENUS, ROLE_TYPES)
 from .makemkv import MAKEMKV_SWITCHES, makemkv_source
 from . import theme as th
 
@@ -210,31 +213,6 @@ def grown(points, by):
     return out
 
 
-def anchored_titles(rep, number=False):
-    """The disc's main movies and episodes, for the menus' search and pictures (the user's, 2026-11-19): {title:
-    "main" or "episode"}, each one's button nearest the first menu read and shown. By its label where it has one
-    (yours, TheDiscDB's: MainMovie, Episode), else by the scan (the film and its other cuts; a show's episodes).
-    number: a DVD crawl's keys, its title numbers ("Title 3": 3); else the titles' own ids ("00030.mpls")."""
-    labels = rep.get("labels") or {}
-    out = {}
-    for t in rep.get("titles") or []:
-        kind = (labels.get(t["id"]) or {}).get("type")
-        if kind:
-            got = "main" if kind == Type.MAIN_MOVIE else "episode" if kind == Type.EPISODE else None
-        else:
-            got = "main" if t.get("role") in (Role.FEATURE, Role.VERSION) else "episode" if t.get("role") == Role.EPISODE else None
-        if not got:
-            continue
-        key = t["id"]
-        if number:
-            m = re.match(r"Title (\d+)$", str(key))
-            if not m:
-                continue
-            key = int(m.group(1))
-        out[key] = got
-    return out
-
-
 def described(name, description):
     """An extra's file name with the words its menu prints under it, in brackets, as Plex shows it ("Sc. 22 (Big
     Mike talks to Herd)": the user's, 2026-11-17, tried in Plex): no full stop at its end; none, the name alone."""
@@ -248,6 +226,21 @@ def short_reads(short):
         return ui_n("{title} reads {n} second short", "{title} reads {n} seconds short", short[0]["seconds"],
                     title=short[0]["id"])
     return ui_n("{n} title reads short", "{n} titles read short", len(short))
+
+
+def trouble_tip(items):
+    """A title's warning icon's note (core.unreadable_titles' items): just that the disc had read errors there; the
+    log has which files and what the drive said."""
+    return _("The disc had read errors affecting this title. The log has the details.")
+
+
+def trouble_icon(parent, items):
+    """The warning icon by a title the disc wouldn't read all of, its note on hover (trouble_tip); None without items."""
+    if not items:
+        return None
+    w = ttk.Label(parent, image=th.icon("warning"))
+    th.Tooltip(w, lambda: trouble_tip(items))
+    return w
 
 
 def lab_short_text(short):
@@ -269,129 +262,6 @@ def episode_dest(base, show, season, episode, title):
     code = di._ep_code(int(season), di.episode_numbers(episode)).lower()
     return "%s/Season %02d/%s - %s - %s.mkv" % (base, int(season), show, code,
                                                 clean(re.sub(r"\s*/\s*", " & ", title or "")))
-
-
-def menu_data(root, content_hash, vlc, log, t0=None, oldest=None):
-    """A DVD's menu data (menus.read_structure): as read before (kept by content hash), else read
-    off the disc (VLC unlocking the drive first, when it's there) and kept for next time. oldest:
-    the earliest kept version that will do (saved_structure)."""
-    from . import menus
-    t0 = time.time() if t0 is None else t0
-    structure = menus.saved_structure(content_hash, oldest=oldest)
-    if structure is not None:        # (read on an earlier scan or stakeout: the same disc, the same data)
-        log(i18n.log("the disc's menu data, as read before: {count} menu pages (set up in {seconds:.0f} s)", count=len(menus._pages(structure)), seconds=time.time() - t0))
-        return structure
-    structure = menus.read_structure(root, vlc, log=log)
-    log(i18n.log("the disc's menu data read: {count} menu pages (set up in {seconds:.0f} s)", count=len(menus._pages(structure)), seconds=time.time() - t0))
-    try:
-        menus.save_structure(content_hash, structure)
-    except OSError as e:
-        log(i18n.log("couldn't keep the disc's menu data for next time ({error})", error=e))
-    return structure
-
-
-def menu_title_id(n):
-    """A title as the menus' answer has it, as a scan's id: a DVD's number, a Blu-ray's id as it is."""
-    return n if isinstance(n, str) and not n.isdigit() else "Title %d" % int(n)
-
-
-def menu_title_number(tid):
-    """A scan's id as the menus' answer has it: a DVD's number, a Blu-ray's id as it is."""
-    m = re.fullmatch(r"Title (\d+)", tid)
-    return int(m.group(1)) if m else tid
-
-
-def menu_played(found):
-    """The titles a disc's menu buttons play (menu_titles()), as title ids."""
-    found = found or {}
-    nums = {found.get("feature")} | {f["title"] for f in found.get("features") or []} | \
-        {e["title"] for e in found.get("extras") or []} | set(found.get("promos") or []) | \
-        set(found.get("play_alls") or []) | {e["title"] for e in found.get("episodes") or []}
-    return {menu_title_id(n) for n in nums if n}
-
-
-def menu_unread(found):
-    """Of those, the extras whose buttons' words weren't read (a page passed by, its title known by
-    another way, or its copy's), as title ids."""
-    return {menu_title_id(e["title"]) for e in (found or {}).get("extras") or [] if not e.get("name")}
-
-
-PLAY_ALL_FIT = 0.05     # a Play All the scan didn't see is as long as its page's titles, to this
-
-
-def menu_play_alls(titles, found):
-    """The menus' Play Alls (menu_titles' play_all_parts: the titles its page's other buttons
-    play), what the scan says of them put right where they agree: a play-all whose page plays
-    every title it holds and more (Wallace & Gromit's Shorts: title 1 holds 2 and 3, the disc going
-    on to 7's twin after it), or a title the scan took for an extra as long as its page's titles
-    together (a play-all whose pieces don't line up with its parts'). Changes titles' roles and
-    notes; anything else stays as the scan has it."""
-    by = {t["id"]: t for t in titles}
-    for n, parts in ((found or {}).get("play_all_parts") or {}).items():
-        t, ids = by.get(menu_title_id(n)), [menu_title_id(p) for p in parts]
-        if not t or not all(i in by for i in ids):
-            continue
-        held = re.findall(r"Title \d+", t.get("note") or "") if t.get("role") == Role.PLAY_ALL else None
-        total = sum(by[i].get("duration", 0) for i in ids)
-        if held is not None and set(held) <= set(ids) and len(ids) > len(held) or \
-                t.get("role") in (Role.EXTRA, None) and abs(total - t.get("duration", 0)) <= PLAY_ALL_FIT * total:
-            t["role"], t["note"] = Role.PLAY_ALL, "plays " + ", ".join(ids)
-
-
-NOT_IN_MENUS = "not in the disc's menus"       # (menus.NOT_IN_MENUS, without importing it at the start)
-
-
-def naming_film(rep):
-    """The disc's film, or its show, as the scan has it (its best guess): what the namer tells its own
-    trailer from another's by (menus.name_extras), on every disc alike. None on a disc of several films
-    (each one's trailer is the disc's own), or with no guess."""
-    if rep.get("kind") == "collection":
-        return None
-    return di.parse_truth((rep.get("best_guess") or "").split(" | ")[0])["title"] or None
-
-
-def detected_for(rep, found):
-    """What the menus found (menus.menu_titles()) as labels for this scan's titles: the titles you
-    or TheDiscDB named are left be."""
-    from . import menus
-    keep = set(rep.get("labels") or {}) | discdb_named(rep)
-    di.prefer_played(rep, menu_played(found), menu_unread(found), keep,
-                     feature=menu_title_id(found["feature"]) if found.get("feature") else None)
-    film = naming_film(rep)
-    if found.get("tv"):
-        return menus.detected_tv_labels(found, rep.get("titles") or [], keep=keep, film=film)
-    menu_play_alls(rep.get("titles") or [], found)
-    if rep.get("extras_disc") and found.get("feature"):
-        # none of the film on it: its longest title is one more extra, named as its button has it
-        # (The Fellowship of the Ring's special features: A Passage to Middle-earth, 41 minutes)
-        longest = {"title": found["feature"], "name": found.get("feature_name") or None, "seconds": None, "kind": None}
-        found = dict(found, feature=None, feature_name=None, extras=[longest] + list(found.get("extras") or []))
-    # (a disc of short films: the ones its answer has, each a film, as a film's own menu makes it)
-    cands = rep.get("candidates") or []
-    shorts = short_films(rep, found)
-    if shorts and di.adopt_guess(cands):
-        films = {it["title_id"] for it in cands[0]["items"]}
-        pairs = di.films_by_headings(cands[0]["items"], shorts) or {}
-        films = set(pairs.values()) or films
-        found = dict(found, features=[{"title": menu_title_number(t), "name": shorts.get(t) or ""}
-                                      for t in sorted(films, key=di._natural)])
-    return menus.detected_labels(found, rep.get("titles") or [], keep=keep, film=film)
-
-
-def short_films(rep, found):
-    """A disc of short films (Wallace & Gromit's: each played from a Shorts page, no menu of its
-    own), its answer a collection of them by length: the buttons' names of the titles as long as
-    one of its films ({title id: name}), to pair them as a film's menu heading does. Release order
-    put The Wrong Trousers on title 3, which the menu calls A Close Shave. {} for a disc whose
-    films have menus of their own (films_by_menus' headings), or no such answer."""
-    cands = rep.get("candidates") or []
-    top = cands[0] if cands and di.adopt_guess(cands) else None
-    if not top or top.get("kind") != "collection" or found.get("features") or len(top.get("items") or []) < 2:
-        return {}
-    runtimes = [it.get("runtime") for it in top["items"] if it.get("runtime")]
-    minutes = {t["id"]: t.get("duration", 0) / 60 for t in rep.get("titles") or []}
-    return {menu_title_id(e["title"]): e["name"] for e in found.get("extras") or [] if e.get("name") and
-            any(abs(minutes.get(menu_title_id(e["title"]), 0) - r) <= di.TITLE_FILM_FIT for r in runtimes)}
 
 
 def films_by_menus(rep, found):
@@ -436,57 +306,6 @@ def all_labels(rep):
     return dict(rep.get("detected") or {}, **(rep.get("labels") or {}))
 
 
-CREDITS_GUESSES = 6           # (the scan's likeliest guesses handed to the credits: an opening's title they name)
-
-
-def credits_guesses(rep):
-    """What the disc's thought to be already, for the credits (credits.Scan's candidates): the scan's likeliest
-    films, a collection's own films among them, or its shows on a show's disc -- [{imdb_id, name, year, runtime}],
-    the likeliest first."""
-    tv = rep.get("kind") == "tv"
-    out = []
-    for c in rep.get("candidates") or []:
-        for x in (c.get("items") or []) if c.get("kind") == "collection" else [c]:
-            if x.get("imdb_id") and x.get("name") and (c.get("kind") == "tv") == tv and x["imdb_id"] not in                     {y["imdb_id"] for y in out}:
-                out.append({k: x.get(k) for k in ("imdb_id", "name", "year", "runtime")})
-    return out[:CREDITS_GUESSES]
-
-
-def credits_together(answers):
-    """The credits of each of a disc's films read (App._credits_seen: credits.Scan's answers) as one: one answer
-    as it is; several naming the same film (its cuts), that film, the first's; several films (a double feature),
-    no one winner, each film read close, the windows' others after them."""
-    if len(answers) == 1:
-        return answers[0]
-    wins = [a["winner"] for a in answers if a.get("winner")]
-    ids = {w["imdb_id"] for w in wins}
-    if len(ids) == 1 and all(a.get("winner") or not a.get("window") or
-                             any(f.get("imdb_id") in ids for f in a["window"]) for a in answers):
-        return next(a for a in answers if a.get("winner"))   # (a cut that named none, the film among its close)
-    close, seen = [], set()
-    for f in wins + [f for a in answers for f in a.get("window") or []]:
-        if f.get("imdb_id") and f["imdb_id"] not in seen:
-            seen.add(f["imdb_id"])
-            close.append(f)
-    return {"winner": None, "window": close, "by": None, "why": None,
-            "grabs": sum(a.get("grabs") or 0 for a in answers)}
-
-
-def discdb_items(hit):
-    """TheDiscDB's word on each title of a disc (its index hit): {source, lower case: item}."""
-    return {str(t.get("source") or "").lower(): t.get("item") or {} for t in (hit or {}).get("titles") or []}
-
-
-def discdb_item(items, t):
-    """TheDiscDB's item for one of our titles: by its id ("Title 3", "03", "3") or its one clip."""
-    tid = t["id"]
-    keys = [tid.lower()] + ([t["clips"][0].lower() + ".m2ts"] if len(t.get("clips") or []) == 1 else [])
-    m = re.fullmatch(r"Title (\d+)", tid)
-    if m:
-        keys += ["%02d" % int(m.group(1)), m.group(1)]
-    return next((items[k] for k in keys if items.get(k)), {})
-
-
 def scan_names(rep):
     """The scan's guessed episodes, from the names it would save them as: {title id: {"season",
     "episode", "title"}} ("Psych - s01e02 - The Spelling Bee.mkv")."""
@@ -499,17 +318,6 @@ def scan_names(rep):
             episode = di.episode_value(", ".join(map(str, [int(m.group(2))] + more)))
             out[src.strip()] = {"season": int(m.group(1)), "episode": episode, "title": m.group(4) or ""}
     return out
-
-
-def found_by_menus(label):
-    """Whether the menus' word on a title is worth having: the film, an ad, or an extra with its
-    name read (an extra the menus couldn't name says nothing: the scan's guess stands)."""
-    return bool(label) and (label.get("type") in (Type.MAIN_MOVIE, Type.PROMO) or bool((label.get("title") or "").strip()))
-
-
-# the scan's reading in TheDiscDB's terms (a copy, a play-all or a piece of the film has none)
-ROLE_TYPES = {Role.FEATURE: Type.MAIN_MOVIE, Role.VERSION: Type.MAIN_MOVIE, Role.EPISODE: Type.EPISODE, Role.EXTRA: Type.EXTRA,
-              Role.PROMO: Type.PROMO}
 
 
 # Edit titles' order of what the menus found: by type first
@@ -525,14 +333,6 @@ TYPE_WORDS = {Type.MAIN_MOVIE: N_("Feature"), Type.EPISODE: N_("Episode"), Type.
 def type_words(kind):
     """"Deleted Scene" for DeletedScene, in the interface's language."""
     return _(TYPE_WORDS[kind]) if kind in TYPE_WORDS else re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind)
-
-
-def menus_on(settings, disc_format):
-    """Whether a disc of this format may have its menus crawled, Detect titles on offer for it: Settings >
-    Disc's own switch for each. Any Blu-ray with its switch on, whatever it is: "experimental" is
-    for those it can't read yet, and a crawl that finds nothing leaves the scan as it was. Not a Blu-ray's
-    menu files: those are part of any scan, and cost nothing."""
-    return bool(settings.get({"DVD": "menu_detect", "Blu-ray": "bluray_menus"}.get(disc_format)))
 
 
 def hidden_roles(include_extras):
@@ -595,23 +395,6 @@ def piece_text(t):
     if m.group(1):
         return _("Part {part} of {parts} of {title}", part=m.group(1), parts=m.group(2), title=m.group(3))
     return _("Piece of {title}", title=m.group(3))
-
-
-def title_word(t, mine, items, detected, guesses):
-    """The best word on what a title is, and whose it is: yours, then TheDiscDB's, then the
-    menus' (Detect titles), then the scan's guess. ({"type", "title", "season", "episode"}, source)
-    Edit titles starts its rows from it; Choose titles shows it."""
-    tid = t["id"]
-    theirs = discdb_item(items, t)
-    if mine.get(tid):
-        return mine[tid], "yours"
-    if theirs.get("type") or theirs.get("title"):
-        return theirs, "discdb"
-    if found_by_menus(detected.get(tid)):
-        return detected[tid], "menus"
-    if (detected.get(tid) or {}).get("note") == NOT_IN_MENUS:    # (no word from them: nothing to confirm)
-        return detected[tid], "scan"
-    return dict(guesses.get(tid) or {}, type=ROLE_TYPES.get(t["role"], "")), "scan"
 
 
 def fit_label(lbl, text, style):
@@ -783,17 +566,6 @@ def suspect_report(found):
     if found.get("suspects", 0) == 1:
         return _("The suspect named {what}", what=names_and(named))
     return _("The suspects named {what}", what=names_and(named))
-
-
-def discdb_named(rep):
-    """The titles TheDiscDB names or types for this disc ("Title 3", or a Blu-ray's playlist)."""
-    hit = (rep.get("discdb") or {}).get("hit") or {}
-    out = set()
-    for t in hit.get("titles") or []:
-        item, src = t.get("item") or {}, str(t.get("source") or "")
-        if item.get("title") or item.get("type"):
-            out.add("Title %d" % int(src) if src.isdigit() else src)
-    return out
 
 
 def linked_episode(item):
@@ -1701,6 +1473,13 @@ class App:
         self.confirm_badge.bind("<Button-1>", lambda e: self.edit_titles())
         th.Tooltip(self.confirm_badge, lambda: _("Titles the disc's menus named that you haven't confirmed yet: "
                                                "click to check them in Edit titles"))
+        # and where the disc wouldn't read (a damaged or dirty stretch): its titles marked in Edit titles
+        self.trouble_tag = th.frame(head, th.AMBER_50, border=th.AMBER_300, radius=4, outer=th.CARD)
+        self.trouble_badge = ttk.Label(self.trouble_tag, text=_("READ ERRORS"), style="Confirm.TLabel", cursor="hand2",
+                                       image=th.icon("warning"), compound="left")
+        self.trouble_badge.pack()
+        self.trouble_badge.bind("<Button-1>", lambda e: self.edit_titles())
+        th.Tooltip(self.trouble_badge, lambda: self.trouble_note())
         # what each ticked title is, when the titles are films of their own (a disc of short films)
         # or a bonus disc's features: poster and name, for the titles being ripped only
         self.films_box = ttk.Frame(rc, style="Card.TFrame")
@@ -2190,17 +1969,6 @@ class App:
 
     OTHER_DISC = N_("A different disc is in the drive: Scan it")
 
-    def gone_check(self, drive):
-        """A scan step's progress (menus.waits_told's, off the Tk thread): the drive asked every
-        DISC_CHECK whether its disc is still in; taken out, the scan ends there (SystemExit: "removed")."""
-        asked = [time.time()]
-
-        def check(stage=None, *a):
-            if time.time() - asked[0] >= self.DISC_CHECK:
-                asked[0] = time.time()
-                if self.disc_gone(drive):
-                    raise SystemExit("the disc was removed")
-        return check
 
     def still_the_disc(self, rep):
         """Before a command that uses the case's disc (a rip, Detect titles; off the Tk thread): its
@@ -2353,10 +2121,8 @@ class App:
 
     # ---- settings ----
     def scan_args(self):
-        """Identifier settings from the Settings dialog (a plain dict: safe to read off the Tk thread)."""
-        st = self.settings
-        return di.default_args(tmdb_key=st.get("tmdb_key") or None, gemini_key=st.get("gemini_key") or None,
-                               episode_order=st.get("episode_order", "aired"))
+        """Identifier settings from the Settings dialog (scan.scan_args: safe to read off the Tk thread)."""
+        return sc.scan_args(self.settings)
 
     def makemkv_exe(self):
         exe = self.settings.get("makemkv")
@@ -2883,24 +2649,22 @@ class App:
         self.tell(_("Arriving at the scene…"))
         self.run_bg(self._scan_worker, drive, lab)
 
+    def scanner(self):
+        """The scan's steps (scan.Scan), as this window runs them: its settings, this session's stakeouts, a
+        crawl's progress on the status line, the drive asked whether its disc is still in, Detect titles' stop."""
+        return sc.Scan(self.settings, stakeouts=self._stakeouts, progress=self._crawl_progress(),
+                       notice=self._scan_notice, disc_gone=self.disc_gone, stop=self.detect_stop)
+
+    def _scan_notice(self, what):
+        """A scan's word for the user (scan.Scan's notice), in the app's: posted, the scan runs off the Tk thread."""
+        if what == "unsupported":
+            self.post(self.tell, _(self.UNSUPPORTED_STAKEOUT))
+
     def _scan_worker(self, drive, lab=None):
-        self._bd_open = {}               # (the Blu-ray unlocked for this scan's steps: bd_disc)
         try:
             self.wait_for_lab(lab)
-            import tempfile
-            args = self.scan_args()
-            args.library = di.library_open(args.db)
-            with tempfile.TemporaryDirectory(prefix="disc_detective_") as tmp:
-                args.tmp_out = tmp
-                rep = di.identify(drive, args)
-                pmap = self._program_map(drive, rep)
-                self._menu_style(rep)
-                rep = self._menus_seen(drive, args, rep)
-                self._files_saved(args, rep)
-                self._program_seen(rep, pmap)
-                self._bd_menus_seen(drive, args, rep)
-                rep = self._credits_seen(drive, args, rep)
-            args.library.close()
+            again, self._menus_again = self._menus_again, None     # (Detect titles found several films: once)
+            rep = self.scanner().run(drive, before=self._before, menus_again=again)
             # (taken out once the disc's been read, a step left out for it: no answer shown for a disc that isn't in)
             if self.disc_gone(drive):
                 raise SystemExit("the disc was removed")
@@ -2920,493 +2684,6 @@ class App:
             else:
                 di.logger.exception(i18n.log("scan of {drive} failed", drive=drive))
             self.post(self.tell, lambda: self.scan_done(None, msg, gone))
-        finally:
-            self._bd_open = None
-
-    def bd_disc(self, rep, log=None):
-        """The Blu-ray in rep opened for reading (hdmv_menus.Disc: its files, an encrypted disc unlocked, about
-        14 s), once a scan: its menus' step and its credits' share it, whichever comes first opening it. Kept by
-        the disc's fingerprint, for this scan only (_scan_worker's); outside a scan, opened afresh each time."""
-        import hdmv_menus
-        from . import bdhdmv
-        kept = getattr(self, "_bd_open", None)
-        key = (rep.get("path"), rep.get("content_hash"))
-        say = log or (lambda line: di.logger.info(line))
-        if kept is not None and key in kept:
-            say(i18n.log("the disc is already unlocked (this scan's)"))
-            return kept[key]
-        t0 = time.time()
-        disc = hdmv_menus.Disc(rep["path"], aacs=bdhdmv.aacs_library())
-        say(i18n.log("the disc opened and unlocked in {seconds:.1f} s", seconds=time.time() - t0))
-        if kept is not None:
-            kept.clear()
-            kept[key] = disc
-        return disc
-
-    def _program_map(self, drive, rep):
-        """What a DVD's program says its menus do (menus.program_map), off the Tk thread: its menu
-        data as kept (a few seconds' read off the disc the first time, VLC unlocking the drive,
-        then kept), the program run in memory. None for a Blu-ray, or a disc whose program can't
-        be read (the scan goes on without it)."""
-        from . import menus
-        if not rep or rep.get("format") != "DVD" or not rep.get("content_hash"):
-            return None
-        di.step("routes")
-        t0 = time.time()
-        try:
-            vlc = menus.find_vlc(self.settings.get("vlc") or None)
-            # (VLC's waits told: the disc taken out meanwhile ends the scan there, SystemExit, not minutes on)
-            with menus.waits_told(self.gone_check(drive)):
-                structure = menu_data(drive, rep["content_hash"], vlc, lambda m: di.logger.info(i18n.log("menus: {line}", line=m.strip())),
-                                      oldest=2)
-            pmap = menus.program_map(drive, structure) if structure else None
-        except Exception as exc:          # (a nicety: never fail a scan over it)
-            di.logger.info(i18n.log("the disc's program couldn't be read ({name}: {error})", name=type(exc).__name__, error=exc))
-            return None
-        if pmap:
-            di.logger.info(i18n.log("the disc's program: {played} titles its buttons play, {chained} only a chain reaches, {first} before "
-                           "the menu ({time:.1f} s)", played=len(pmap["plays"]), chained=len(pmap["chained"]), first=len(pmap["opening"]), time=time.time() - t0))
-        return pmap
-
-    def _bd_menus_seen(self, drive, args, rep):
-        """A Blu-ray's menus as its own files name its titles (bdmenus: Sony's BD-J framework's
-        menu project, Muppets from Space): the menus' word on each, waiting for you in Edit titles
-        as Detect titles' is on a DVD. Read off the disc's files in a moment; no VLC, no Java."""
-        from . import bdmenus
-        if not rep or rep.get("format") != "Blu-ray" or rep.get("kind") == "tv":
-            return
-        try:
-            entries, texts = bdmenus.menu_project(drive), None
-            if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
-                from . import menus
-                entries, texts = bdmenus.wb_film(drive, lambda image: " ".join(
-                    t for t, _x, _x in (menus.rapid_lines(image) or [])))
-            if not entries:               # (a menu template in plain text files: Spider-Man's)
-                entries, texts = bdmenus.template_film(drive)
-            if not entries:
-                return
-            film = naming_film(rep)
-            con = di.imdb_open(getattr(args, "imdb_dir", None) or di.default_imdb_dir(), allow_download=False,
-                               log=lambda m: None)
-            try:
-                labels = bdmenus.project_labels(rep.get("titles") or [], entries, film,
-                                                lambda n: di.known_film(con, n),
-                                                texts if texts is not None else bdmenus.menu_texts(drive, entries))
-            finally:
-                con.close()
-        except Exception as exc:          # (a nicety: never fail a scan over it)
-            di.logger.info(i18n.log("the disc's menu project couldn't be read ({name}: {error})", name=type(exc).__name__, error=exc))
-            return
-        by = {t["id"]: t for t in rep.get("titles") or []}
-        before = {tid: (t.get("role"), t.get("note")) for tid, t in by.items()}
-        pieces = bdmenus.project_pieces(rep.get("titles") or [], labels)
-        for whole in set(pieces.values()):
-            parts = [p for p, w in pieces.items() if w == whole]
-            if all((labels.get(p) or {}).get("exact") for p in parts):
-                # (each piece a button of its own: each its own title, the whole their Play All)
-                labels.pop(whole, None)
-                by[whole]["role"], by[whole]["note"] = Role.PLAY_ALL, "plays %s (its menu's buttons play each)" % ", ".join(parts)
-                for p in parts:
-                    del pieces[p]
-        for piece, whole in pieces.items():
-            # (a piece of another named title: not ripped twice, nor its label waiting for you)
-            labels.pop(piece, None)
-            by[piece]["role"] = Role.SEGMENT
-            by[piece]["note"] = "a piece of %s (%s), which plays it whole" % (whole, (labels.get(whole) or {}).get("title"))
-        for pid in bdmenus.project_play_alls(rep.get("titles") or [], entries):
-            if by[pid].get("role") in (Role.EXTRA, Role.JUNK, None):
-                by[pid]["role"], by[pid]["note"] = Role.PLAY_ALL, "the menus' Play All (its menu project says)"
-        # (a name off its menu button, linked to its playlist through the project: known, not a
-        # guess; saved as yours are, for TheDiscDB too. What rests on a judgement (an ad by its
-        # frame rate, a project's own shorthand) waits for you in Edit titles)
-        mine = dict(rep.get("labels") or {})
-        saved = []
-        con = getattr(args, "library", None)
-        h = rep.get("content_hash")
-        # (what the project made of the scan's titles, a Play All, a piece, in your case files too: the scan
-        # recorded them before it was read. Help TheDiscDB's titles come from there)
-        moved = [(t["role"], t.get("note"), h, tid) for tid, t in by.items() if (t.get("role"), t.get("note")) != before[tid]]
-        if moved and con is not None and h:
-            with con:
-                con.executemany("UPDATE titles SET role=?, note=? WHERE hash=? AND title_id=?", moved)
-        for tid, lab in sorted(labels.items()):
-            if lab.get("exact") and tid not in mine and con is not None and h:
-                di.set_label(con, h, tid, lab["type"], join_title(lab.get("title"), lab.get("description")))
-                mine[tid] = {"type": lab["type"], "title": lab.get("title"), "season": None, "episode": None}
-                if lab.get("description"):
-                    mine[tid].update(description=lab["description"], text=join_title(lab.get("title"), lab["description"]))
-                saved.append(tid)
-        if saved:
-            rep["labels"] = mine
-            di.logger.info(i18n.log("the disc's menus name {count} of its titles exactly (their buttons' words): saved", count=len(saved)))
-        waiting = {tid: lab for tid, lab in labels.items() if tid not in mine}
-        if labels:
-            rep["detected"], rep["bd_project"] = labels, len(entries)
-            rep["staked_out"] = bool(waiting)          # (titles waiting for you, if any)
-            di.logger.info(i18n.log("the disc's menu project names {count} of its titles ({entries} entries; {waiting} waiting for you)", count=len(labels), entries=len(entries), waiting=len(waiting)))
-
-    def _program_seen(self, rep, pmap):
-        """The program map on the scan (core.apply_program_map): the title each button plays the
-        original of its copies, a play-all's chain whole."""
-        if not rep or not pmap:
-            return
-        before = {t["id"]: t.get("role") for t in rep.get("titles") or []}
-        for line in di.apply_program_map(rep, pmap) or []:
-            di.logger.info(line)              # (the film put right, or a doubt: in the case notes)
-        moved = [t["id"] for t in rep.get("titles") or [] if before.get(t["id"]) != t.get("role")]
-        if moved:
-            di.logger.info(i18n.log("the disc's program put these titles right: {titles}", titles=", ".join(moved)))
-
-    def _menus_seen(self, drive, args, rep):
-        """The disc's menus, as the scan uses them (off the Tk thread): a stakeout this session
-        of the same disc, kept, its titles named for the film as it is now; else, as Settings say
-        (Detect titles during a scan), a stakeout: its pictures read for the disc's name
-        (_menus_witness, reading those rather than a first look) and its titles named; else the
-        first look of _menus_witness alone."""
-        from . import menus
-        h = rep.get("content_hash")
-        before = self._before if self._before is not None and self._before.get("content_hash") == h else None
-        raw = self._stakeouts.get(h)
-        if raw is None:                  # (a Blu-ray whose files list its menu: part of any scan, nothing played)
-            raw = self._menu_files(rep)
-            if raw is not None:
-                self._stakeouts[h] = raw
-        if raw is not None:              # staked out already this session: kept (Detect titles makes a new one)
-            args.title_phrases = menus.feature_phrases(raw, menus.menu_dir(h), di.word_checker(getattr(args, "imdb_dir", None)))
-            rep = self._menus_witness(drive, args, rep, staked=True)
-            rep["menu_raw"] = raw
-            rep["menu_found"] = self._name_titles(raw, rep)
-            rep = self._settle_by_menus(drive, args, rep, raw)
-            if before is not None and before.get("staked_out"):
-                rep["staked_out"] = True          # (its titles still wait for you in Edit titles)
-            return rep
-        vlc = menus.find_vlc(self.settings.get("vlc") or None)
-        if not self.stakeout_in_scan(rep, vlc):
-            return self._menus_witness(drive, args, rep)
-        di.step("stakeout")
-        try:
-            raw = self._stakeouts[h] = self._stakeout(rep, vlc)
-        except menus.Cancelled:          # (its disc taken out: the scan ends there, as a disc gone mid-scan)
-            if self.disc_gone(drive):
-                raise SystemExit("the disc was removed")
-            return self._menus_witness(drive, args, rep)
-        except menus.Unsupported:        # (why, in the log: the scan goes on)
-            self.post(self.tell, _(self.UNSUPPORTED_STAKEOUT))
-            return self._menus_witness(drive, args, rep)
-        except menus.Lost as exc:        # (no menu answered: Psych's bonus disc has none. Not an error)
-            di.logger.info(i18n.log("no menu answered on this disc ({error}): the scan goes on without one", error=exc))
-            return self._menus_witness(drive, args, rep)
-        except Exception:
-            di.logger.exception(i18n.log("reading the menus failed: the scan goes on without them"))
-            return self._menus_witness(drive, args, rep)
-        # each film's own menu, read apart (a disc of several films): what names each title
-        args.title_phrases = menus.feature_phrases(raw, menus.menu_dir(h), di.word_checker(getattr(args, "imdb_dir", None)))
-        rep = self._menus_witness(drive, args, rep, staked=True)   # (reads the stakeout's pictures, kept)
-        rep["menu_raw"] = raw
-        rep["menu_found"] = self._name_titles(raw, rep)
-        rep = self._settle_by_menus(drive, args, rep, raw)
-        rep["staked_out"] = True
-        return rep
-
-    @staticmethod
-    def _menu_style(rep):
-        """A Blu-ray's kind of menus, in the log (bdmenus.menu_style), the disc named: a line that
-        stands alone, to count which discs have which."""
-        if rep.get("format") != "Blu-ray" or rep.get("from_sample") or not rep.get("path"):
-            return
-        from . import bdmenus
-        di.logger.info(i18n.log("menus: {style}  [{disc} {label}]", style=bdmenus.style_line(bdmenus.menu_style(rep["path"])), disc=(rep.get("content_hash") or "")[:8], label=rep.get("label") or i18n.log("no label")))
-
-    @staticmethod
-    def _menu_files(rep):
-        """A Blu-ray's titles from its menu's own files (bdcrawl.from_files), or None: not such a disc.
-        Whatever the scan took it for: its episodes say it's a show. Off the Tk thread. No VLC, no Java,
-        and never a reason for the scan to fail."""
-        if rep.get("format") != "Blu-ray" or rep.get("from_sample") or not rep.get("path"):
-            return None
-        from . import bdcrawl
-        try:
-            from . import menus
-            return bdcrawl.from_files(rep["path"], rep.get("label"), rep.get("titles") or [],
-                                      lambda line: di.logger.info(i18n.log("menus: {line}", line=line.strip())),
-                                      out_dir=menus.menu_dir(rep["content_hash"]))
-        except Exception:
-            di.logger.exception(i18n.log("reading the disc's menu files failed"))
-            return None
-
-    @staticmethod
-    def _files_saved(args, rep):
-        """What a disc's menu files say for certain, saved as Sony's menu project's is, with nothing to
-        confirm: each title the files number and the show's list names, and those they tie to it, if
-        the words on the menu agreed with that list or the show's already settled. Not a title only
-        left out of them: that's for you to look at, Other for now."""
-        tv = (rep.get("menu_raw") or {}).get("tv") or {}
-        found = rep.get("menu_found") or {}
-        con, h = getattr(args, "library", None), rep.get("content_hash")
-        if not tv.get("exact") or not found.get("episodes") or con is None or not h:
-            return
-        if any(e.get("by") != "disc" for e in found["episodes"]):
-            return
-        read = any(re.sub(r"^\W*\d+\W*", "", r.get("text") or "") for r in tv["readings"] if r.get("number") is not None)
-        if not (read or rep.get("personal_hit") or (rep.get("discdb") or {}).get("hit")):
-            return
-        mine = dict(rep.get("labels") or {})
-        saved = 0
-        for tid, lab in detected_for(rep, found).items():
-            if tid not in mine and lab.get("type") and lab["type"] != Type.OTHER:
-                di.set_label(con, h, tid, lab["type"], join_title(lab.get("title"), lab.get("description")),
-                             lab.get("season"), lab.get("episode"))
-                mine[tid] = {"type": lab["type"], "title": lab.get("title"), "season": lab.get("season"), "episode": lab.get("episode")}
-                if lab.get("description"):
-                    mine[tid].update(description=lab["description"], text=join_title(lab.get("title"), lab["description"]))
-                saved += 1
-        if saved:
-            rep["labels"] = mine
-            di.logger.info(i18n.log("the disc's menu files settle {saved} of its titles: saved", saved=saved))
-
-    def stakeout_in_scan(self, rep, vlc):
-        """Whether the scan goes on stakeout ahead of being asked: VLC to do it with (or a Blu-ray's menus
-        read from its files, needing none), and its menus wanted."""
-        # (a Blu-ray's menus read from its files alone, hdmv-menus' way: no VLC crawl to fall back to)
-        able = self.reads_without_vlc(rep) if (rep or {}).get("format") == "Blu-ray" else bool(vlc)
-        return able and self.menus_wanted(rep)
-
-    @staticmethod
-    def reads_without_vlc(rep):
-        """Whether a disc's menus can be read with no VLC: a Blu-ray, the hdmv-menus library installed and
-        MakeMKV's own library to open it with (its menus HDMV, or not, the stakeout itself sees)."""
-        if not rep or rep.get("format") != "Blu-ray":
-            return False
-        if rep.get("bd_project"):            # (its menus in its own files: Sony's menu project)
-            return True
-        from . import bdhdmv
-        return bdhdmv.available() and bdhdmv.aacs_library() is not None
-
-    def scan_menus_mode(self, rep):
-        """Settings > Disc: "never", or when the scan asks the menus of a disc like this."""
-        return self.settings.get("detect_in_scan", "never") if menus_on(self.settings, rep.get("format")) else "never"
-
-    def menus_wanted(self, rep):
-        """Whether the scan asks a disc's menus (Settings > Disc, with Detect titles on): when
-        the film isn't certain (not yours, not TheDiscDB's: unnamed, a guess, a second feature
-        unnamed), or also on every disc whose titles aren't known (TheDiscDB's, your labels)."""
-        mode = self.scan_menus_mode(rep)
-        if mode == "never" or rep.get("from_sample") or not rep.get("path"):
-            return False
-        hit = (rep.get("discdb") or {}).get("hit")
-        weak = not rep.get("personal_hit") and not hit and (
-            str(rep.get("status", "")).startswith("unidentified") or not di.is_probable(rep.get("candidates"))
-            or self.more_films(rep))
-        known = bool(hit and hit.get("titles")) or bool(rep.get("labels"))
-        # (a show's disc that doesn't say its season, yours too: its menus may)
-        no_season = rep.get("kind") == "tv" and not known and not (rep.get("match") or {}).get("season")
-        return weak or no_season or (mode == "unknown" and not known)
-
-    def _menus_witness(self, drive, args, rep, staked=False):
-        """Nothing named the disc (a number for a label, no cover art), or only a guess for a disc
-        of two films or more (Abbott and Costello's: the label names the pair, not the films): what
-        its menus show, read (menus.menu_phrases: a kept stakeout's pictures, else a look in VLC),
-        and the disc identified again with that as cover art. Rush Hour / Rush Hour 2's double
-        feature: its menu's posters. The scan's answer as it was when the menus say nothing new
-        (for a guess: unless they make it several films, or sure)."""
-        from . import menus
-        vlc = menus.find_vlc(self.settings.get("vlc") or None)
-        asked = self._menus_again == (rep or {}).get("content_hash")      # (Detect titles found several films)
-        self._menus_again = None
-        # (a Blu-ray's: its stakeout's pages only, drawn from its files, no VLC needed or looked through)
-        blu = bool(rep) and rep.get("format") == "Blu-ray" and staked
-        if not rep or not (blu or (vlc and rep.get("format") == "DVD")):
-            return rep
-        if blu:
-            vlc = None
-        unnamed = str(rep.get("status", "")).startswith("unidentified")
-        several = not unnamed and self.more_films(rep)
-        # (a stakeout just now: its pictures are there to read, for a guess too)
-        guess = staked and not rep.get("personal_hit") and not (rep.get("discdb") or {}).get("hit") and \
-            not di.is_probable(rep.get("candidates"))
-        if not (unnamed or several or asked or guess):
-            return rep
-        di.step("menus")
-        phrases = menus.menu_phrases(drive, vlc, rep.get("content_hash"), log=di.logger.info,
-                                     is_word=di.word_checker(getattr(args, "imdb_dir", None)))
-        di.logger.info((i18n.log("the menus show: {phrases}", phrases=" / ".join(phrases)) if phrases else
-                        i18n.log("the menus show: nothing to read")))
-        if phrases:
-            args.menu_phrases = phrases
-            again = di.identify(drive, args)
-            top = (again.get("candidates") or [None])[0]
-            if unnamed or (top and top.get("kind") == "collection" and di.adopt_guess(again["candidates"])) or \
-                    (not di.is_probable(rep.get("candidates")) and di.is_probable(again.get("candidates"))):
-                if not str(again.get("status", "")).startswith("unidentified"):
-                    di.logger.info(i18n.log("named by its menus: {guess}", guess=again.get("best_guess")))
-                rep = again
-            else:
-                di.logger.info(i18n.log("the menus didn't name more films: the scan's answer stands"))
-        if self.more_films(rep):
-            rep["more_films"] = True
-            di.logger.info(i18n.log("its titles are {films_apart} films' worth of video, one named: another film?", films_apart=rep["films_apart"]))
-        return rep
-
-    CREDITS_FORMATS = ("Blu-ray", "DVD")  # (a DVD's frames through your VLC: credits.DvdSource)
-
-    def credits_wanted(self, rep):
-        """Whether the scan reads the disc's own credits (Settings > Disc, "Use credits to help identify", on by
-        default): a disc nothing has named for sure (not yours, not TheDiscDB's, no probable candidate) -- a
-        film's or a show's -- or one film named whose titles hold another film's worth of video (more_films:
-        In the Navy, and Hold That Ghost beside it). Not a disc of extras."""
-        if not self.settings.get("use_credits", True) or not rep or rep.get("from_sample") or not rep.get("path"):
-            return False
-        if rep.get("format") not in self.CREDITS_FORMATS or rep.get("extras_disc"):
-            return False
-        if rep.get("format") == "DVD" and not self.credits_vlc():
-            return False
-        if rep.get("personal_hit") or (rep.get("discdb") or {}).get("hit"):
-            return False
-        return not di.is_probable(rep.get("candidates")) or App.more_films(rep)
-
-    def credits_vlc(self):
-        """VLC's folder, for a DVD's frames (its decryption, the film's sectors scrambled), or None."""
-        from . import menus
-        return menus.find_vlc(self.settings.get("vlc") or None)
-
-    @staticmethod
-    def credits_titles(rep):
-        """The titles whose credits are read, in disc order, copies left out. A show's disc: its first episode
-        (the show's the same on every one). A film's: each title whose type is MainMovie (title_word: yours,
-        TheDiscDB's, the menus', else the scan's reading -- the film, or another cut of it); and, the disc holding
-        another film's worth of video (more_films), each feature-length title of its own video (core.apart_titles)
-        but the one the probable film fits, when it's the only one (In the Navy and Hold That Ghost, 86 minutes
-        each: both read)."""
-        mine, items, detected = rep.get("labels") or {}, discdb_items((rep.get("discdb") or {}).get("hit")),             rep.get("detected") or {}
-        titles = [t for t in rep.get("titles") or [] if t.get("role") not in (Role.DUPLICATE, Role.DECOY, Role.SEGMENT)]
-        typed = lambda t: title_word(t, mine, items, detected, {})[0].get("type")
-        if rep.get("kind") == "tv":
-            return [t for t in titles if typed(t) == Type.EPISODE][:1]
-        out, more = [t for t in titles if typed(t) == Type.MAIN_MOVIE], []
-        if App.more_films(rep):
-            ids = {t["id"] for t in out}
-            apart = set(rep.get("apart_ids") or [t["id"] for t in di.apart_titles(titles)])   # (the report's own
-            more = [t for t in titles if t["id"] in apart and t["id"] not in ids]               #  titles: no segments)
-            out += more
-            cands = rep.get("candidates") or []
-            top = cands[0] if di.is_probable(cands) and cands[0].get("runtime") else None
-            fit = [t for t in out if top and abs(top["runtime"] - t["duration"] / 60) <= di.SEVERAL_FILMS_FIT]
-            if len(fit) == 1 and len(out) > 1:     # (several as long as it: which is its, unknown -- all read)
-                out = [t for t in out if t is not fit[0]]
-        order = {t["id"]: k for k, t in enumerate(rep.get("titles") or [])}
-        # (the film's titles first, the others it may be after: the main answer sooner -- Legend's 51-minute
-        #  documentary, three minutes of its own, read last)
-        return sorted(out, key=lambda t: (t in more, order.get(t["id"], 0)))
-
-    def _credits_seen(self, drive, args, rep):
-        """The film's own credits read off the disc (credits.Scan: its MPA card, its end credits, its opening),
-        when nothing else has named it for sure (credits_wanted), and the disc identified again with what they
-        say (core.credits_seen): a winner first, or its close films raised and listed. What the menus said is
-        kept. Off the Tk thread; never a reason for the scan to fail (a disc taken out still ends it)."""
-        if not self.credits_wanted(rep):
-            return rep
-        titles = self.credits_titles(rep)
-        if not titles:
-            return rep
-        if not di.imdb_credits_info(args.imdb_dir):
-            di.logger.info(i18n.log("the film's credits weren't read: IMDb's credits aren't downloaded yet"))
-            return rep
-        want = "episode" if rep.get("kind") == "tv" else "film"     # (what each title's thought to be)
-        guesses = credits_guesses(rep)
-        words = [re.sub(r"[_.]+", " ", rep.get("label") or "")] + list(getattr(args, "menu_phrases", None) or []) +             [x.get("name") or "" for v in (rep.get("menu_found") or {}).values() if isinstance(v, list)
-             for x in v if isinstance(x, dict)]                # (the disc's own words: its label's, its menus')
-        from . import credits
-        di.step("footage")
-        t0 = time.time()
-        say = lambda line: di.logger.info(i18n.log("credits: {line}", line=line))
-        answers = []
-        try:
-            ix = credits.Index(args.imdb_dir)
-            try:
-                casts = credits.Casts(args.tmdb_key if not args.offline else None,
-                                      os.path.join(args.imdb_dir, credits.CASTS_FILE))
-                certs, disc = credits.mpa_load(args.imdb_dir), None
-                if rep.get("format") != "DVD":        # (unlocked once a scan: the menus' step may have already)
-                    disc = self.bd_disc(rep, say)
-                for title in titles:
-                    if rep.get("format") == "DVD":     # (VLC plays it: its own decryption)
-                        src = credits.DvdSource(rep["path"], title["id"], self.credits_vlc(),
-                                                aspect=(title.get("video_info") or {}).get("aspect"),
-                                                check=self.gone_check(drive))
-                    else:
-                        src = credits.DiscSource(rep["path"], title["id"], disc=disc, check=self.gone_check(drive))
-                    say(i18n.log("{title}:", title=title["id"]))
-                    try:
-                        answers.append(credits.Scan(ix, certs, casts, log=say).scan(src, want=want, candidates=guesses,
-                                                                                    words=words, mastered=rep.get("mastered")))
-                    finally:
-                        src.close()
-            finally:
-                ix.close()
-        except SystemExit:
-            raise
-        except Exception:
-            di.logger.exception(i18n.log("reading the film's credits failed: the scan goes on without them"))
-            if not answers:
-                return rep
-        read = {}                            # (what of each title's credits was seen: none, likely an extra)
-        for title, a in zip(titles, answers):
-            seen = a.get("seen") or {}
-            read[title["id"]] = seen
-            if seen and not seen.get("any"):
-                di.logger.info(i18n.log("{title} shows no credits at all (no rating card, no end crawl, no names): "
-                                        "most likely an extra, not the film", title=title["id"]))
-        rep["credits_read"] = read
-        answer = credits_together(answers)
-        win, close = answer.get("winner"), answer.get("window") or []
-        grabs = sum(a.get("grabs") or 0 for a in answers)     # (every title read, not just the one that named it)
-        if win:
-            di.logger.info(i18n.log("the credits name {film} ({year}), by {how}: {grabs} frames in {seconds:.0f} s",
-                                    film=win["name"], year=win.get("year"), how=answer.get("by"),
-                                    grabs=grabs, seconds=time.time() - t0))
-        elif close:
-            di.logger.info(i18n.log("the credits name no one film; close: {films} ({grabs} frames in {seconds:.0f} s)",
-                                    films=", ".join("%s (%s)" % (f["name"], f.get("year")) for f in close[:5]),
-                                    grabs=grabs, seconds=time.time() - t0))
-        else:
-            di.logger.info(i18n.log("the credits named nothing ({grabs} frames in {seconds:.0f} s)",
-                                    grabs=grabs, seconds=time.time() - t0))
-        phrases = [ph for a in answers for ph in a.get("phrases") or []]
-        if phrases:                          # (the opening's title, searched as a menu's words are)
-            di.logger.info(i18n.log("the opening's title reads: {phrases}", phrases=" / ".join(phrases)))
-        if not (win or close or phrases):
-            return rep
-        args.credits_answer = answer
-        args.credits_per_title = {t["id"]: a for t, a in zip(titles, answers)}   # (each title's own: several films)
-        shown = list(getattr(args, "menu_phrases", None) or [])
-        args.menu_phrases = shown + [ph for ph in phrases if ph not in shown]
-        try:
-            again = di.identify(drive, args)
-        finally:
-            args.credits_answer, args.credits_per_title, args.menu_phrases = None, None, shown or None
-        cuts = again.get("credits_cuts")
-        if cuts:
-            di.logger.info(i18n.log("the credits name {film} on {titles}: its cuts", film=cuts["name"],
-                                    titles=", ".join(cuts["titles"])))
-        for k in ("menu_raw", "menu_found", "staked_out", "detected", "bd_project", "more_films", "credits_read"):
-            if k in rep and k not in again:
-                again[k] = rep[k]
-        if again.get("more_films") and not self.more_films(again):      # (the other film named now: a
-            again.pop("more_films")                                        #  collection, no film left to add)
-        if again.get("menu_raw"):           # (the menus' titles named for the film as it is now)
-            again["menu_found"] = self._name_titles(again["menu_raw"], again)
-        return again
-
-    @staticmethod
-    def more_films(rep):
-        """A disc named as one film (not yours, not TheDiscDB's) whose feature-length titles are
-        two films' worth of video or more: not cuts of it (they'd share their video), another film
-        too (Abbott and Costello's In the Navy and Hold That Ghost, 85.5 and 85.9 minutes). Never a
-        show's disc: its long titles are episodes (Merlin's two parts), counted apart before the scan
-        found it a show."""
-        cands = rep.get("candidates") or []
-        return rep.get("kind") != "tv" and rep.get("films_apart", 0) >= 2 and not rep.get("personal_hit") and \
-            not (rep.get("discdb") or {}).get("hit") and not (cands and cands[0].get("kind") == "collection")
 
     def scan_done(self, rep, err, gone=False):
         self.show_progress(False)
@@ -3529,6 +2806,31 @@ class App:
                 self.confirm_tag.pack(side="right", padx=(0, 6))
         else:
             self.confirm_tag.pack_forget()
+        if self.ripping_trouble():          # (a title being ripped had read errors: READ ERRORS)
+            if not self.trouble_tag.winfo_manager():
+                self.trouble_tag.pack(side="right", padx=(0, 6))
+        else:
+            self.trouble_tag.pack_forget()
+
+    def read_trouble(self, rep=None):
+        """{title id: what of it the disc wouldn't give} (core.unreadable_titles): the scan's word, and the lab's
+        titles read short."""
+        rep = self.rep if rep is None else rep
+        return di.unreadable_titles(rep, self.lab_short(rep)) if rep else {}
+
+    def ripping_trouble(self):
+        """The titles to be ripped that had read errors (read_trouble): only these bring up the READ ERRORS pill."""
+        trouble = self.read_trouble()
+        if not trouble:
+            return []
+        return sorted({p["title_id"] for p in self.current_plan()} & set(trouble))
+
+    def trouble_note(self):
+        """The READ ERRORS pill's note: just that the disc had read errors in titles being ripped; the log has the
+        details."""
+        return ui_n("The disc had read errors affecting {n} title you're ripping. The log has the details. Click to "
+                    "see it in Edit titles.", "The disc had read errors affecting {n} titles you're ripping. The log "
+                    "has the details. Click to see which in Edit titles.", len(self.ripping_trouble()))
 
     def films_answer(self, rep, answer):
         """Keep what a disc's films' menus say (films_by_menus) as its answer. Only whose film
@@ -3601,7 +2903,7 @@ class App:
         from . import menus
         have_vlc = menus_on(self.settings, (self.rep or {}).get("format")) and bool(menus.find_vlc(self.settings.get("vlc") or None))
         # (a Blu-ray whose menus are read from its files: no VLC needed, nothing to warn of)
-        if menus_on(self.settings, (self.rep or {}).get("format")) and (have_vlc or not self.reads_without_vlc(self.rep)):
+        if menus_on(self.settings, (self.rep or {}).get("format")) and (have_vlc or not sc.Scan.reads_without_vlc(self.rep)):
             self.vlc_lbl.config(text=_("VLC linked") if have_vlc else _("VLC not found"),
                                 style="InsetOk.TLabel" if have_vlc else "InsetWarn.TLabel",
                                 image=th.check() if have_vlc else "", compound="left")
@@ -3633,7 +2935,7 @@ class App:
             return
         vlc = menus.find_vlc(self.settings.get("vlc") or None)
         if self.rep.get("format") == "Blu-ray":
-            if not self.reads_without_vlc(self.rep):     # (its menus read from its files alone: no VLC crawl)
+            if not sc.Scan.reads_without_vlc(self.rep):     # (its menus read from its files alone: no VLC crawl)
                 self.detect_outcome(_(self.NO_MAKEMKV_STAKEOUT), th.WAX)
                 return
         elif not vlc:
@@ -3664,10 +2966,11 @@ class App:
                 return
             if self._files_named(rep):           # (its menus in its own files: read again, no stakeout)
                 return
-            raw = self._stakeouts[rep["content_hash"]] = self._stakeout(rep, vlc)
+            scanner = self.scanner()
+            raw = self._stakeouts[rep["content_hash"]] = scanner.stakeout(rep, vlc)
             rep["menu_raw"] = raw
             self.post(self._crawl_estimate)      # (naming them: no time left told, whichever crawl it was)
-            found = self._name_titles(raw, rep)
+            found = scanner.name_titles(raw, rep)
             # the answer in its turn, once the last suspect has had their moment
             self.post(self.tell, lambda: self.detect_done(rep, found, None))
         except menus.Cancelled:
@@ -3695,7 +2998,7 @@ class App:
 
     def _files_named(self, rep):
         """Detect titles on a Blu-ray whose menus are in its own files (Sony's menu project: Muppets
-        from Space): those read again and their names classified (_bd_menus_seen, as the scan does),
+        from Space): those read again and their names classified (scan.Scan.bd_menus, as the scan does),
         in a moment, no menu crawled. False: not such a disc (off the Tk thread)."""
         from . import bdmenus
         if rep.get("format") != "Blu-ray" or not rep.get("path") or rep.get("kind") == "tv":
@@ -3709,7 +3012,7 @@ class App:
         args = self.scan_args()
         args.library = di.library_open(args.db)
         try:
-            self._bd_menus_seen(rep["path"], args, rep)
+            self.scanner().bd_menus(rep["path"], args, rep)
         finally:
             args.library.close()
         self.post(self.tell, lambda: self.files_done(rep))
@@ -3796,254 +3099,8 @@ class App:
             left = (1 - f) * (now - began) / (f - f0)      # (at the rate it's gone since the titles were sought)
         label.config(text=time_left(left) if left is not None else "")
 
-    def _stakeout(self, rep, vlc):
-        """The stakeout itself (off the Tk thread): VLC plays the disc's menus, their buttons are
-        pressed and read. What it finds as read, the film not known yet (menus.crawl's result:
-        its pages and pictures, and what plays what); _name_titles names the titles for a film."""
-        from . import menus
-        t0 = time.time()
-        di.logger.info(i18n.log("menus: setting up the stakeout on {path}", path=rep["path"]))
-        # (called off: Cancelled at the crawl's next step, on its own thread, whichever crawl it is; and so is
-        # one whose disc was taken out, the drive asked every DISC_CHECK at those steps: a player waiting on a
-        # disc that's gone took minutes to give up, WAIT_PLAYING)
-        worker = threading.get_ident()
-        asked = [time.time()]
-
-        def check():
-            if threading.get_ident() != worker:
-                return
-            stop = getattr(self, "detect_stop", None)
-            if stop is not None and stop.is_set():
-                raise menus.Cancelled()
-            if time.time() - asked[0] >= self.DISC_CHECK:
-                asked[0] = time.time()
-                if self.disc_gone(rep["path"]):
-                    raise menus.Cancelled()
-
-        def log(line):
-            di.logger.info(i18n.log("menus: {line}", line=line.strip()))
-            check()
-        told = self._crawl_progress()
-
-        def progress(stage, k=0, n=0):
-            check()
-            told(stage, k, n)
-        root = rep["path"]
-        if rep.get("format") == "Blu-ray":        # (its menus read from its own files, nothing played)
-            from . import bdmenus
-            raw = self._menu_files(rep)           # (unless its own files say)
-            if raw is not None:
-                return raw
-            style = bdmenus.menu_style(root)
-            if not bdmenus.crawlable(style):
-                log(i18n.log("menu style not yet supported ({style})", style=bdmenus.style_line(style)))
-                raise menus.Unsupported(bdmenus.style_line(style))
-            if menus.rapid_missing():
-                raise menus.NoReader("RapidOCR can't run here: pip install rapidocr onnxruntime, with a connection "
-                                     "for its model the first time")
-            # (HDMV menus read from the disc's own files by the hdmv-menus library: every menu, every button and
-            # what it plays, nothing played. The one way: VLC's crawl of a Blu-ray's pop-up is gone, the user's,
-            # 2026-11-17 -- Chuck's discs, its last, read better this way)
-            from . import bdhdmv
-            if not bdhdmv.available():
-                raise menus.Unsupported("hdmv-menus isn't installed")
-            try:
-                got = bdhdmv.read(root, rep.get("titles") or [], menus.menu_dir(rep["content_hash"]), log, progress=progress,
-                                  opener=lambda: self.bd_disc(rep, log),
-                                  tv=rep.get("kind") == "tv",
-                                  # (a quick crawl, each title's best button; every one, if Settings ask)
-                                  scope="language" if self.settings.get("menu_every_title") else "titles",
-                                  is_word=self._crawl_words(rep, self.scan_args()), anchored=anchored_titles(rep))
-            except (menus.Cancelled, menus.Unsupported):
-                raise                    # (called off; a Java menu after all)
-            except Exception:
-                if self.disc_gone(root):         # (it failed for its disc taken out)
-                    raise menus.Cancelled()
-                di.logger.exception(i18n.log("reading the HDMV menus failed"))
-                raise menus.Lost("reading the HDMV menus failed")
-            if got is None:
-                raise menus.Lost("no menu reached from the first play")
-            return got
-        progress("setup")                # (its menu data read, or the copy kept)
-        structure = menu_data(root, rep["content_hash"], vlc, log, t0)
-        out = menus.menu_dir(rep["content_hash"])
-        log(i18n.log("reading the menus of {root} with VLC {vlc}", root=root, vlc=vlc))
-        args = self.scan_args()
-        # (the IMDb index as a dictionary: which of Windows OCR's two readings has real words)
-        result = menus.crawl(root, vlc, structure, out, log=log, is_word=self._crawl_words(rep, args),
-                             tv=rep.get("kind") == "tv", every_title=bool(self.settings.get("menu_every_title")),
-                             progress=progress, anchored=anchored_titles(rep, number=True))
-        result["suspects"] = sum(1 for p in result["pages"] for b in p["buttons"] if "chain" in b)
-        return result
-
-    def _name_titles(self, raw, rep):
-        """What a stakeout found (_stakeout), its titles named for the disc's film as the scan has
-        it (rep's match): misreadings put right by the film's people, junk made of the backdrop
-        dropped, other films' trailers taken for ads. Off the Tk thread (IMDb, the film's credits).
-        Run again, no drive needed, when the film changes."""
-        from . import menus
-        args = self.scan_args()
-        log = lambda line: di.logger.info(i18n.log("menus: {line}", line=line.strip()))
-        titles, is_word, names = self._menu_dictionary(rep, args, log)
-        if rep.get("kind") == "tv" or (raw.get("tv") or {}).get("exact"):
-            return self._name_episodes(raw, rep, args, log, is_word, names, titles)
-        found = raw["found"]
-        match = rep.get("match") or {}
-        # (and by the words read well elsewhere in the menus: "Iagic" by "Magic")
-        ad_fix = self._ad_fix(rep, titles)
-        found = menus.correct_names(found, names, is_word, ad_fix,
-                                    seen=menus.disc_words(raw, is_word, names), film=naming_film(rep))
-        found = menus.plain_names(found, is_word)
-        # the well-known films trailers are named for (Spider-Man's xXx, Mr. Deeds...): for the namer to judge
-        # other films' trailers by (menus.name_extras, when labelled: detected_for)
-        if titles is not None:
-            found = menus.known_films(found, lambda n: di.known_film(titles, n), naming_film(rep), ad_fix)
-        for line in menus.found_text(found).splitlines():
-            log(line)
-        return dict(found, suspects=raw.get("suspects", 0))
-
-    @staticmethod
-    def _ad_fix(rep, titles):
-        """How an ad's reading is put right as the film or show it's for, any disc's (core.title_fix: a reading and
-        its other readings), or None without the IMDb index: up to a year past the disc's mastering, else its
-        film's or show's year."""
-        if titles is None:
-            return None
-        match = rep.get("match") or {}
-        year = int(rep["mastered"][:4]) if str(rep.get("mastered") or "")[:4].isdigit() else match.get("year")
-        return lambda t, also=(): di.title_fix(titles, t, year, also)
-
-    @staticmethod
-    def _menu_dictionary(rep, args, log):
-        """What a stakeout's readings are put right by, a film's or a show's: (the IMDb index, its words
-        (is_word: the titles' words and the people's), the people in the disc's credits [names])."""
-        try:                             # names OCR made up out of the backdrop: plain names
-            titles = di.imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
-            is_word = di.title_words(titles)
-        except Exception:
-            titles = is_word = None
-        names, people = App._film_people(rep, args)
-        if is_word and people:
-            log(i18n.log("the show's credits: {count} words of names", count=len(people)) if rep.get("kind") == "tv" else i18n.log("the film's credits: {count} words of names", count=len(people)))
-            is_word = (lambda known: lambda w: w.lower() in people or known(w))(is_word)
-        return titles, is_word, names
-
-    @staticmethod
-    def _film_people(rep, args):
-        """The film's or show's people (its characters, cast and crew: extras are named after them, "Hogarth
-        Hughes"): names no title has, words too; and names to put misreadings right by. ([names], {their words}),
-        none for a disc not known yet."""
-        match = rep.get("match") or {}
-        if not match.get("imdb_id"):
-            return [], set()
-        lib = di.library_open(args.db)
-        try:
-            credits = di.film_credits(lib, match.get("imdb_id"), args.tmdb_key, args.imdb_dir,
-                                      online=not args.offline)
-        finally:
-            lib.close()
-        names = [x for r in credits for x in r[:2] if x]
-        return names, {w for n in names for w in re.findall(r"[^\W\d_]{2,}", n.lower())}
-
-    @staticmethod
-    def _crawl_words(rep, args):
-        """The stakeout's dictionary (is_word, for any thread: di.word_checker), the film's or show's people's words
-        with the titles' when the disc's known already -- "Nathaniel", Enchanted's, a word as the namer has it, not
-        a misreading to read again (the user's). None without the IMDb index."""
-        is_word = di.word_checker(args.imdb_dir)
-        if is_word is None:
-            return None
-        try:
-            people = App._film_people(rep, args)[1]
-        except Exception:                # (the credits not to be had: the titles' words alone)
-            di.logger.exception(i18n.log("the film's credits couldn't be read"))
-            people = set()
-        if not people:
-            return is_word
-        di.logger.info(i18n.log("the film's credits: {count} words of names", count=len(people)))
-        return lambda w: w.lower() in people or is_word(w)
-
-    def _name_episodes(self, raw, rep, args, log, is_word=None, names=(), titles=None):
-        """A TV disc's stakeout: the menus' words read against the show's episode list; the rest, its
-        bonus features, put right as a film's extras are (menus.fix_tv_readings: by the show's people,
-        the button's other readings, the disc's words; is_word, names, titles: _menu_dictionary's), their
-        trailers' well-known films looked up as a film's are (menus.known_films). Off the Tk thread (TVmaze)."""
-        from . import menus
-        tv = raw.get("tv") or menus.tv_titles(raw)
-        # (in the order a Play All has them, where the disc has one)
-        tv = dict(tv, readings=di.menu_play_order(tv["readings"], tv.get("play_order")))
-        match = rep.get("match") or {}
-        orders = di.show_episodes(match.get("imdb_id"), getattr(args, "tvmaze_dir", None),
-                                  online=not args.offline, imdb_dir=args.imdb_dir)
-        order = getattr(args, "episode_order", "aired")
-        # (the disc's own files give each its number: the names only need fetching)
-        got = di.numbered_episodes(tv["readings"], orders, tv.get("season") or match.get("season"), order) \
-            if orders and tv.get("exact") else None
-        got = got or (di.menu_episodes(tv["readings"], orders, match.get("season"), order) if orders else None)
-        tv = menus.fix_tv_readings(tv, set((got or {}).get("picks") or {}), names, is_word, raw.get("also"),
-                                   menus.disc_words(raw, is_word, names), raw.get("sure"))
-        # (the titles the scan already has as episodes: what's too short for one, when the menus name none)
-        found = menus.tv_found(tv, (got or {}).get("picks"),
-                               [t.get("duration") for t in rep.get("titles") or [] if t.get("role") == Role.EPISODE])
-        # (its ads' films, and its trailers' for other films, put right as a film's disc's are)
-        ad_fix = self._ad_fix(rep, titles)
-        found = menus.fix_promos(found, ad_fix)
-        if titles is not None:
-            found = menus.known_films(found, lambda n: di.known_film(titles, n), naming_film(rep), ad_fix)
-        for line in menus.found_tv_text(found).splitlines():
-            log(line)
-        settles = self._tv_settles(rep, tv["readings"], got, args, tv.get("disc"))
-        if settles:
-            found["settles"] = settles
-            log(i18n.log("the menus say: {settles}", settles=settles))
-        return dict(found, suspects=raw.get("suspects", 0),
-                    pictures=menus.tv_pictures(tv, menus.menu_dir(rep["content_hash"]),
-                                               (raw.get("found") or {}).get("pictures"), pages=raw.get("pages")))
-
-    @staticmethod
-    def _tv_settles(rep, readings, got, args, disc=None):
-        """What the menus' episodes change in the scan's answer, or None: {"season": n}, your answer
-        naming the show but no season; {"answer": a truth}, nothing confirmed (a show they name
-        better than the scan's guess, or a season the guess hasn't or has wrong). Yours and
-        TheDiscDB's show stands, whatever the menus read. disc: the number its menu's files give it.
-        Never saved: it's asked for again each scan."""
-        match = rep.get("match") or {}
-        named = sum(1 for p in (got or {"picks": {}})["picks"].values() if p["by"] in ("name", "disc"))
-        if rep.get("personal_hit") or (rep.get("discdb") or {}).get("hit"):
-            return {"season": got["season"]} if got and not match.get("season") else None
-        if got and named and match.get("imdb_id"):             # the scan's show it is
-            if got["season"] == match.get("season") and (not disc or disc == match.get("disc")):
-                return None
-            return {"answer": di.truth_for(match, got["season"], disc or match.get("disc"))}
-        try:
-            con = di.imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
-            show = di.shows_by_episodes(con, readings)
-        except Exception:
-            di.logger.exception(i18n.log("searching IMDb's episodes for the menus' names failed"))
-            return None
-        if show and show["imdb_id"] != match.get("imdb_id"):
-            return {"answer": di.truth_for(show, show["season"], disc)}
-        if show and show["season"] != match.get("season"):
-            return {"answer": di.truth_for(match, show["season"], disc or match.get("disc"))}
-        return None
-
-    def _settle_by_menus(self, drive, args, rep, raw):
-        """The disc identified again with what its menus' episodes settled, and its titles named for
-        that. Off the Tk thread."""
-        settles = (rep.get("menu_found") or {}).get("settles")
-        if not settles:
-            return rep
-        di.step("menus")
-        args.menu_answer, args.menu_season = settles.get("answer"), settles.get("season")
-        again = di.identify(drive, args)
-        args.menu_answer = args.menu_season = None
-        again["menu_raw"] = raw
-        again["menu_found"] = self._name_titles(raw, again)
-        again["menu_found"].pop("settles", None)                # (once: it's been heard)
-        return again
 
     GONE_STAKEOUT = N_("The disc was removed: stakeout aborted")
-    DISC_CHECK = 3.0          # seconds between asking a stakeout's drive whether its disc is still in
     CANCELLED_STAKEOUT = N_("Stakeout called off")
     NO_MENU_STAKEOUT = N_("No menu answered: nothing to stake out on this disc")
     UNSUPPORTED_STAKEOUT = N_("Could not go on Stakeout")
@@ -4073,7 +3130,7 @@ class App:
         if rep.get("personal_hit"):      # the lab, stopped for the stakeout, picks up again
             self.prescan(rep)
         if found and found.get("settles"):
-            # the show or the season, by its episodes: the scan again, the stakeout kept (_menus_seen)
+            # the show or the season, by its episodes: the scan again, the stakeout kept (scan.Scan.menus)
             self.detect_outcome(suspect_report(found), th.GREEN_DOT)
             self.scan()
             return
@@ -4895,6 +3952,7 @@ class TitlePicker:
         self.area.pack(fill="both", expand=True, padx=12)
         self.vars = {}
         self.current = None
+        self.trouble = app.read_trouble() if hasattr(app, "read_trouble") else {}
         self.load()
         ttk.Button(btns, text=_("OK"), command=self.ok).pack(side="right")
         ttk.Button(btns, text=_("Cancel"), command=top.destroy).pack(side="right", padx=6)
@@ -4959,7 +4017,12 @@ class TitlePicker:
             self.vars[t["id"]] = v
             ttk.Checkbutton(body, variable=v).grid(row=r, column=0, sticky="w")
             ttk.Label(body, text=self.what(t)).grid(row=r, column=1, sticky="w", padx=(0, 10))
-            ttk.Label(body, text=t["id"], style="Sub.TLabel").grid(row=r, column=2, sticky="w", padx=(0, 10))
+            idc = ttk.Frame(body)
+            idc.grid(row=r, column=2, sticky="w", padx=(0, 10))
+            ttk.Label(idc, text=t["id"], style="Sub.TLabel").pack(side="left")
+            warn = trouble_icon(idc, self.trouble.get(t["id"]))      # (the disc wouldn't read all of it)
+            if warn is not None:
+                warn.pack(side="left", padx=(4, 0))
             ttk.Label(body, text=di.hms(t["duration"])).grid(row=r, column=3, sticky="e", padx=(0, 10))
             ttk.Label(body, text=t.get("video") or "", style="Sub.TLabel").grid(row=r, column=4, sticky="w",
                                                                                 padx=(0, 10))
@@ -5076,6 +4139,8 @@ class TitlesDialog:
         self.unlocked = set()                     # rows with nothing to change, opened to change all the same (edit)
         self.clear_links = {}
         self.pictures = {}                        # {title id: the menu button that plays it} (load())
+        # {title id: what of it the disc wouldn't give}: a warning by it (the disc on the desk's only)
+        self.trouble = app.read_trouble(rep) if rep is not None and hasattr(app, "read_trouble") else {}
         self.viewer = None                        # MenuPicture, once one's been looked at
         self.guide = None                         # TypeGuide, once it's been asked for
         self.rows = []
@@ -5364,6 +4429,9 @@ class TitlesDialog:
             watch = th.link(line, "", lambda: self.watch(tid), style="DeskLink.TLabel", icon="play")
             watch.pack(side="left", padx=(6, 0))
             th.Tooltip(watch, lambda: _("Watch it in VLC") if tid in self.seen_playing() or tid.startswith("Title ") else _("Watch it"))
+        warn = trouble_icon(line, self.trouble.get(tid))      # (the disc wouldn't read all of it)
+        if warn is not None:
+            warn.pack(side="left", padx=(6, 0))
         if t.get("sub"):
             ttk.Label(cell, text=t["sub"], style="Sub.TLabel").pack(anchor="w")
         ttk.Label(g, text=di.hms(t["duration"])).grid(row=r, column=col["LENGTH"], sticky="w", padx=(0, 8))
