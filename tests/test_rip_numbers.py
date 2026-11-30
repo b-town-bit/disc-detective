@@ -34,6 +34,23 @@ def dvd_reading(numbers):
     return "\n".join(lines) + "\n"
 
 
+
+class Reading:
+    """MakeMKV's reading of a disc (makemkv.Rip.read_titles' Popen), its text from the fake's run."""
+
+    def __init__(self, text):
+        self.text, self.returncode = text, None
+
+    def communicate(self, timeout=None):
+        self.returncode = 0
+        return self.text, None
+
+    def terminate(self):
+        self.returncode = 1
+
+    def kill(self):
+        self.returncode = 1
+
 class FakeMakeMKV:
     """makemkvcon: numbers its titles as `titles` says; a rip writes the file its number means. Every run is
     asked for every title (no minimum length)."""
@@ -71,7 +88,7 @@ class FakeMakeMKV:
             def wait(self):
                 self.returncode = 1 if self.stopped else 0
 
-        self.Popen = Proc
+        self.Popen = lambda cmd, **kw: Reading(self.run(cmd, **kw).stdout) if "info" in cmd else Proc(cmd, **kw)
 
     def run(self, cmd, **kw):
         self.reads += 1
@@ -90,25 +107,25 @@ def rip(tmp_path, monkeypatch, saved, now, ids=(PLAY_ALL,), on_disc=(), fail=Non
     monkeypatch.setattr(dd_app.subprocess, "Popen", mkv.Popen)
     monkeypatch.setattr(dd_app.subprocess, "run", mkv.run)
     monkeypatch.setattr(dd_app, "NO_WINDOW", 0, raising=False)
-    monkeypatch.setattr(dd_app.di, "makemkv_log_store", lambda h: str(store))
-    monkeypatch.setattr(dd_app, "rip_path", lambda path, item, rep: path)
+    from disc_detective import jobs, ripping
+    monkeypatch.setattr(ripping, "rip_path", lambda path, item, rep: path)
+    monkeypatch.setattr(ripping.di, "same_disc", lambda drive, h: True)
     monkeypatch.setattr(mk, "sting_root", lambda d: None)      # (not whatever disc is in the real drive)
-    out, results = tmp_path / "out", []
+    out = tmp_path / "out"
     out.mkdir()
 
-    def plan(mk_titles, extras=None, selected=None):
+    def plan(rep, mk_titles, extras=None, selected=None):
         return [{"mk": m["index"], "title_id": m["source"], "role": "extra", "length": "0:43:00", "dest": m["source"] + ".mkv"}
                 for m in mk_titles if m["source"] in ids]
-
-    fake = types.SimpleNamespace(cancelled=False, post=lambda f, *a: f(*a),
-                                 set_status=lambda *a: None, current_plan=plan, lab_short=lambda rep: [],
-                                 progress=types.SimpleNamespace(configure=lambda *a: None), disc_gone=lambda d: False, still_the_disc=lambda rep: True,
-                                 rip_done=lambda done, planned, err, gone=False: results.append((done, planned, err)))
+    monkeypatch.setattr(ripping, "plan_rip", plan)
     rep = {"content_hash": "ABCDEF12", "titles": [{"id": i, "duration": s} for i, s in on_disc]}
-    dd_app.App._rip_worker(fake, "makemkvcon", "E:\\", str(out), rep, {"extras": False, "selected": None})
-    done, planned, err = results[0]
-    assert err is None
-    mkv.app = fake
+    job = jobs.Job("rip", lambda j: ripping.rip("E:\\", rep, str(out), "makemkvcon", j, reading_file=str(store)),
+                   disc_gone=lambda d: False)
+    got = job.run()
+    assert job.error is None, job.error
+    done, planned = got["files"], got["planned"]
+    problem = got["problem"]
+    mkv.app = types.SimpleNamespace(rip_problem=problem["message"] if problem else None)
     return {os.path.basename(p): open(p).read() for p in done}, planned, mkv, store
 
 

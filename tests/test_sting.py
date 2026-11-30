@@ -124,6 +124,23 @@ def test_drive_numbers_and_our_playlists_go_by_their_titles():
 
 
 # The whole rip, with a stand-in for makemkvcon: lists what's in the folder it's given.
+
+class Reading:
+    """MakeMKV's reading of a disc (makemkv.Rip.read_titles' Popen), its text from the fake's run."""
+
+    def __init__(self, text):
+        self.text, self.returncode = text, None
+
+    def communicate(self, timeout=None):
+        self.returncode = 0
+        return self.text, None
+
+    def terminate(self):
+        self.returncode = 1
+
+    def kill(self):
+        self.returncode = 1
+
 class FakeMakeMKV:
     def __init__(self, root, backup_fails=False):
         self.root, self.backup_fails, self.calls, self.seen_at_rip = root, backup_fails, [], []
@@ -157,7 +174,7 @@ class FakeMakeMKV:
             def wait(self, timeout=None):
                 self.returncode = 0
 
-        self.Popen = Proc
+        self.Popen = lambda cmd, **kw: Reading(self.run(cmd, **kw).stdout) if "info" in cmd else Proc(cmd, **kw)
 
     def listing(self, folder):
         return sorted(f for f in os.listdir(os.path.join(folder, "BDMV", "PLAYLIST")) if f.endswith(".mpls"))
@@ -179,30 +196,31 @@ def rip(tmp_path, monkeypatch, drive, root, mkv, read_only=False):
     monkeypatch.setattr(dd_app.subprocess, "run", mkv.run)
     monkeypatch.setattr(dd_app, "NO_WINDOW", 0, raising=False)
     monkeypatch.setattr(dd_app.time, "sleep", lambda s: None)
-    monkeypatch.setattr(dd_app.di, "makemkv_log_store", lambda h: str(store))
-    monkeypatch.setattr(dd_app, "rip_path", lambda path, item, rep: path)
+    from disc_detective import jobs, ripping
+    monkeypatch.setattr(ripping, "rip_path", lambda path, item, rep: path)
+    monkeypatch.setattr(ripping.di, "same_disc", lambda drive, h: True)
     monkeypatch.setattr(mk, "sting_root", lambda d: root)
-    monkeypatch.setattr(dd_app, "preview_titles", lambda rep: [{"index": 0, "source": "00016.m2ts", "duration": 2500}])
+    monkeypatch.setattr(ripping, "preview_titles", lambda rep: [{"index": 0, "source": "00016.m2ts", "duration": 2500}])
     monkeypatch.setattr(mk, "sting_folder", lambda: str(tmp_path / "sting"))
     if read_only:
         def refuse(*a, **k):
             raise PermissionError("read-only")
         monkeypatch.setattr(mk, "add_episode_playlists", refuse)
-    out, results, statuses = tmp_path / "out", [], []
+    out, statuses = tmp_path / "out", []
     out.mkdir()
 
-    def plan(mk_titles, extras=None, selected=None):
+    def plan(rep, mk_titles, extras=None, selected=None):
         return [{"mk": m["index"], "title_id": m["source"], "role": "episode", "length": "0:43:00", "dest": m["source"] + ".mkv"}
                 for m in mk_titles if m["source"] == "00016.m2ts"]
-
-    fake = types.SimpleNamespace(cancelled=False, post=lambda f, *a: f(*a),
-                                 set_status=statuses.append, current_plan=plan, lab_short=lambda rep: [],
-                                 progress=types.SimpleNamespace(configure=lambda *a: None), disc_gone=lambda d: False, still_the_disc=lambda rep: True,
-                                 rip_done=lambda done, planned, err, gone=False: results.append((done, planned, err)))
+    monkeypatch.setattr(ripping, "plan_rip", plan)
     rep = {"content_hash": "ABCDEF12", "titles": [{"id": "00016.m2ts", "duration": 2500}]}
-    dd_app.App._rip_worker(fake, "makemkvcon", drive, str(out), rep, {"extras": False, "selected": None})
-    done, planned, err = results[0]
-    assert err is None
+    job = jobs.Job("rip", lambda j: ripping.rip(drive, rep, str(out), "makemkvcon", j, reading_file=str(store)),
+                   disc_gone=lambda d: False,
+                   listeners=[lambda ev: statuses.append(ev["what"]) if ev["event"] == "notice" else None])
+    got = job.run()
+    assert job.error is None, job.error
+    done, planned, problem = got["files"], got["planned"], got["problem"]
+    fake = types.SimpleNamespace(rip_problem=problem["message"] if problem else None)
     return {os.path.basename(p): open(p).read() for p in done}, planned, fake, statuses
 
 
@@ -213,7 +231,7 @@ def test_a_disc_gets_a_sting_that_is_gone_afterwards(tmp_path, monkeypatch):
     mkv = FakeMakeMKV(root)
     got, planned, fake, statuses = rip(tmp_path, monkeypatch, "E:\\", root, mkv)
     assert got == {"00016.m2ts.mkv": "00101.mpls"} and planned == 1      # our playlist of it, under the title's name
-    assert fake.rip_problem is None and "Setting up a sting…" in statuses
+    assert fake.rip_problem is None and "sting" in statuses
     assert any(c[-2:-1] == ["disc:1"] for c in mkv.calls if "backup" in c)
     assert mkv.seen_at_rip[0].endswith(os.path.join("sting", "disc"))
     # no minimum length, for its reading and its rip: MakeMKV's own setting can't hide our playlists

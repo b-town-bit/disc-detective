@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-29 09:20-0600\n"
+"POT-Creation-Date: 2026-11-29 20:10-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -45,33 +45,32 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
+msgid "finding the programs: {error}"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
 msgid "restarting to install {programs}"
 msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "disc data updated: {result}"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "disc data update failed"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "refreshing IMDb's credits failed"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "refreshing the MPA certificate numbers failed"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "saving the answer failed"
+msgid "what disc data there is: {error}"
 msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "scan: disc-detective scan {drive} {options}"
+msgid "your labels couldn't be read again: {error}"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "scan: disc-detective {options}"
+msgstr ""
+
+#: disc_detective/app.py disc_detective/jobs.py
+#, python-brace-format
+msgid "scan of {drive}: {error}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -103,15 +102,6 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "no menu answered on this disc ({error})"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "reading the menus failed"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
 msgid ""
 "MakeMKV's reading of {disc} is saved already (from an earlier rip or "
 "reading)"
@@ -136,12 +126,7 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "credits of {imdb_id}: {count} in your case files"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "fetching the credits of {imdb_id} failed"
+msgid "MakeMKV's saved reading of {disc}: {error}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -186,85 +171,22 @@ msgid "waiting for MakeMKV's background reading of the disc"
 msgstr ""
 
 #: disc_detective/app.py
-msgid "using MakeMKV's saved reading of the disc"
+#, python-brace-format
+msgid "the case files couldn't be read: {error}"
 msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "the sting fell through: {error}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "MakeMKV doesn't list these, so they can't be ripped: {titles}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "rip {disc} from {drive} ({source}) into {folder}: {count} titles"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "MakeMKV title {number} ({title_id}, {length}) -> {dest}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "MakeMKV doesn't list {title_id} now: not ripped"
-msgstr ""
-
-#: disc_detective/app.py
-msgid ""
-"MakeMKV numbers this disc's titles differently from its saved reading: "
-"reading it again"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "ripped {dest}"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "MakeMKV title {number} did not rip (the disc was removed)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "MakeMKV title {number} did not rip ({why})"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "the disc was removed: rip aborted"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "rip finished: {ripped} of {total} titles (cancelled)"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "rip finished: {ripped} of {total} titles"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "rip stopped: the disc was removed ({name}: {error})"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "rip failed"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "couldn't clean up after the sting: {error}"
+msgid "the packet's titles couldn't be read: {error}"
 msgstr ""
 
 #: disc_detective/app.py
 msgid "copying the picture failed"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "IMDb's search: {error}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -277,11 +199,7 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "newer version check: {error}"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "Help TheDiscDB lists"
+msgid "Help TheDiscDB lists: {error}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -291,7 +209,7 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "packet for {disc}"
+msgid "packet for {disc}: {error}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -434,6 +352,15 @@ msgstr ""
 
 #: disc_detective/bdhdmv.py
 msgid "hdmv-menus: no button plays one of the scan's titles"
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "label of {disc} {title}: {label}"
+msgstr ""
+
+#: disc_detective/cases.py
+msgid "(cleared)"
 msgstr ""
 
 #: disc_detective/core.py
@@ -709,6 +636,19 @@ msgid ""
 msgstr ""
 
 #: disc_detective/credits.py
+#, python-brace-format
+msgid "credits: the disc read {file} {how}: {error}"
+msgstr ""
+
+#: disc_detective/credits.py
+msgid "slowly"
+msgstr ""
+
+#: disc_detective/credits.py
+msgid "with an error"
+msgstr ""
+
+#: disc_detective/credits.py
 #, python-format
 msgid "the card walk saw a crawl %d s before the end"
 msgstr ""
@@ -759,6 +699,10 @@ msgid "a job's listener failed"
 msgstr ""
 
 #: disc_detective/jobs.py
+msgid "stopping a job failed"
+msgstr ""
+
+#: disc_detective/jobs.py
 #, python-brace-format
 msgid "{job} of {drive}: called off"
 msgstr ""
@@ -766,11 +710,6 @@ msgstr ""
 #: disc_detective/jobs.py
 #, python-brace-format
 msgid "{job} of {drive}: {error}"
-msgstr ""
-
-#: disc_detective/jobs.py
-#, python-brace-format
-msgid "scan of {drive}: {error}"
 msgstr ""
 
 #: disc_detective/jobs.py
@@ -1104,6 +1043,80 @@ msgstr ""
 msgid "couldn't read the disc's titles for its Play All ({error})"
 msgstr ""
 
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV reads {drive}"
+msgstr ""
+
+#: disc_detective/ripping.py
+msgid "using MakeMKV's saved reading of the disc"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "the sting fell through: {error}"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV doesn't list these, so they can't be ripped: {titles}"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "rip {disc} from {drive} ({source}) into {folder}: {count} titles"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV title {number} ({title_id}, {length}) -> {dest}"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV doesn't list {title_id} now: not ripped"
+msgstr ""
+
+#: disc_detective/ripping.py
+msgid ""
+"MakeMKV numbers this disc's titles differently from its saved reading: "
+"reading it again"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "ripped {dest}"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV title {number} did not rip (the disc was removed)"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "MakeMKV title {number} did not rip ({why})"
+msgstr ""
+
+#: disc_detective/ripping.py
+msgid "the disc was removed: rip aborted"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "rip finished: {ripped} of {total} titles (cancelled)"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "rip finished: {ripped} of {total} titles"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "couldn't clean up after the sting: {error}"
+msgstr ""
+
 #: disc_detective/scan.py
 #, python-brace-format
 msgid ""
@@ -1119,6 +1132,16 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "couldn't keep the disc's menu data for next time ({error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the state handed in is another disc's ({disc}): not used"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "no menu answered on this disc ({error})"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1238,6 +1261,13 @@ msgid "{title}:"
 msgstr ""
 
 #: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"the disc wouldn't read {title}'s video well enough for its credits "
+"({error}): left"
+msgstr ""
+
+#: disc_detective/scan.py
 msgid "reading the film's credits failed: the scan goes on without them"
 msgstr ""
 
@@ -1317,6 +1347,34 @@ msgstr ""
 
 #: disc_detective/scan.py
 msgid "searching IMDb's episodes for the menus' names failed"
+msgstr ""
+
+#: disc_detective/serve.py
+#, python-brace-format
+msgid "serve: request {id} failed"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "disc data updated: {result}"
+msgstr ""
+
+#: disc_detective/services.py
+msgid "refreshing IMDb's credits failed"
+msgstr ""
+
+#: disc_detective/services.py
+msgid "refreshing the MPA certificate numbers failed"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "credits of {imdb_id}: {count} in your case files"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "newer version check: {error}"
 msgstr ""
 
 #: disc_detective/tools.py

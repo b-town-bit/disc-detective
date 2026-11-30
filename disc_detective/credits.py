@@ -33,7 +33,7 @@ import subprocess
 import time
 import unicodedata
 
-from . import core, menus, tools
+from . import core, i18n, menus, tools
 
 MPA_FILE = "mpa_certs.json"                 # (beside the IMDb index: built with it, mpa_build)
 SEEN_NAMES = 3                              # (people read, at least, to be credits: a sign or a caption names fewer)
@@ -558,6 +558,18 @@ DISC_KEY_READ = 3 * 2 ** 19         # (bytes read for a keyframe alone: the entr
                                     #  exact way's read from there instead)
 
 
+# a frame's read of a Blu-ray takes about a second (one seek, a second of video). Slower than SLOW_READ, or refused
+# (a CRC error: core.disc_read_error), it's trouble: the drive retrying a damaged or dirty stretch, minutes a read.
+# TROUBLE_MOST of those on one title and its reading stops there (Unreadable): one bad stretch never holds a scan
+# for half an hour (Hitch's, 2026-11-29: a read every few minutes, the film's credits never reached)
+SLOW_READ = 20.0
+TROUBLE_MOST = 2
+
+
+class Unreadable(Exception):
+    """A title's video wouldn't read: TROUBLE_MOST reads refused, or too slow (its source's trouble says which)."""
+
+
 class DiscSource(FileSource):
     """A Blu-ray's playlist (a drive or a folder: "00800.mpls" or 800), its frames read off the disc itself: a time
     to its clip and the entry point at or before it (the clip's EP_map), the bytes from there to just past it read
@@ -590,6 +602,7 @@ class DiscSource(FileSource):
             disc = hdmv_menus.Disc(root, aacs=bdhdmv.aacs_library())
         self.disc, self.check = disc, check      # (check: asked each frame; the disc taken out, it raises)
         self.grabs, self.grab_s, self.read_bytes = 0, 0.0, 0
+        self.trouble = []           # (reads the disc refused, or gave only slowly: [{"file", "error", "slow"}])
         self.keyframes = False      # (on: a frame is the entry point's picture at or before its time, up to about a
                                     #  second early -- a third of the reading, for a straight read's steps)
 
@@ -625,12 +638,27 @@ class DiscSource(FileSource):
     def close(self):
         pass
 
+    def troubled(self, clip, error, slow):
+        """A read refused or slow, kept; the TROUBLE_MOST-th: Unreadable."""
+        self.trouble.append({"file": "%s.m2ts" % clip, "error": error, "slow": slow})
+        core.logger.info(i18n.log("credits: the disc read {file} {how}: {error}", file="%s.m2ts" % clip,
+                                  how=i18n.log("slowly") if slow else i18n.log("with an error"), error=error))
+        if len(self.trouble) >= TROUBLE_MOST:
+            raise Unreadable(error)
+
     def _decode(self, clip, off, length, delta, w, h):
-        """A clip's bytes from off read and decoded on delta s: the picture's raw bytes, or b""."""
+        """A clip's bytes from off read and decoded on delta s: the picture's raw bytes, or b"". A read the disc
+        refused, or gave only slowly, is trouble (Unreadable once there's TROUBLE_MOST of it)."""
+        t = time.time()
         try:
             data = self.disc.read_clip(clip, off, length)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            if core.disc_read_error(exc):
+                self.troubled(clip, "%s (at %.2f GB)" % (exc, off / 1e9), False)
             return b""
+        took = time.time() - t
+        if took > SLOW_READ:
+            self.troubled(clip, "a read of %.1f MB at %.2f GB took %.0f s" % (length / 1e6, off / 1e9, took), True)
         self.read_bytes += len(data)
         return subprocess.run([self.ffmpeg, "-v", "error", "-f", "mpegts", "-i", "pipe:", "-ss", "%.3f" % delta,
                                "-map", "0:v:0", "-frames:v", "1", "-vf", "scale=%d:%d" % (w, h), "-f", "rawvideo",

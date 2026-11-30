@@ -7,11 +7,27 @@ from types import SimpleNamespace
 import pytest
 
 tk = pytest.importorskip("tkinter")
-from disc_detective import app as dd_app, core, menus  # noqa: E402
+from disc_detective import app as dd_app
+from disc_detective import drives as dd_drives, core, menus  # noqa: E402
 from disc_detective import scan as dd_scan  # noqa: E402
 import fixtures  # noqa: E402
 
 pytestmark = pytest.mark.gui
+
+
+def scanner_of(app):
+    """The scan's steps (scan.Scan) with the window's settings and its events, as serve runs them for it."""
+    return dd_scan.Scan(app.scan_args(), events=app.scan_events(), disc_gone=app.disc_gone, stop=app.detect_stop)
+
+
+def app_options(monkeypatch, offline=False, label=None):
+    """The app's settings with these too: in its own reads (core.default_args) and in the commands it asks of serve
+    (app.settings_cli, the scan's words)."""
+    orig, orig_cli = core.default_args, dd_app.settings_cli
+    more = dict({"offline": True} if offline else {}, **({"label": label} if label else {}))
+    words = (["--offline"] if offline else []) + (["--label", label] if label else [])
+    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, **more)))
+    monkeypatch.setattr(dd_app, "settings_cli", lambda settings: orig_cli(settings) + words)
 
 
 def shown_title(app):
@@ -27,9 +43,9 @@ def gui(monkeypatch, tmp_path):
         pytest.skip("no display")
     root.geometry("+0+0")
     monkeypatch.setattr(dd_app, "SETTINGS", str(tmp_path / "settings.json"))
-    monkeypatch.setattr(dd_app, "optical_drives", lambda: [])
+    monkeypatch.setattr(dd_drives, "optical_drives", lambda: [])
     monkeypatch.setattr(dd_app.App, "MIN_STATUS_MS", 0)      # the story plays instantly in tests
-    monkeypatch.setattr(dd_app.App, "refresh_credits", lambda self, args: None)     # (1.1 GB from the real IMDb otherwise)
+    monkeypatch.setattr(dd_app.App, "refresh_credits", lambda self: None)     # (1.1 GB from the real IMDb otherwise)
     # a real message box waits for a click forever (on Windows the tests open real windows)
     for name in ("showerror", "showwarning", "showinfo"):
         monkeypatch.setattr(dd_app.messagebox, name, lambda *a, **k: None)
@@ -98,8 +114,7 @@ def test_scan_shows_the_answer_and_plan(gui, tmp_path, imdb_dir, monkeypatch):
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     disc = fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED"))
     app = dd_app.App(root)
     app.source.set(disc)
@@ -120,8 +135,7 @@ def test_choose_another_match_and_forget_it(gui, tmp_path, imdb_dir, monkeypatch
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     disc = fixtures.make_reel_movie_bluray(str(tmp_path / "CHICKEN_RUN"))
     app = dd_app.App(root)
     app.source.set(disc)
@@ -333,8 +347,7 @@ def test_short_film_disc_confirm_and_fix_titles(gui, tmp_path, imdb_dir, monkeyp
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True, label="WALLACE_AND_GROMIT")))
+    app_options(monkeypatch, offline=True, label="WALLACE_AND_GROMIT")
     disc = fixtures.make_shorts_bluray(str(tmp_path / "WALLACE_AND_GROMIT"))
     app = dd_app.App(root)
     app.source.set(disc)
@@ -405,8 +418,7 @@ def test_long_title_list_scrolls_and_keeps_the_buttons_on_screen(gui, tmp_path, 
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     app = dd_app.App(root)
     app.extras.set(True)                     # (extras in the lists, as they are when ripped)
     app.source.set(fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED")))
@@ -641,12 +653,15 @@ def test_imdb_credits_are_part_of_imdbs_data(tmp_path, monkeypatch):
     built.clear()
     core.update_data(args, [])
     assert not built
-    # a scan refreshed the IMDb index: the credits follow, out of the way, at the next launch
-    app = SimpleNamespace()
-    assert dd_app.App.refresh_credits(app, args) is None
+    # a scan refreshed the IMDb index: the credits follow, out of the way, at the next launch (data-refresh, which the
+    # app asks serve for)
+    from disc_detective import services
+    from disc_detective import credits as dd_credits
+    monkeypatch.setattr(dd_credits, "mpa_stale", lambda d: False)
+    assert services.data_refresh(args, []) == {"credits": False, "mpa": False}
     monkeypatch.setattr(core, "imdb_index_info", lambda d: {"built": "2026-12-01", "titles": 1, "current": True})
     assert core.imdb_credits_stale("imdb")
-    dd_app.App.refresh_credits(app, args).join(5)
+    assert services.data_refresh(args, [])["credits"]
     assert built == ["imdb"]
     built.clear()
 
@@ -654,7 +669,7 @@ def test_imdb_credits_are_part_of_imdbs_data(tmp_path, monkeypatch):
         built.append("tried")
         raise OSError("no connection")
     monkeypatch.setattr(core, "imdb_credits_build", fails)
-    dd_app.App.refresh_credits(app, args).join(5)      # (logged: never a problem for the app)
+    assert not services.data_refresh(args, [])["credits"]      # (logged: never a problem for the app)
     assert built == ["tried"]
 
 
@@ -665,8 +680,10 @@ def test_first_run_offers_imdb_when_only_its_credits_are_missing(tmp_path, monke
     monkeypatch.setattr(core, "discdb_index_info", lambda d: {"built": "2026-11-01", "discs": 1})
     monkeypatch.setattr(core, "imdb_credits_info", lambda d: None)
     monkeypatch.setattr(dd_app, "FirstRunDialog", lambda root, app, missing: asked.append(missing))
-    app = SimpleNamespace(root=None, settings={}, scan_args=lambda: SimpleNamespace(imdb_dir="i", discdb_dir="d"),
-                                refresh_credits=lambda args: refreshed.append(args))
+    # (what data there is, as serve's data-info says)
+    app = SimpleNamespace(root=None, settings={}, refresh_credits=lambda: refreshed.append(1),
+                          data_info=lambda: {"discdb": core.discdb_index_info("d"), "imdb": core.imdb_index_info("i"),
+                                             "credits": core.imdb_credits_info("i")})
     dd_app.App.maybe_first_run(app)
     assert asked == [["imdb"]] and not refreshed
     asked.clear()
@@ -729,8 +746,7 @@ def test_without_makemkv_rip_is_greyed_but_the_menu_works(gui, tmp_path, imdb_di
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     monkeypatch.setattr(dd_app.App, "makemkv_exe", lambda self: None)
     app = dd_app.App(root)
     app.source.set(fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED")))
@@ -792,8 +808,7 @@ def test_status_story_and_case_notes(gui, tmp_path, imdb_dir, monkeypatch):
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     monkeypatch.setattr(dd_app.App, "MIN_STATUS_MS", 30)
     old_level = core.logger.level
     core.logger.setLevel(10)                          # as setup_logging leaves it: DEBUG reaches the app
@@ -1276,7 +1291,7 @@ def test_needs_more_info_until_a_disc_is_read_and_labelled(gui, tmp_path, monkey
     # TheDiscDB's form scans the disc as it's added: no disc in a drive, and no backup of it, no packet
     in_drive = {"E:\\": None}
     monkeypatch.setattr(dd_app.di, "release_edition", lambda root, label=None, cover=True: None)   # (not E:'s own)
-    monkeypatch.setattr(dd_app, "optical_drives", lambda: list(in_drive))
+    monkeypatch.setattr(dd_drives, "optical_drives", lambda: list(in_drive))
     monkeypatch.setattr(dd_app.di, "same_disc", lambda root, hh: in_drive.get(root) == hh or root == "C:/backup")
     asked = []
     monkeypatch.setattr(dd_app.messagebox, "askyesno", lambda *a, **k: asked.append(a) or False)
@@ -2156,7 +2171,7 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
         def __init__(self, cmd, **kw):
             runs.append(cmd)
 
-        def communicate(self):
+        def communicate(self, timeout=None):
             release.wait(5)
             return ('CINFO:2,0,"FATHER_OF_THE_BRIDE_2"\nTINFO:0,9,0,"1:45:56"\nTINFO:0,24,0,"1"\n', None)
 
@@ -2197,7 +2212,7 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
     other = app.rep = {"content_hash": "7" * 32, "format": "DVD"}
     app.prescan(other)
     job = app.mkv_scan
-    assert pump(lambda: job["proc"], 5)
+    assert pump(lambda: job["req"] and len(runs) == 2, 5)      # (asked of serve, MakeMKV started)
     # a stakeout (or a new scan) has the lab step aside: MakeMKV quits, the drive settles, then
     # the drive's theirs; a stopped reading saves nothing
     monkeypatch.setattr(app, "DRIVE_SETTLE", 0.2)
@@ -2802,7 +2817,7 @@ def test_a_guess_for_a_disc_of_two_films_asks_the_menus(gui, monkeypatch):
            "candidates": [film, dict(film, name="Hollywood", score=80.6, imdb_id="tt2")], "discdb": {"hit": None}}
     pair = {"kind": "collection", "name": "One Night in the Tropics & Buck Privates", "score": 95, "items": []}
     args = SimpleNamespace()
-    witness = app.scanner().menus_witness
+    witness = scanner_of(app).menus_witness
     monkeypatch.setattr(core, "identify", lambda drive, args: {"candidates": [pair], "status": "best guess: x"})
     assert witness("E:\\", args, rep)["candidates"][0] is pair and read == ["E00F"]
     monkeypatch.setattr(core, "identify", lambda drive, args: {"candidates": rep["candidates"], "status": "best guess: x"})
@@ -2839,7 +2854,7 @@ def test_a_drive_that_doesnt_answer(gui, monkeypatch):
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     monkeypatch.setattr(dd_app.App, "DRIVE_WAIT", 0.2)
     monkeypatch.setattr(dd_app.App, "DRIVE_RECHECK", 100)
-    monkeypatch.setattr(dd_app, "optical_drives", lambda: ["E:\\"])
+    monkeypatch.setattr(dd_drives, "optical_drives", lambda: ["E:\\"])
     monkeypatch.setattr(core, "volume_label", lambda d: "ABBOTT_AND_COSTELLO")
     stuck, asked = threading.Event(), []
     real = os.path.isdir
@@ -2886,9 +2901,9 @@ def test_drive_names_are_kept(gui, monkeypatch):
     root, made, pump = gui
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     monkeypatch.setattr(dd_app.App, "check_drives", lambda self, drives: None)
-    monkeypatch.setattr(dd_app, "optical_drives", lambda: ["E:\\"])
+    monkeypatch.setattr(dd_drives, "optical_drives", lambda: ["E:\\"])
     dd_app.save_settings({"drive_models": {"E:": "PIONEER BD-RW BDR-XD07U"}})     # (found last time)
-    monkeypatch.setattr(dd_app, "drive_models", lambda drives=None: {})          # nothing answers now
+    monkeypatch.setattr(dd_drives, "drive_models", lambda drives=None: {})          # nothing answers now
     app = dd_app.App(root)
     assert "PIONEER BD-RW BDR-XD07U" in app.drive_btn.cget("text")
     app._drive_models_found({"D:": "HL-DT-ST BD-RE BU40N"})
@@ -3000,7 +3015,7 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     sure = {"format": "DVD", "kind": "movie", "path": "E:\\", "content_hash": "676F", "status": "probable: x",
             "candidates": [film], "discdb": {"hit": None}, "labels": {}, "films_apart": 1}
     guess = dict(sure, status="best guess: x", candidates=[dict(film, score=70), dict(film, imdb_id="tt2", score=66)])
-    ask = lambda rep: app.scanner().stakeout_in_scan(rep, "vlc")       # (a scan's options: the settings as it began)
+    ask = lambda rep: scanner_of(app).stakeout_in_scan(rep, "vlc")       # (a scan's options: the settings as it began)
     assert not ask(guess)                                                # Detect titles is off
     app.settings.update(menu_detect=True, detect_in_scan="weak")
     assert ask(guess) and not ask(sure) and not ask(dict(guess, personal_hit={"truth": "x"}))
@@ -3014,7 +3029,7 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     app.settings["detect_in_scan"] = "weak"
     from disc_detective import menus
     monkeypatch.setattr(menus, "find_vlc", lambda d=None: "vlc")
-    scanner = app.scanner()
+    scanner = scanner_of(app)
     calls = []
     raw = {"found": {"feature": 1, "extras": [], "promos": []}, "pages": [], "suspects": 2}
     monkeypatch.setattr(scanner, "stakeout", lambda rep, vlc: calls.append("stakeout") or raw)
@@ -3024,21 +3039,19 @@ def test_detect_titles_during_the_scan(gui, monkeypatch):
     assert calls == ["stakeout", ("read", True)] and got["staked_out"] and got["menu_raw"] is raw
     assert got["menu_found"]["named_for"] == "Keep 'Em Flying"
     calls.clear()
-    scanner.before = dict(got)                                           # the same disc again: kept
+    scanner.before = dict(got)                          # the same disc again, its state handed in: its stakeout kept
     again = scanner.menus("E:\\", SimpleNamespace(), dict(guess))
     assert "stakeout" not in calls and again["menu_raw"] is raw and again["staked_out"]
     # a disc with no menu to answer (Psych's bonus disc): no error, the scan goes on without one
     def no_menu(rep, vlc):
         raise menus.Lost("couldn't tell which menu VLC is on")
     monkeypatch.setattr(scanner, "stakeout", no_menu)
-    app._stakeouts.clear()
     scanner.before = None
     calls.clear()
     errors = []
     monkeypatch.setattr(core.logger, "exception", lambda *a, **k: errors.append(a))
     quiet = scanner.menus("E:\\", SimpleNamespace(), dict(guess))
     assert calls == [("read", False)] and not errors and "menu_raw" not in quiet and not quiet.get("staked_out")
-    app._stakeouts["%s" % guess.get("content_hash")] = raw
     monkeypatch.setattr(scanner, "stakeout", lambda rep, vlc: raw)
     # what it named waits in Edit titles: the footer says so
     app._before = None
@@ -3077,7 +3090,7 @@ def test_the_menus_add_extras_films_without_a_new_scan(gui, monkeypatch):
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
     saved, scans = [], []
-    monkeypatch.setattr(core, "set_truth", lambda db, h, truth: saved.append(truth))
+    monkeypatch.setattr(app, "save_answer", lambda h, truth: saved.append(truth))
     monkeypatch.setattr(app, "use_answer", scans.append)
     rep = navy_and_ghost(first="Title 1")
     rep["personal_hit"] = {"truth": "In the Navy & Hold That Ghost {films:Title 1=tt0033754|Title 2=tt0033723}"}
@@ -3097,7 +3110,7 @@ def test_a_disc_taken_out_clears_the_desk(gui, monkeypatch):
     in its place: still_the_disc, before anything is done to it.)"""
     root, made, pump = gui
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    monkeypatch.setattr(dd_app, "optical_drives", lambda: ["E:\\"])
+    monkeypatch.setattr(dd_drives, "optical_drives", lambda: ["E:\\"])
     monkeypatch.setattr(dd_app.App, "check_drives", lambda self, drives: None)
     app = dd_app.App(root)
     assert app.source.get() == "E:\\" and str(app.scan_btn.cget("state")) == "disabled"   # (no word from it yet)
@@ -3155,8 +3168,10 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
     try:
         monkeypatch.setattr(dd_app.di, "identify", lambda drive, args: (_ for _ in ()).throw(
             PermissionError(21, "The device is not ready", "E:\\VIDEO_TS")))
+        from disc_detective import jobs
         for out, said in ((True, "The disc was removed: scan aborted"), (False, "Scan failed")):
             monkeypatch.setattr(app, "disc_gone", lambda drive, out=out: out)
+            monkeypatch.setattr(jobs, "disc_gone", lambda drive, out=out: out)      # (serve's job asks too)
             del logged[:]
             app.set_status("")
             app._scan_worker("E:\\")
@@ -3209,7 +3224,7 @@ def test_the_menus_put_a_guess_in_order_without_saving_it(gui, monkeypatch):
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
     saved, scans = [], []
-    monkeypatch.setattr(core, "set_truth", lambda db, h, truth: saved.append(truth))
+    monkeypatch.setattr(app, "save_answer", lambda h, truth: saved.append(truth))
     monkeypatch.setattr(app, "use_answer", scans.append)
     rep = dict(navy_and_ghost(first="Title 2"), status="best guess: x", match={"name": "x"}, discdb={"hit": None})
     app.rep = rep
@@ -3326,8 +3341,7 @@ def test_screenshots(gui, tmp_path, imdb_dir, monkeypatch):
     shot = lambda w, name: screenshot(w, os.path.join(SHOTS, name + ".png"), pump)
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     app = dd_app.App(root)
     shot(root, "1-main-empty")
     app.source.set(fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED")))
@@ -3411,8 +3425,7 @@ def test_a_case_speaks_the_interfaces_language(gui, tmp_path, imdb_dir, monkeypa
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    orig = core.default_args
-    monkeypatch.setattr(core, "default_args", lambda **kw: orig(**dict(kw, offline=True)))
+    app_options(monkeypatch, offline=True)
     fake = lambda domain: Marked()
     fake.cache_clear = lambda: None
     monkeypatch.setattr(i18n, "_catalog", fake)
@@ -3476,6 +3489,9 @@ def test_a_disc_taken_out_mid_stakeout_ends_it_within_seconds(gui, tmp_path, mon
     monkeypatch.setattr(dd_scan, "menu_data", lambda *a, **k: {})
     out = {"in": True}
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: not out["in"])
+    from disc_detective import jobs
+    monkeypatch.setattr(jobs, "disc_gone", lambda d: not out["in"])        # (serve's job asks the drive too)
+    monkeypatch.setattr(menus, "find_vlc", lambda d=None: "vlc")
     waits = []
 
     def crawl(drive, vlc, structure, out_dir, progress=menus.no_progress, **kw):
@@ -3569,9 +3585,9 @@ def test_a_disc_taken_out_during_the_scans_stakeout_ends_the_scan(gui, monkeypat
     rep = {"content_hash": "9" * 32, "format": "Blu-ray", "kind": "movie", "path": "E:\\", "titles": []}
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: True)
     with pytest.raises(SystemExit):
-        app.scanner().menus("E:\\", SimpleNamespace(), rep)
+        scanner_of(app).menus("E:\\", SimpleNamespace(), rep)
     monkeypatch.setattr(dd_app.App, "disc_gone", lambda self, d: False)
-    assert app.scanner().menus("E:\\", SimpleNamespace(), rep).get("witnessed")
+    assert scanner_of(app).menus("E:\\", SimpleNamespace(), rep).get("witnessed")
 
 
 def test_another_disc_in_the_drive_isnt_ripped(gui, tmp_path, monkeypatch):
@@ -3610,7 +3626,7 @@ def test_a_disc_taken_out_during_the_scans_program_step_ends_the_scan(gui, monke
             menus.pause(0)
     monkeypatch.setattr(dd_scan, "menu_data", menu_data)
     with pytest.raises(SystemExit):
-        app.scanner().program_map("E:\\", {"format": "DVD", "content_hash": "B" * 32})
+        scanner_of(app).program_map("E:\\", {"format": "DVD", "content_hash": "B" * 32})
     out["in"] = True                            # (not after the step: nothing asked)
     menus.pause(0)
 

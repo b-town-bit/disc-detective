@@ -37,10 +37,10 @@ from .i18n import N_, ui as _, ui_n
 from .kinds import Role, Type, join_title, title_parts
 from . import makemkv
 from . import tools
-from . import scan as sc
 from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, short_films,
                    title_word, NOT_IN_MENUS, ROLE_TYPES)
 from .makemkv import MAKEMKV_SWITCHES, makemkv_source
+from .plan import (RIP_ROLES, EXTRA_FOLDERS, EXTRA_SUFFIXES, clean, described, episode_dest, collection_extras, all_labels, linked_episode, extra_dest, episode_files, linked_dest, plan_rip, edition_label, FULLSCREEN_RE, fullscreen, extras_homes, preview_titles, own_edition, rip_path, unique_path)
 from . import theme as th
 
 APP = "Disc Detective"
@@ -48,116 +48,12 @@ APP = "Disc Detective"
 WINDOW_TITLE = N_("Disc Detective — Optical Forensics · 221B")
 SETTINGS = os.path.join(di.data_home(), "settings.json")
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
-RIP_ROLES = (Role.FEATURE, Role.EPISODE)
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashing a console
 
 
 # --------------------------------------------------------------------------
 # drives and settings
 # --------------------------------------------------------------------------
-
-def optical_drives():
-    """Optical drives on Windows; mounted discs on macOS / Linux."""
-    if os.name == "nt":
-        import ctypes
-        import string
-        mask = ctypes.windll.kernel32.GetLogicalDrives()
-        out = []
-        for i, letter in enumerate(string.ascii_uppercase):
-            root = "%s:\\" % letter
-            if mask & (1 << i) and ctypes.windll.kernel32.GetDriveTypeW(root) == 5:   # DRIVE_CDROM
-                out.append(root)
-        return out
-    roots = []
-    for base in ("/Volumes", "/media", "/run/media", "/mnt"):
-        for dirpath, dirs, _x in os.walk(base) if os.path.isdir(base) else []:
-            if any(d.upper() in ("VIDEO_TS", "BDMV") for d in dirs):
-                roots.append(dirpath)
-                dirs[:] = []
-            elif dirpath.count(os.sep) - base.count(os.sep) >= 2:
-                dirs[:] = []
-    return sorted(set(roots))
-
-
-def drive_identity(drive):
-    """An optical drive's make and model, asked of the drive itself ("PIONEER BD-RW BDR-XD07U"):
-    the storage device query, which needs no disc and doesn't read one, so Windows' device
-    inventory (WMI) needn't answer: it can stall after a drive has (Win32_CDROMDrive waiting
-    minutes). None if the drive doesn't say. Windows only."""
-    import ctypes
-    import ctypes.wintypes as w
-    k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateFileW.restype = w.HANDLE
-    k.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
-    k.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD,
-                                  ctypes.POINTER(w.DWORD), w.LPVOID]
-    k.CloseHandle.argtypes = [w.HANDLE]
-    # (no access asked: the device's own description only; shared, opened as it is)
-    h = k.CreateFileW(r"\\.\%s" % drive.rstrip("\\/"), 0, 3, None, 3, 0, None)
-    if h is None or h == w.HANDLE(-1).value:
-        return None
-    try:
-        query = (ctypes.c_ulong * 3)(0, 0, 0)        # StorageDeviceProperty, PropertyStandardQuery
-        buf = ctypes.create_string_buffer(1024)
-        got = w.DWORD()
-        if not k.DeviceIoControl(h, 0x2D1400, query, ctypes.sizeof(query), buf, 1024, ctypes.byref(got), None):
-            return None                              # (IOCTL_STORAGE_QUERY_PROPERTY)
-        raw = buf.raw
-
-        def text(at):                                # (a STORAGE_DEVICE_DESCRIPTOR's strings, by offset)
-            off = int.from_bytes(raw[at:at + 4], "little")
-            return raw[off:raw.index(b"\0", off)].decode("ascii", "replace").strip() if 0 < off < len(raw) else ""
-        vendor, product = text(12), text(16)
-        if vendor.upper() in ("ATA", "SATA", "SCSI", "USB"):    # (the connection, not the make)
-            vendor = ""
-        return " ".join((vendor + " " + product).split()) or None
-    finally:
-        k.CloseHandle(h)
-
-
-DRIVE_ASK_WAIT = 3.0     # seconds a drive has to say what it is
-
-
-def drive_models(drives=None):
-    """{"D:": "HL-DT-ST BD-RE WH16NS40", ...}: each optical drive's make and model. Windows: asked
-    of each drive (drive_identity, DRIVE_ASK_WAIT each), Windows' device inventory only for any
-    that didn't say."""
-    out = {}
-    if os.name == "nt":
-        for d in optical_drives() if drives is None else drives:
-            box = {}
-            t = threading.Thread(target=lambda d=d: box.update(name=drive_identity(d)), daemon=True)
-            t.start()
-            t.join(DRIVE_ASK_WAIT)
-            if box.get("name"):
-                out[d.rstrip("\\/").upper()] = box["name"]
-        if out and len(out) == len(optical_drives() if drives is None else drives):
-            return out
-    try:
-        if os.name == "nt":
-            r = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "Get-CimInstance Win32_CDROMDrive | Select-Object Drive, Caption | ConvertTo-Json"],
-                               capture_output=True, text=True, errors="replace", timeout=20, creationflags=NO_WINDOW)
-            rows = json.loads(r.stdout or "[]")
-            for row in rows if isinstance(rows, list) else [rows]:
-                if row.get("Drive") and row.get("Caption"):
-                    out.setdefault(row["Drive"].rstrip("\\/").upper(), " ".join(row["Caption"].split()))
-        else:
-            for dev in sorted(os.listdir("/sys/block")) if os.path.isdir("/sys/block") else []:
-                if dev.startswith("sr"):
-                    bits = []
-                    for f in ("vendor", "model"):
-                        try:
-                            with open("/sys/block/%s/device/%s" % (dev, f)) as fh:
-                                bits.append(fh.read().strip())
-                        except OSError:
-                            pass
-                    if bits:
-                        out["/DEV/" + dev.upper()] = " ".join(bits)
-    except Exception:
-        pass
-    return out
-
 
 def load_settings():
     try:
@@ -189,17 +85,6 @@ def save_settings(d):
 # MakeMKV
 # --------------------------------------------------------------------------
 
-EXTRA_FOLDERS = {Type.FEATURETTE: "Featurettes", Type.DELETED_SCENE: "Deleted Scenes", Type.TRAILER: "Trailers",
-                 Type.INTERVIEW: "Interviews", "BehindTheScenes": "Behind The Scenes", Type.SHORT: "Shorts",
-                 Type.SCENE: "Scenes"}
-# Plex's ending for an extra saved beside its episode ("-other" for the rest)
-EXTRA_SUFFIXES = {Type.FEATURETTE: "featurette", Type.DELETED_SCENE: "deleted", Type.TRAILER: "trailer", Type.INTERVIEW: "interview",
-                  "BehindTheScenes": "behindthescenes", Type.SHORT: "short", Type.SCENE: "scene"}
-
-
-def clean(s):
-    return re.sub(r'[<>"/\\|?*]', "", re.sub(r"\s*:\s*", " - ", s or "")).strip()
-
 
 def grown(points, by):
     """A convex outline pushed out by `by` pixels from its middle, every corner along its own direction: clear of
@@ -211,13 +96,6 @@ def grown(points, by):
         d = max(((x - cx) ** 2 + (y - cy) ** 2) ** 0.5, 1e-6)
         out.append((x + (x - cx) / d * by, y + (y - cy) / d * by))
     return out
-
-
-def described(name, description):
-    """An extra's file name with the words its menu prints under it, in brackets, as Plex shows it ("Sc. 22 (Big
-    Mike talks to Herd)": the user's, 2026-11-17, tried in Plex): no full stop at its end; none, the name alone."""
-    said = clean(description).rstrip(" .")
-    return "%s (%s)" % (name, said) if name and said else name
 
 
 def short_reads(short):
@@ -256,14 +134,6 @@ def names_and(names):
     return _("{names} and {last}", names=_(", ").join(names[:-1]), last=names[-1])
 
 
-def episode_dest(base, show, season, episode, title):
-    """Where a rip saves an episode, or several in one title: Plex's "s01e01-e02". (Two names joined
-    with a slash, as a menu has them, would make a folder of the first.)"""
-    code = di._ep_code(int(season), di.episode_numbers(episode)).lower()
-    return "%s/Season %02d/%s - %s - %s.mkv" % (base, int(season), show, code,
-                                                clean(re.sub(r"\s*/\s*", " & ", title or "")))
-
-
 def films_by_menus(rep, found):
     """A disc of several films, as its films' own menus say, as the disc's answer: their headings
     pairing films and titles differently from now (the lengths had it), or, for a disc you've
@@ -289,21 +159,6 @@ def films_by_menus(rep, found):
     if name == " & ".join(it["name"] for it in sorted(top["items"], key=lambda it: di._natural(it["title_id"]))):
         name = " & ".join(named[i] for _x, i in films)      # (named after its films: in their new order)
     return di.truth_for_collection(name, films, dict(had, **extras))
-
-
-def collection_extras(rep, cand):
-    """Whose film each extra of a disc of several films is, {title id: imdb id}: your answer's,
-    and this session's Detect titles' (the film's menu it's on)."""
-    by_title = {it["title_id"]: it["imdb_id"] for it in cand.get("items") or []}
-    found = {menu_title_id(e["title"]): by_title[menu_title_id(e["film"])]
-             for e in (rep.get("menu_found") or {}).get("extras") or []
-             if e.get("film") and menu_title_id(e["film"]) in by_title}
-    return dict(found, **(cand.get("extras") or {}))
-
-
-def all_labels(rep):
-    """Your labels, over what Detect titles read from the disc's menus (kept for this scan only)."""
-    return dict(rep.get("detected") or {}, **(rep.get("labels") or {}))
 
 
 def scan_names(rep):
@@ -568,64 +423,6 @@ def suspect_report(found):
     return _("The suspects named {what}", what=names_and(named))
 
 
-def linked_episode(item):
-    """The episode numbers a label ties an extra to, or None."""
-    if item.get("type") in (Type.EPISODE, Type.MAIN_MOVIE) or not str(item.get("season")).isdigit():
-        return None
-    return di.episode_numbers(item.get("episode")) or None
-
-
-def extra_dest(item, name, episodes, base, season):
-    """Where a rip saves an extra, at the level Plex shows it: beside the episode it's tied to; else
-    in its type's folder under the disc's season (season: None or 0, a disc of no one season), else
-    under the show. One tied to an episode with no file known keeps its code, under that season."""
-    numbers = linked_episode(item)
-    if numbers:
-        home = episodes.get((int(item["season"]), numbers[0]))
-        if home:
-            return linked_dest(home, name, item.get("type"))
-        name = "%s - %s" % (di._ep_code(int(item["season"]), numbers).lower(), name)
-        season = int(item["season"])
-    level = "%s/Season %02d" % (base, season) if season else base
-    return "%s/%s/%s.mkv" % (level, EXTRA_FOLDERS.get(item.get("type"), "Other"), name)
-
-
-def episode_files(mine, known, names, base, show):
-    """Where a rip saves each episode this disc knows of, ripped this time or not: {(season, number):
-    its path}. Your labels and the menus' first, then TheDiscDB's, then the scan's guess."""
-    out = {}
-
-    def add(season, numbers, dest):
-        for n in numbers:
-            out.setdefault((season, n), dest)
-    for item in list(mine.values()) + list(known.values()):
-        numbers = di.episode_numbers(item.get("episode"))
-        if item.get("type") == Type.EPISODE and numbers and str(item.get("season")).isdigit():
-            add(int(item["season"]), numbers, episode_dest(base, show, item["season"], item["episode"], item.get("title")))
-    for dest in names.values():
-        code = re.search(r"\bs(\d+)e(\d+)((?:-e\d+)*)", dest, re.I)
-        if code:
-            add(int(code.group(1)), [int(code.group(2))] + [int(x) for x in re.findall(r"\d+", code.group(3))], dest)
-    return out
-
-
-def linked_dest(episode_file, name, kind):
-    """An extra Plex shows under its episode: beside it, the episode's whole file name, the extra's
-    own, then Plex's ending for its type. Plex doesn't take a dash in the extra's name, so none's
-    kept ("Sc. 8-10 - Chuck with Jill": "Sc. 8 to 10 Chuck with Jill"), nor the episode's name
-    again ("Pilot Deleted Scene": "Deleted Scene"), the file's saying that already."""
-    def plain(text):
-        text = re.sub(r"(?<=\d)\s*[-\u2013\u2014]\s*(?=\d)", " to ", text)
-        return re.sub(r"\s+", " ", re.sub(r"[-\u2013\u2014]", " ", text)).strip()
-    stem = episode_file[:-len(".mkv")]
-    words = plain(name)
-    episode = re.search(r"\bs\d+e\d+(?:-e\d+)* - (.+)$", stem, re.I)
-    opening = plain(episode.group(1)) + " " if episode else None
-    if opening and words.lower().startswith(opening.lower()) and words[len(opening):].strip():
-        words = words[len(opening):].strip()
-    return "%s - %s-%s.mkv" % (stem, words, EXTRA_SUFFIXES.get(kind, "other"))
-
-
 def menus_on(settings, disc_format):
     """Whether a disc of this format may have its menus crawled, Detect titles on offer for it: Settings >
     Disc's own switch for each. Any Blu-ray with its switch on, whatever it is: "experimental" is
@@ -633,6 +430,12 @@ def menus_on(settings, disc_format):
     menu files: those are part of any scan, and cost nothing."""
     return bool(settings.get({"DVD": "menu_detect", "Blu-ray": "bluray_menus"}.get(disc_format)))
 
+
+class EngineError(Exception):
+    """A command asked of serve (App.ask) that didn't do what was asked: its message, for you."""
+
+
+ASK_WAIT = 30                # (s: a quick command, a case files' or a lookup, waited for this long at most)
 
 SECRET_FLAGS = ("--tmdb-key", "--gemini-key")
 
@@ -658,12 +461,22 @@ def settings_cli(settings):
         argv.append("--every-title")
     if st.get("vlc"):
         argv += ["--vlc", st["vlc"]]
+    for key in ("ffmpeg", "tesseract"):  # (one chosen with Find…; cleared: "", the one found again in serve too)
+        if st.get(key) is not None:
+            argv += ["--" + key, st[key]]
     if st.get("episode_order", "aired") != "aired":
         argv += ["--episode-order", st["episode_order"]]
     for flag, key in (("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key")):
         if st.get(key):
             argv += [flag, st[key]]
     return argv
+
+
+def menus_without_vlc(rep):
+    """Whether a disc's menus are read with no VLC, as its report says (scan.Scan.command's; a Blu-ray whose menus
+    are its own files, else the engine's HDMV reader)."""
+    rep = rep or {}
+    return rep.get("format") == "Blu-ray" and bool(rep.get("menus_without_vlc") or rep.get("bd_project"))
 
 
 def shown_cli(argv):
@@ -673,206 +486,6 @@ def shown_cli(argv):
         if w in SECRET_FLAGS:
             out[i + 1] = "***"
     return " ".join('"%s"' % w if " " in w else w for w in out)
-
-
-def plan_rip(rep, mk_titles, include_extras, selected=None):
-    """Which MakeMKV titles to rip and what to call them (Plex layout). Of the film's copies in
-    other pictures, the best by default (higher resolution, then HDR, then widescreen: a
-    fullscreen copy is left out); the others are yours to tick."""
-    ours = [{"title_id": t["id"], "role": t["role"], "duration": t["duration"],
-             "clips": t.get("clip_list"), "episode_index": t.get("episode_index"), "edition": t.get("edition"),
-             "interactive": t.get("interactive"), "special_name": t.get("special_name"),
-             "video_info": t.get("video_info")}
-            for t in rep.get("titles") or []]
-    pairs = di.map_makemkv(mk_titles, ours, rep["format"])
-    names = {}
-    for n in rep.get("plex_names") or []:
-        src, _x, name = n.partition(" -> ")
-        names[src.strip()] = name.strip()
-    # TheDiscDB knows exactly what each title is: real extra names, exact episodes.
-    hit = (rep.get("discdb") or {}).get("hit") or {}
-    known = {str(t.get("source") or "").lower(): t.get("item") or {} for t in hit.get("titles") or []}
-    cand = (rep.get("candidates") or [None])[0] if di.adopt_guess(rep.get("candidates")) else None
-    if cand and cand.get("kind") == "collection" and cand.get("items"):
-        first = cand["items"][0]        # extras of a short-film disc go with the first film
-        base = "%s (%s) {imdb-%s}" % (clean(first["name"]), first.get("year") or "", first["imdb_id"])
-        show = "%s (%s)" % (clean(first["name"]), first.get("year") or "")
-    elif cand and cand.get("imdb_id"):
-        base = "%s (%s) {imdb-%s}" % (clean(cand["name"]), cand.get("year") or "", cand["imdb_id"])
-        show = "%s (%s)" % (clean(cand["name"]), cand.get("year") or "")
-    else:
-        guess = (rep.get("best_guess") or rep.get("label") or "Disc %s" % rep["content_hash"][:8]).split(" | ")[0]
-        base = show = clean(guess) or "Disc"
-    # a film's special-features disc has nothing but extras: those are what to rip
-    roles = RIP_ROLES + ((Role.EXTRA,) if include_extras or rep.get("extras_disc") else ())
-    mine = all_labels(rep)                   # your labels (Edit titles): they win over TheDiscDB's
-    homes = extras_homes(rep, cand)
-    if cand and cand.get("kind") == "collection":
-        # each film of the set in its own folder (your label on it drops the scan's name for it:
-        # Rush Hour & Rush Hour 2, both labelled, went into Rush Hour's)
-        for it in cand.get("items") or []:
-            if it.get("imdb_id"):
-                homes[it["title_id"]] = ("%s (%s) {imdb-%s}" % (clean(it["name"]), it.get("year") or "", it["imdb_id"]),
-                                         "%s (%s)" % (clean(it["name"]), it.get("year") or ""))
-    base0, show0 = base, show
-    episodes = episode_files(mine, known, names, base, show)
-    # the disc's season, as far as it's said, not worked out (a bonus disc has none, or season 0)
-    season_level = None if rep.get("season_note") else (rep.get("match") or {}).get("season")
-    plan = []
-    for m in mk_titles:
-        t, _x = pairs.get(m["index"], (None, None))
-        base, show = homes.get(t["title_id"], (base0, show0)) if t else (base0, show0)
-        item = known.get((m["source"] or "").lower()) or {}
-        if not item and t and t.get("clips") and "," not in t["clips"]:
-            item = known.get(t["clips"].lower() + ".m2ts") or {}      # playlist of one clip
-        if not item and m.get("dvd_title"):                         # TheDiscDB numbers DVD titles "01"
-            item = known.get("%02d" % m["dvd_title"]) or known.get(str(m["dvd_title"])) or {}
-        role = t["role"] if t else di.LABEL_ROLES.get(item.get("type"), Role.EXTRA) if item else None
-        my = mine.get(t["title_id"]) if t else None
-        if my and (my.get("type") or my.get("title")):
-            item = dict(item, **{k: v for k, v in my.items() if v not in (None, "")})        # (season 0's a season)
-            if my.get("type"):
-                role = di.label_role(my["type"], t["role"] if t else None)
-        if selected is not None:
-            if not t or t["title_id"] not in selected:
-                continue
-        elif role not in roles or (t and t.get("interactive")):    # a menu game: only if ticked
-            continue
-        if role == Role.EPISODE and str(item.get("season")).isdigit() and di.episode_numbers(item.get("episode")):
-            dest = episode_dest(base, show, item["season"], item["episode"], item.get("title"))
-        elif role in (Role.PLAY_ALL, Role.PROMO) and item.get("title") and item.get("type") not in (None, "", Type.PROMO):
-            # ticked by hand, but labelled (yours, or TheDiscDB's): saved as the label says
-            dest = extra_dest(item, described(clean(item["title"]), item.get("description")), episodes, base, season_level)
-        elif t and t["title_id"] in names and not (my and role == Role.EXTRA):
-            dest = names[t["title_id"]]
-        elif role == Role.EXTRA:
-            label = described(clean(item.get("title")), item.get("description")) or clean((t or {}).get("special_name")) or \
-                "%s - %s" % (show, (t["title_id"] if t else m["source"]).replace(".", "_"))
-            dest = extra_dest(item, label, episodes, base, season_level)
-        elif role == Role.EPISODE:
-            dest = "%s/Episode %02d.mkv" % (base, (t or {}).get("episode_index") or m["index"])
-        elif role in (Role.FEATURE, Role.VERSION, Role.LONGEST) and my and edition_label(my, base, show) and \
-                not (cand and cand.get("kind") == "collection"):    # (a collection's: its films' names)
-            # your label's name for a cut of the film: its Plex edition (The Iron Giant's
-            # "Signature Edition" and "Original Edition", one folder, a version picker in Plex)
-            dest = "%s/%s {edition-%s}.mkv" % (base, show, edition_label(my, base, show))
-        elif role in (Role.FEATURE, Role.LONGEST):
-            dest = "%s/%s.mkv" % (base, show)
-        elif role == Role.VERSION and t and t.get("edition") and "{imdb-" in base:
-            # a ticked widescreen / full-screen / 4K copy: another Plex edition of the same film
-            dest = "%s/%s {edition-%s}.mkv" % (base, show, clean(t["edition"]))
-        else:   # hand-picked play-alls, alternate versions, duplicates
-            dest = "%s/Other/%s - %s.mkv" % (base, show, (t["title_id"] if t else m["source"]).replace(".", "_"))
-        plan.append({"mk": m["index"], "title_id": t["title_id"] if t else m["source"], "role": role,
-                     "length": m["duration_text"], "dest": dest, "full": fullscreen(t, item),
-                     "picture": (t or {}).get("video_info"), "seconds": m.get("duration") or (t or {}).get("duration") or 0})
-    copies = [p for p in plan if p["role"] in (Role.FEATURE, Role.VERSION, Role.LONGEST)]
-    if selected is None and len(copies) > 1:
-        # the better picture, by default: a copy of about the same length (the same film) in a
-        # better one leaves this one for you to tick (Rush Hour 3's fullscreen; a 4K disc's 1080p
-        # copy). Cuts in one picture are both kept (The Iron Giant's editions)
-        rank = lambda p: (di.video_rank(p["picture"]), not p["full"])
-        near = lambda a, b: min(a["seconds"], b["seconds"]) > 0 and \
-            max(a["seconds"], b["seconds"]) <= 1.15 * min(a["seconds"], b["seconds"])
-        worse = [p for p in copies if any(q is not p and near(p, q) and rank(q) > rank(p) for q in copies)]
-        plan = [p for p in plan if p not in worse]
-    for p in plan:
-        del p["full"], p["picture"], p["seconds"]
-    if not plan and mk_titles and selected is None:   # nothing classified: the longest title (never a loop)
-        real = [x for x in mk_titles if (pairs.get(x["index"], (None, None))[0] or {}).get("role")
-                not in (Role.LOOP, Role.JUNK, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT)] or mk_titles
-        m = max(real, key=lambda x: x["duration"] or 0)
-        plan.append({"mk": m["index"], "title_id": m["source"] or "title %d" % m["index"], "role": Role.LONGEST,
-                     "length": m["duration_text"], "dest": "%s/%s.mkv" % (base0, show0)})
-    return plan
-
-
-def edition_label(my, base, show):
-    """The edition your label names a film's title with ("Signature Edition"), or "": none for a
-    label naming the film itself ("The Iron Giant"), or a film with no IMDb folder to put it in."""
-    name = clean(my.get("title"))
-    if my.get("type") != Type.MAIN_MOVIE or not name or "{imdb-" not in base:
-        return ""
-    plain = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(\d{4}\)", "", s.lower()))
-    return "" if plain(name) == plain(show) else name
-
-
-FULLSCREEN_RE = re.compile(r"\bfull[\s-]*screen\b|\bpan[\s&-]*(?:and[\s-]*)?scan\b", re.I)
-
-
-def fullscreen(t, item=None):
-    """A copy of the film cropped to fill an old TV's screen: so labelled ("Fullscreen", "Pan &
-    Scan"; yours, TheDiscDB's, or the edition the scan gave it), or a 4:3 picture, not letterboxed."""
-    if FULLSCREEN_RE.search(" ".join(x or "" for x in ((item or {}).get("title"), (t or {}).get("edition")))):
-        return True
-    v = (t or {}).get("video_info") or {}
-    return v.get("aspect") == "4:3" and not v.get("letterboxed")
-
-
-def extras_homes(rep, cand):
-    """A disc of several films: each extra whose film is known (your answer's {extras:...}, else
-    this session's Detect titles: the film's menu it's on) and that film's Plex folder and name,
-    {title id: (folder, name)}. The rest go with the first film."""
-    if not cand or cand.get("kind") != "collection" or not cand.get("items"):
-        return {}
-    by_imdb = {it["imdb_id"]: it for it in cand["items"]}
-    by_title = {it["title_id"]: it for it in cand["items"]}
-    owners = {tid: by_imdb[i] for tid, i in (cand.get("extras") or {}).items() if i in by_imdb}
-    for e in (rep.get("menu_found") or {}).get("extras") or []:
-        film = by_title.get(menu_title_id(e["film"])) if e.get("film") else None
-        if film:
-            owners.setdefault(menu_title_id(e["title"]), film)
-    return {tid: ("%s (%s) {imdb-%s}" % (clean(it["name"]), it.get("year") or "", it["imdb_id"]),
-                  "%s (%s)" % (clean(it["name"]), it.get("year") or "")) for tid, it in owners.items()}
-
-
-def preview_titles(rep):
-    """The disc's own titles in MakeMKV's shape, so the rip plan can be previewed before MakeMKV runs."""
-    out = []
-    for i, t in enumerate(rep.get("titles") or []):
-        m = re.match(r"Title (\d+)$", t["id"])
-        out.append({"index": i, "source": "" if m else t["id"], "dvd_title": int(m.group(1)) if m else None,
-                    "duration": t["duration"], "duration_text": di.hms(t["duration"]),
-                    "clips": t.get("clip_list")})
-    return out
-
-
-def own_edition(t, fmt):
-    """What this copy of a film is, on its own (the copy already in the folder isn't known):
-    3D, 4K, a DVD's Fullscreen / Widescreen, a Blu-ray's resolution, else its running time."""
-    v = (t or {}).get("video_info") or {}
-    if v.get("3d"):
-        return "3D"
-    if (v.get("height") or 0) >= 2160:
-        return "4K"
-    if fmt == "DVD" and v.get("aspect"):
-        return "Widescreen" if v["aspect"] == "16:9" or v.get("letterboxed") else "Fullscreen"
-    if v.get("height"):
-        return "%dp" % v["height"]
-    return "%d Minute Cut" % round(((t or {}).get("duration") or 0) / 60) if t else None
-
-
-def rip_path(path, item, rep):
-    """Where a ripped title goes. A film whose file is already there (its other version, from
-    another disc of the set) gets a Plex edition saying what this one is, so Plex shows one film
-    with a version picker; anything else that's taken gets a (2)."""
-    if os.path.exists(path) and item.get("role") in (Role.FEATURE, Role.VERSION, Role.LONGEST) and "{edition-" not in path:
-        t = next((x for x in rep.get("titles") or [] if x["id"] == item.get("title_id")), None)
-        ed = own_edition(t, rep.get("format"))
-        if ed:
-            stem, ext = os.path.splitext(path)
-            path = "%s {edition-%s}%s" % (stem, ed, ext)
-    return unique_path(path)
-
-
-def unique_path(path):
-    if not os.path.exists(path):
-        return path
-    stem, ext = os.path.splitext(path)
-    n = 2
-    while os.path.exists("%s (%d)%s" % (stem, n, ext)):
-        n += 1
-    return "%s (%d)%s" % (stem, n, ext)
 
 
 # --------------------------------------------------------------------------
@@ -1301,18 +914,23 @@ class App:
         self.selected = None          # None = default (feature / episodes [+ extras])
         self.titles_dialog = None     # Edit titles, while it's open (Detect titles fills it)
         self._menus_again = None      # a disc to identify again from its menus (Detect titles found several films)
-        self._before = None           # the case on the desk before a scan cleared it (scan_done carries its menus over)
-        self._stakeouts = {}          # {fingerprint: a stakeout's raw result}: this session's, reused by its scans
-        self.scan_job = None          # (the scan running: jobs.Job, its cancel() calls it off)
+        self._before = None           # the case on the desk before a scan cleared it: the scan's state (its stakeout kept)
+        self.scan_job = None          # (the scan running: a client.Request, its cancel() calls it off)
+        # the work, asked of serve (client.Client: its own process; in-process for the tests): this window only
+        # shows what it's told
+        from . import client
+        self.engine = client.Client(on_note=self._serve_note)
         # each drive as last asked, off the Tk thread (a stuck drive mustn't freeze the window):
         # {drive: ("ready", label) | ("empty", None) | ("busy", None)}; the asking, one at a time per drive
         self._drive_state, self._probes, self._drive_recheck, self._drives = {}, {}, None, []
         self._watch_asking = False    # (the watcher's question to the drive, not answered yet)
         self.detecting = False        # Detect titles under way
         self.detect_stop = threading.Event()  # (set: Detect titles called off, at the crawl's next step)
-        self.mkv = None                # the rip under way, in MakeMKV's hands
+        self.detect_req = None                # (Detect titles asked of serve: a client.Request)
+        self.rip_job = None            # the rip under way (jobs.Job: cancel() stops MakeMKV)
         self.cancelled = False
         self.busy = False
+        self._readings = {}              # {fingerprint: serve's reading command's answer} (lab_reading)
         self.credits_asked = set()       # films whose credits were asked for this session (fetch_credits)
         self.ripping = False
         self.last_out = None
@@ -1342,20 +960,11 @@ class App:
         self.refresh_drives(initial=True)
         self.find_drive_models()
         self.root.after(self.DRIVE_WATCH, self.watch_drive)
-        di.status_hook = lambda msg, tone="info": self.post(self.tell, msg, tone)   # identifier steps -> status line, in turn
         for h in [h for h in di.logger.handlers if isinstance(h, NotesHandler)]:
             di.logger.removeHandler(h)                         # one app, one copy of the log
         self._notes_handler = NotesHandler(self)
         di.logger.addHandler(self._notes_handler)
         self.data_ui = None
-        self._last_prog = 0.0
-
-        def prog(label, done, total):                          # called from worker threads
-            now = time.time()
-            if now - self._last_prog >= 0.15 or (total and done >= total):
-                self._last_prog = now
-                self.post(self._on_progress, label, done, total)
-        di.progress = prog
         root.after(400, self.maybe_first_run)
         root.after(600, self.resume_installs)
         root.after(100, self._poll)
@@ -1666,7 +1275,7 @@ class App:
         self.source_lbl.config(style="Guess.TLabel" if guess else "Source.TLabel")
 
     def drive_popup(self):
-        drives = optical_drives()                     # (which drives there are: asks none of them)
+        drives = self.list_drives()                     # (which drives there are: asks none of them)
         self._build_scan_menu(drives)
         self.check_drives(drives)                     # fresh: a disc may have gone in since
         b = self.drive_btn
@@ -1704,8 +1313,8 @@ class App:
         self.about_win = AboutDialog(self.root, self)
 
     def show_update(self):
-        """The About link as a newer version's known (di.known_update) or not: its upgrade icon, highlighted."""
-        self.update = di.known_update()
+        """The About link as a newer version's known (serve's version) or not: its upgrade icon, highlighted."""
+        self.update = self.version_info().get("newer")
         self.about_link.configure(image=th.icon("upgrade" if self.update else "about"),
                                   style="FootLink%s.TLabel" % ("New" if self.update else ""))
 
@@ -1885,7 +1494,7 @@ class App:
 
     # ---- source selection (Scan menu) ----
     def refresh_drives(self, initial=False):
-        drives = self._drives = optical_drives()
+        drives = self._drives = self.list_drives()
         cur = self.source.get()
         if drives and (not cur or (cur not in drives and not os.path.isdir(cur))):
             self.source.set(drives[0])
@@ -1935,27 +1544,28 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _probe(self, d):
-        """One drive's answer, waited on DRIVE_WAIT at most (off the Tk thread): (state, label,
-        serial). A drive still stuck on the last question isn't asked another: that one's waited
-        on again."""
-        t = self._probes.get(d)
-        if t is None or not t.is_alive():
-            box = {}
-
-            def ask():
-                box["has"] = os.path.isdir(d)
-                box["label"] = di.volume_label(d) if box["has"] else None
-                box["serial"] = None
-            t = threading.Thread(target=ask, daemon=True)
-            t.box = box
-            self._probes[d] = t
-            t.start()
-        t.join(self.DRIVE_WAIT)
-        if t.is_alive():
+        """One drive's answer (off the Tk thread): (state, label, serial), asked of serve (drives --probe: DRIVE_WAIT
+        at most there, a drive still stuck on the last question not asked another)."""
+        try:
+            got = self.ask("drives", d, "--probe", timeout=self.DRIVE_WAIT + 2)["states"][0]
+        except (EngineError, LookupError, TypeError):
             return ("busy", None, None)
-        if not t.box.get("has"):
-            return ("empty", None, None)
-        return ("ready", t.box.get("label"), t.box.get("serial"))
+        return (got["state"], got.get("label"), None)
+
+    def same_disc(self, path, h):
+        """Whether the disc at path is the one fingerprinted h, asked of serve (disc-check: its fingerprint taken
+        again, one folder's listing). Not answered: no."""
+        try:
+            return bool(self.ask("disc-check", path, h)["same"])
+        except (EngineError, LookupError, TypeError):
+            return False
+
+    def list_drives(self):
+        """Which drives there are, asked of serve (drives: none of them asked anything)."""
+        try:
+            return list(self.ask("drives")["drives"])
+        except (EngineError, LookupError, TypeError):
+            return list(self._drives)
 
     def ejected(self, path):
         """Whether a disc drive's disc is out, asked on the Tk thread (the scan's answer about to show): a drive just
@@ -1964,7 +1574,7 @@ class App:
             return False
         key = os.path.normcase(path.rstrip("\\/"))
         drives = [d for d in self._drives if os.path.normcase(d.rstrip("\\/")) == key]
-        return bool(drives) and not os.path.isdir(drives[0])
+        return bool(drives) and self._probe(drives[0])[0] == "empty"
 
     def disc_gone(self, drive):
         """Whether a drive's disc has been taken out (off the Tk thread: asks it, DRIVE_WAIT at
@@ -1986,7 +1596,7 @@ class App:
         if any(s[0] == "busy" for s in found.values()) and self._drive_recheck is None:
             def again():
                 self._drive_recheck = None
-                self.check_drives(optical_drives())
+                self.check_drives(self.list_drives())
             self._drive_recheck = self.root.after(self.DRIVE_RECHECK, again)
 
     DRIVE_WATCH = 3000        # ms between asking the source drive again (its disc taken out or changed)
@@ -1996,7 +1606,7 @@ class App:
         out or put in shows on its light, and the case on the desk goes with its disc
         (_disc_check). Drives plugged in or out show in the Source menu."""
         self.root.after(self.DRIVE_WATCH, self.watch_drive)
-        drives = optical_drives()
+        drives = self.list_drives()
         if drives != self._drives:
             self._drives = drives
             self._build_scan_menu(drives)
@@ -2025,7 +1635,7 @@ class App:
         fingerprint taken again (core.same_disc, quick). Another disc in the drive, or none: the desk
         is cleared and the command doesn't run (False). Nothing kept about a disc but its fingerprint."""
         path, h = rep.get("path"), rep.get("content_hash")
-        if not path or not h or di.same_disc(path, h):
+        if not path or not h or self.same_disc(path, h):
             return True
         gone = self.disc_gone(path)
         di.logger.info((i18n.log("{path}: not the disc scanned (none in the drive)", path=path) if gone else
@@ -2158,7 +1768,10 @@ class App:
         """Drive makes and models, looked up once in the background (asked of each drive), and
         kept in the settings: shown from the start next time, whatever the drives are doing."""
         def work():
-            found = drive_models()
+            try:                         # (asked of serve: drives --models)
+                found = self.ask("drives", "--models", timeout=60)["models"]
+            except (EngineError, LookupError, TypeError):
+                found = {}
             self.post(lambda: self._drive_models_found(found))
         threading.Thread(target=work, daemon=True).start()
 
@@ -2176,9 +1789,44 @@ class App:
         said, plain = vars(di.cli_args(settings_cli(self.settings))), vars(di.cli_args([]))
         return di.default_args(**{k: v for k, v in said.items() if plain.get(k) != v})
 
+    def version_info(self, check=False):
+        """serve's version: {"version", "newer": a newer one seen, "checked", "error"}; check: GitHub asked first.
+        The program not answering: nothing newer known."""
+        try:
+            return self.ask("version", *(["--check"] if check else []), timeout=40 if check else ASK_WAIT)
+        except EngineError as exc:
+            return {"version": di.VERSION, "newer": None, "checked": False, "error": str(exc)}
+
+    def find_tools(self, settings=None, keys=()):
+        """Where the programs are, as serve finds them (services.tools): {key: {"path", "chosen", "chosen_ok",
+        "broken"}}; settings: paths typed in Settings, not yet saved, too. The program not answering: none found."""
+        st = self.settings if settings is None else settings
+        words = []
+        for k, flag in (("makemkv", "--makemkvcon"), ("vlc", "--vlc"), ("ffmpeg", "--ffmpeg"),
+                        ("tesseract", "--tesseract")):
+            words += [flag, (st.get(k) or "").strip()]
+        try:
+            return self.ask("tools", *(list(keys) + words), timeout=60)["tools"]
+        except EngineError as exc:
+            di.logger.info(i18n.log("finding the programs: {error}", error=exc))
+            return {k: {"path": None, "chosen": None, "chosen_ok": None, "broken": None}
+                    for k in (keys or ("makemkv", "vlc", "ffmpeg", "tesseract"))}
+
+    def forget_tools(self):
+        """The programs looked for again when next asked (Settings saved, one installed)."""
+        self._tools_seen = {}
+
+    def tool_path(self, key):
+        """Where a program is (makemkv, vlc), as serve finds it (the one set in Settings first), kept till
+        forget_tools."""
+        seen = self.__dict__.setdefault("_tools_seen", {})
+        if key not in seen:
+            seen[key] = self.find_tools(keys=(key,))[key]["path"]
+        return seen[key]
+
     def makemkv_exe(self):
-        exe = self.settings.get("makemkv")
-        return exe if exe and os.path.isfile(exe) else di.find_makemkvcon()
+        """MakeMKV's command-line tool (tool_path)."""
+        return self.tool_path("makemkv")
 
     def makemkv_app(self):
         """MakeMKV's own window (beside makemkvcon): makemkv.exe; on a Mac the MakeMKV.app the
@@ -2258,20 +1906,21 @@ class App:
 
     # ---- disc data downloads (first run, Settings > Update now) ----
     def start_data_update(self, which, force, ui):
-        """Run di.update_data in the background; `ui` gets progress()/message()/finished() on the Tk thread."""
+        """The disc data downloaded or refreshed, asked of serve (data-update) in the background; `ui` gets
+        progress()/message()/finished() on the Tk thread."""
         self.data_ui = ui
         self.set_busy(True)
-        args = self.scan_args()
+        cmd = ["data-update"] + self.engine_words() + ["--data", ",".join(which)] + (["--force"] if force else [])
+
+        def heard(ev):
+            if ev.get("event") == "status" and ev.get("text"):
+                self.post(ui.message, ev["text"])
+            elif ev.get("event") == "progress" and ev.get("stage") == "download":
+                self.post(self._on_progress, ev.get("label"), ev.get("done") or 0, ev.get("total") or 0)
 
         def work():
-            try:
-                res = di.update_data(args, which, force=force,
-                                     log=lambda m: (di.logger.info(i18n.for_log(m)), self.post(ui.message, i18n.for_ui(m))))
-                di.logger.info(i18n.log("disc data updated: {result}", result=res))
-                self.post(self._data_done, ui, res, None)
-            except Exception as exc:
-                di.logger.exception(i18n.log("disc data update failed"))
-                self.post(self._data_done, ui, None, "%s: %s" % (type(exc).__name__, exc))
+            req = self.engine.run(cmd, on_event=heard)
+            self.post(self._data_done, ui, req.result, req.error["message"] if req.error else None)
         threading.Thread(target=work, daemon=True).start()
 
     def _data_done(self, ui, res, err):
@@ -2290,40 +1939,28 @@ class App:
             self.progress.config(value=1000 * done / total)
             self.set_status(_("Downloading {label}: {done} of {total} MB", label=label, done=done // 2**20, total=total // 2**20))
 
+    def data_info(self):
+        """What disc data there is (data-info, asked of serve): {"discdb", "imdb", "credits", ...}; {} unanswered."""
+        try:
+            return self.ask("data-info")
+        except EngineError as exc:
+            di.logger.warning(i18n.log("what disc data there is: {error}", error=exc))
+            return {}
+
     def maybe_first_run(self):
-        args = self.scan_args()
-        credits = di.imdb_credits_info(args.imdb_dir)
-        missing = [k for k, info in (("discdb", di.discdb_index_info(args.discdb_dir or di.default_discdb_dir())),
-                                     ("imdb", di.imdb_index_info(args.imdb_dir) and credits)) if not info]
+        info = self.data_info()
+        credits = info.get("credits")
+        missing = [k for k, have in (("discdb", info.get("discdb")), ("imdb", info.get("imdb") and credits)) if not have]
         if missing and not self.settings.get("skip_first_run"):
             FirstRunDialog(self.root, self, missing)
         elif credits:
-            self.refresh_credits(args)
+            self.refresh_credits()
 
-    def refresh_credits(self, args):
-        """IMDb's credits, behind the IMDb index a scan has refreshed: built again out of the way, the old
-        ones used till it's done (1.1 GB read, so never in the middle of a scan). Tried again next time
-        if it fails. The thread, or None if there's nothing to do."""
-        from . import credits
-        stale = di.imdb_credits_stale(args.imdb_dir)
-        mpa = credits.mpa_stale(args.imdb_dir) and not getattr(args, "offline", False)   # (fetched: not offline)
-        if not stale and not mpa:
-            return None
-
-        def work():
-            if stale:
-                try:
-                    di.imdb_credits_build(args.imdb_dir, log=di.logger.info)
-                except Exception:
-                    di.logger.exception(i18n.log("refreshing IMDb's credits failed"))
-            try:                             # (the MPA numbers, beside them: credits.mpa_refresh)
-                if mpa:
-                    credits.mpa_refresh(args.imdb_dir, log=di.logger.info)
-            except Exception:
-                di.logger.exception(i18n.log("refreshing the MPA certificate numbers failed"))
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-        return thread
+    def refresh_credits(self):
+        """IMDb's credits, behind the IMDb index a scan has refreshed, built again out of the way (1.1 GB read, so
+        never in the middle of a scan), and the MPA numbers: asked of serve (data-refresh), which does nothing if
+        they're current; tried again next time if it fails. Its request."""
+        return self.engine.request(["data-refresh"] + self.engine_words())
 
     # ---- picture ----
     def _photo(self, path):
@@ -2464,9 +2101,8 @@ class App:
                                  lp.get("disc") if cand.get("kind") == "tv" else None)
         args = self.scan_args()
         try:
-            di.set_truth(args.db, rep["content_hash"], truth)
-        except Exception as exc:
-            di.logger.exception(i18n.log("saving the answer failed"))
+            self.save_answer(rep["content_hash"], truth)
+        except EngineError as exc:
             messagebox.showerror(APP, _("Couldn't save the answer: {exc}", exc=exc))
             return
         # The answer is the one on screen: nothing to investigate again, just mark it as yours
@@ -2540,16 +2176,50 @@ class App:
 
     def use_answer(self, truth):
         """Save the answer for this disc (or forget it) and investigate again with it."""
-        args = self.scan_args()
         try:
-            di.set_truth(args.db, self.rep["content_hash"], truth)
-        except Exception as exc:
-            di.logger.exception(i18n.log("saving the answer failed"))
+            self.save_answer(self.rep["content_hash"], truth)
+        except EngineError as exc:
             messagebox.showerror(APP, _("Couldn't save the answer: {exc}", exc=exc))
             return
         h = self.rep["content_hash"]
         self.scan()
         self._answer_saved = h if truth else None      # corrected: the footer says it's saved, once rescanned
+
+    def ask(self, *words, timeout=ASK_WAIT, state=None):
+        """A quick command (none that reads the disc: your case files', cases.py; the data's, TheDiscDB's, the drives':
+        services.py) asked of serve and waited for, with the settings' words it needs. Its answer; EngineError with
+        what went wrong."""
+        req = self.engine.run([words[0]] + self.engine_words() + list(words[1:]), state=state, timeout=timeout)
+        if not req.done:
+            req.cancel()
+            raise EngineError(_("the program didn't answer"))
+        if req.error:
+            raise EngineError(req.error["message"])
+        return req.result
+
+    def engine_words(self):
+        """Where the program's data is, and the settings a lookup takes, as its words (from scan_args: what a test
+        sets there goes too)."""
+        a = self.scan_args()
+        words = ["--db", a.db, "--imdb-dir", a.imdb_dir]
+        for flag, key in (("--discdb-dir", "discdb_dir"), ("--art-dir", "art_dir"), ("--discdb-repo", "discdb_repo"),
+                          ("--tvmaze-dir", "tvmaze_dir"), ("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key"),
+                          ("--vlc", "vlc")):
+            if getattr(a, key, None):
+                words += [flag, str(getattr(a, key))]
+        for flag, key in (("--ffmpeg", "ffmpeg"), ("--tesseract", "tesseract")):
+            if getattr(a, key, None) is not None:
+                words += [flag, getattr(a, key)]
+        for flag, key in (("--offline", "offline"), ("--no-discdb-online", "no_discdb_online"), ("--no-art", "no_art")):
+            if getattr(a, key, False):
+                words.append(flag)
+        if getattr(a, "episode_order", "aired") != "aired":
+            words += ["--episode-order", a.episode_order]
+        return words
+
+    def save_answer(self, h, truth):
+        """Your answer for a disc saved (answer; truth None: forgotten). EngineError if it couldn't be."""
+        self.ask(*(["answer", h, "--", truth] if truth else ["answer", h, "--forget"]))
 
     def picture_menu(self, event=None):
         m = self.pic_menu
@@ -2646,11 +2316,11 @@ class App:
     def labels_changed(self, h):
         """Labels saved for a disc: if it's the one on the desk, its rip plan follows them now."""
         if self.rep and self.rep.get("content_hash") == h:
-            con = di.library_open(self.scan_args().db)
             try:
-                self.rep["labels"] = di.get_labels(con, h)
-            finally:
-                con.close()
+                self.rep["labels"] = self.ask("case", h)["labels"]
+            except EngineError as exc:
+                di.logger.warning(i18n.log("your labels couldn't be read again: {error}", error=exc))
+                return
             self.relabel()
             self.show_waiting()
 
@@ -2701,13 +2371,6 @@ class App:
         self.tell(_("Arriving at the scene…"))
         self.run_bg(self._scan_worker, drive, lab)
 
-    def scanner(self, stop=None):
-        """The scan's steps (scan.Scan), as this window runs them: its settings as the command line puts them, this
-        session's stakeouts, its events told here (scan_events), the drive asked whether its disc is still in,
-        Detect titles' stop (or the scan job's)."""
-        return sc.Scan(self.scan_args(), stakeouts=self._stakeouts, events=self.scan_events(),
-                       disc_gone=self.disc_gone, stop=stop or self.detect_stop)
-
     def scan_events(self):
         """A scan's events (jobs.Job's) as this window tells them: a crawl's progress on the status line, a notice
         in the app's words. Posted: the scan runs off the Tk thread."""
@@ -2725,31 +2388,53 @@ class App:
         if what == "unsupported":
             self.post(self.tell, _(self.UNSUPPORTED_STAKEOUT))
 
+    def engine_events(self, scan=True):
+        """A request's events as this window tells them (its reader thread: posted on): a crawl's progress on the
+        status line, a notice in the app's words, a status line (the scan's story: core.step's and core.log's)."""
+        told = self.scan_events() if scan else (lambda event, **data: None)
+
+        def heard(ev):
+            kind = ev.get("event")
+            if kind == "status":
+                self.post(self.tell, ev.get("text"), ev.get("tone") or "info")
+            elif kind == "progress" and ev.get("stage") == "download":   # (data fetched on the way: its bar)
+                self.post(self._on_progress, ev.get("label"), ev.get("done") or 0, ev.get("total") or 0)
+            elif kind in ("progress", "notice"):
+                told(kind, **{k: v for k, v in ev.items() if k not in ("event", "api", "id", "job", "t")})
+        return heard
+
+    def _serve_note(self, level, text):
+        """A log line from serve's process: into this one's log (its files, the case notes)."""
+        import logging
+        di.logger.log(getattr(logging, level, logging.INFO), "%s", text)
+
+    def scan_command(self, drive, again=False):
+        """The scan as the command line has it: this window's settings put as its options (settings_cli)."""
+        return ["scan", drive] + settings_cli(self.settings) + (["--menus-again"] if again else [])
+
     def _scan_worker(self, drive, lab=None):
-        """The scan as a job (jobs.Job, on this thread): its drive taken for it alone, its events told here, its
-        answer or what stopped it shown once the story's been told."""
-        from . import jobs
+        """The scan asked of serve (scan_command, on this thread): the case on the desk handed in as its state, its
+        events told here, its answer or what stopped it shown once the story's been told."""
         self.wait_for_lab(lab)
         again, self._menus_again = self._menus_again, None     # (Detect titles found several films: once)
-        di.logger.info(i18n.log("scan: disc-detective scan {drive} {options}", drive=drive,
-                                options=shown_cli(settings_cli(self.settings))))
-
-        def work(job):
-            rep = self.scanner(stop=job.stop).run(drive, before=self._before, menus_again=again)
-            # (taken out once the disc's been read, a step left out for it: no answer shown for a disc that isn't in)
-            if self.disc_gone(drive):
-                raise SystemExit("the disc was removed")
-            return rep
-        job = jobs.Job("scan", work, drive=drive, disc_gone=self.disc_gone)
-        self.scan_job = job
+        cmd = self.scan_command(drive, bool(again))
+        di.logger.info(i18n.log("scan: disc-detective {options}", options=shown_cli(cmd)))
+        # (the case on the desk before: its state, the same disc's stakeout kept -- handed in, never looked up)
+        req = self.engine.request(cmd, state=self._before, on_event=self.engine_events())
+        self.scan_job = req
         try:
-            rep = job.run()
+            req.wait()
         finally:
             self.scan_job = None
-        if job.error is None:
+        rep = req.result
+        # (taken out once the disc's been read, a step left out for it: no answer shown for a disc that isn't in)
+        if req.error is None and self.disc_gone(drive):
+            di.logger.info(i18n.log("scan of {drive}: {error}", drive=drive, error="the disc was removed"))
+            req.error = {"code": "disc-removed", "message": "the disc was removed"}
+        if req.error is None:
             self.post(self.tell, lambda: self.scan_done(rep, None))   # once the story has been told
         else:
-            msg, gone = job.error["message"], job.error["code"] == "disc-removed"
+            msg, gone = req.error["message"], req.error["code"] == "disc-removed"
             self.post(self.tell, lambda: self.scan_done(None, msg, gone))
 
     def scan_done(self, rep, err, gone=False):
@@ -2840,7 +2525,7 @@ class App:
         if self.titles_waiting():
             di.logger.info(i18n.log("the menus named {count} titles, waiting to be confirmed in Edit titles", count=len(self.titles_waiting())))
         self.show_waiting()
-        if os.path.exists(di.makemkv_log_store(rep["content_hash"])):     # read by MakeMKV before
+        if self.lab_reading(rep, again=True)["whole"]:     # read by MakeMKV before
             self.set_background(_("Lab report on file"), th.GREEN_DOT)
         if self._answer_saved == rep["content_hash"]:        # rescanned after you corrected it
             self._answer_saved = None
@@ -2926,7 +2611,11 @@ class App:
                 self.relabel()
             return False
         if dict(said["films"]) == {it["title_id"]: it["imdb_id"] for it in top["items"]}:
-            di.set_truth(self.scan_args().db, rep["content_hash"], answer)
+            try:
+                self.save_answer(rep["content_hash"], answer)
+            except EngineError as exc:
+                messagebox.showerror(APP, _("Couldn't save the answer: {exc}", exc=exc))
+                return False
             top["extras"] = said["extras"]
             rep["personal_hit"]["truth"] = answer
             di.logger.info(i18n.log("answer for {disc}: {answer} (whose film each extra is: no new scan)", disc=rep["content_hash"][:8], answer=answer))
@@ -2967,10 +2656,9 @@ class App:
         self.engine_lbl.config(text=_("MakeMKV linked") if have_mkv else _("MakeMKV not found"),
                                style="InsetOk.TLabel" if have_mkv else "InsetWarn.TLabel",
                                image=th.check() if have_mkv else "", compound="left")
-        from . import menus
-        have_vlc = menus_on(self.settings, (self.rep or {}).get("format")) and bool(menus.find_vlc(self.settings.get("vlc") or None))
+        have_vlc = menus_on(self.settings, (self.rep or {}).get("format")) and bool(self.tool_path("vlc"))
         # (a Blu-ray whose menus are read from its files: no VLC needed, nothing to warn of)
-        if menus_on(self.settings, (self.rep or {}).get("format")) and (have_vlc or not sc.Scan.reads_without_vlc(self.rep)):
+        if menus_on(self.settings, (self.rep or {}).get("format")) and (have_vlc or not menus_without_vlc(self.rep)):
             self.vlc_lbl.config(text=_("VLC linked") if have_vlc else _("VLC not found"),
                                 style="InsetOk.TLabel" if have_vlc else "InsetWarn.TLabel",
                                 image=th.check() if have_vlc else "", compound="left")
@@ -2997,12 +2685,11 @@ class App:
         """Read the disc's menus (VLC plays them and presses their buttons) for its feature and
         extras; every other title becomes a Promo. Kept for this scan only: titles you've
         labelled, and those TheDiscDB names, stay as they are."""
-        from . import menus
         if self.busy or not self.can_detect():
             return
-        vlc = menus.find_vlc(self.settings.get("vlc") or None)
+        vlc = self.tool_path("vlc")
         if self.rep.get("format") == "Blu-ray":
-            if not sc.Scan.reads_without_vlc(self.rep):     # (its menus read from its files alone: no VLC crawl)
+            if not menus_without_vlc(self.rep):            # (its menus read from its files alone: no VLC crawl)
                 self.detect_outcome(_(self.NO_MAKEMKV_STAKEOUT), th.WAX)
                 return
         elif not vlc:
@@ -3025,68 +2712,75 @@ class App:
         self.tell(_("Setting up the stakeout…"))
         self.run_bg(self._detect_worker, self.rep, vlc, lab)
 
-    def _detect_worker(self, rep, vlc, lab=None):
-        from . import menus
-        try:
-            self.wait_for_lab(lab)       # MakeMKV gone from the drive, and the drive settled
-            if not self.still_the_disc(rep):     # (another disc in the drive since the scan: not read)
-                return
-            if self._files_named(rep):           # (its menus in its own files: read again, no stakeout)
-                return
-            scanner = self.scanner()
-            raw = self._stakeouts[rep["content_hash"]] = scanner.stakeout(rep, vlc)
-            rep["menu_raw"] = raw
-            self.post(self._crawl_estimate)      # (naming them: no time left told, whichever crawl it was)
-            found = scanner.name_titles(raw, rep)
-            # the answer in its turn, once the last suspect has had their moment
-            self.post(self.tell, lambda: self.detect_done(rep, found, None))
-        except menus.Cancelled:
-            gone = self.disc_gone(rep["path"])
-            di.logger.info(i18n.log("the disc was removed: stakeout aborted") if gone else i18n.log("Detect titles called off"))
-            msg = self.GONE_STAKEOUT if gone else self.CANCELLED_STAKEOUT
-            self.post(self.tell, lambda: self.detect_done(rep, None, msg))
-        except menus.NoReader as exc:
-            di.logger.warning("%s", exc)
-            self.post(self.tell, lambda: self.detect_done(rep, None, self.NO_READER_STAKEOUT))
-        except menus.NoVlc:
-            self.post(self.tell, lambda: self.detect_done(rep, None, self.NO_VLC_STAKEOUT))
-        except menus.Unsupported:
-            self.post(self.tell, lambda: self.detect_done(rep, None, self.UNSUPPORTED_STAKEOUT))
-        except menus.Lost as exc:    # (no menu answered: not an error, unless the disc went)
-            di.logger.info(i18n.log("no menu answered on this disc ({error})", error=exc))
-            msg = self.GONE_STAKEOUT if self.disc_gone(rep["path"]) else self.NO_MENU_STAKEOUT
-            self.post(self.tell, lambda: self.detect_done(rep, None, msg))
-        except Exception as exc:     # show it rather than dying silently in a thread
-            di.logger.exception(i18n.log("reading the menus failed"))
-            msg = "%s: %s" % (type(exc).__name__, exc)
-            if self.disc_gone(rep["path"]):       # (taken out mid-stakeout: said so, plainly)
-                msg = self.GONE_STAKEOUT
-            self.post(self.tell, lambda: self.detect_done(rep, None, msg))
+    STAKEOUT_NOTICES = {"no-vlc": "NO_VLC_STAKEOUT", "no-makemkv": "NO_MAKEMKV_STAKEOUT", "no-reader": "NO_READER_STAKEOUT",
+                        "unsupported": "UNSUPPORTED_STAKEOUT", "no-menu": "NO_MENU_STAKEOUT"}
 
-    def _files_named(self, rep):
-        """Detect titles on a Blu-ray whose menus are in its own files (Sony's menu project: Muppets
-        from Space): those read again and their names classified (scan.Scan.bd_menus, as the scan does),
-        in a moment, no menu crawled. False: not such a disc (off the Tk thread)."""
-        from . import bdmenus
-        if rep.get("format") != "Blu-ray" or not rep.get("path") or rep.get("kind") == "tv":
-            return False
+    def _detect_worker(self, rep, vlc, lab=None):
+        """Detect titles asked of serve ("detect", the case handed in as its state; what follows -- the scan
+        again -- this window's to do: --no-follow-up): its stakeout and names on the case, detect_done told."""
+        self.wait_for_lab(lab)           # MakeMKV gone from the drive, and the drive settled
+        if not self.still_the_disc(rep):     # (another disc in the drive since the scan: not read)
+            return
+        said, named = [], []
+        heard = self.engine_events()
+
+        def told(ev):
+            if ev.get("event") == "notice" and ev.get("what") in self.STAKEOUT_NOTICES:
+                said.append(ev["what"])
+            elif ev.get("event") == "found" and ev.get("what") == "titles":     # (the stakeout read and named)
+                named.append(ev)
+            elif ev.get("event") == "step" and ev.get("step") == "disc-menus":  # (its menus in its own files)
+                self.post(self.tell, _("Opening the case files…"))
+            heard(ev)
+        cmd = ["detect", rep["path"], "--no-follow-up", "--db", self.scan_args().db] + settings_cli(self.settings)
+        if vlc and "--vlc" not in cmd:       # (the VLC this window found: the same one)
+            cmd += ["--vlc", vlc]
+        req = self.engine.request(cmd, state=rep, on_event=told)
+        self.detect_req = req
+        stop = threading.Thread(target=self._detect_stopper, args=(req,), daemon=True)
+        stop.start()
         try:
-            if not bdmenus.menu_project(rep["path"]):
-                return False
-        except Exception:
-            return False
-        self.post(self.tell, _("Opening the case files…"))
-        args = self.scan_args()
-        args.library = di.library_open(args.db)
-        try:
-            self.scanner().bd_menus(rep["path"], args, rep)
+            req.wait()
         finally:
-            args.library.close()
-        self.post(self.tell, lambda: self.files_done(rep))
-        return True
+            self.detect_req = None
+        got = req.result
+        if req.error:
+            gone = req.error["code"] == "disc-removed" or self.disc_gone(rep["path"])
+            if req.error["code"] == "cancelled" or gone:
+                di.logger.info(i18n.log("the disc was removed: stakeout aborted") if gone else i18n.log("Detect titles called off"))
+                msg = self.GONE_STAKEOUT if gone else self.CANCELLED_STAKEOUT
+            else:
+                msg = req.error["message"]
+            self.post(self.tell, lambda: self.detect_done(rep, None, msg))
+            return
+        if named and named[-1].get("files"):  # (its menus in its own files, read again: no stakeout)
+            for k in ("titles", "labels", "detected", "bd_project", "staked_out"):
+                if k in got:
+                    rep[k] = got[k]
+            self.post(self.tell, lambda: self.files_done(rep))
+            return
+        if not named or not got.get("menu_raw"):     # (stopped short: a notice says why)
+            what = said[-1] if said else "no-menu"
+            msg = self.GONE_STAKEOUT if self.disc_gone(rep["path"]) and what == "no-menu" else \
+                getattr(self, self.STAKEOUT_NOTICES[what])
+            self.post(self.tell, lambda: self.detect_done(rep, None, msg))
+            return
+        rep["menu_raw"] = got["menu_raw"]
+        rep["unreadable"] = got.get("unreadable") or []
+        self.post(self._crawl_estimate)      # (naming them: no time left told, whichever crawl it was)
+        found = got.get("menu_found")
+        # the answer in its turn, once the last suspect has had their moment
+        self.post(self.tell, lambda: self.detect_done(rep, found, None))
+
+    def _detect_stopper(self, req):
+        """Detect titles called off (detect_stop set): its request too."""
+        while not req.done:
+            if self.detect_stop.wait(0.5):
+                req.cancel()
+                return
 
     def files_done(self, rep):
-        """Detect titles' answer from a disc's own menu files (_files_named): its titles relabelled, as a
+        """Detect titles' answer from a disc's own menu files (the detect command's): its titles relabelled, as a
         stakeout's are."""
         self.detecting = False
         if self.progress.winfo_manager():
@@ -3279,7 +2973,7 @@ class App:
         exe = self.makemkv_exe()
         if not exe or not rep or rep.get("from_sample") or self.mkv_scan or self.busy:   # (busy: the drive's in use)
             return
-        if os.path.exists(di.makemkv_log_store(rep["content_hash"])):
+        if self.lab_reading(rep)["whole"]:
             short = self.lab_short(rep)
             if not short or rep["content_hash"] in self.lab_again:
                 di.logger.info(i18n.log("MakeMKV's reading of {disc} is saved already (from an earlier rip or reading)", disc=rep["content_hash"][:8]))
@@ -3293,7 +2987,7 @@ class App:
             # own (which it does when it starts); the drive is left alone
             di.logger.info(i18n.log("TheDiscDB has {disc}: no background reading by MakeMKV", disc=rep["content_hash"][:8]))
             return
-        job = {"hash": rep["content_hash"], "drive": self.source.get(), "proc": None, "done": threading.Event(),
+        job = {"hash": rep["content_hash"], "drive": self.source.get(), "req": None, "done": threading.Event(),
                "stopped": False, "ok": False}
         self.mkv_scan = job
         self.show_drive()
@@ -3302,54 +2996,58 @@ class App:
         di.logger.info(i18n.log("MakeMKV reads {disc} in the background (saved for rips and TheDiscDB packets)", disc=rep["content_hash"][:8]))
         self.run_bg(self._prescan_worker, exe, self.source.get(), job)
 
+    def lab_reading(self, rep, again=False):
+        """MakeMKV's saved reading of a disc, as serve's reading command says (its titles judged against the case's):
+        {"saved", "whole", "short", "listed"}. Kept for the disc till asked again (again: a reading's just been
+        saved); nothing said, none saved."""
+        h = (rep or {}).get("content_hash")
+        if not h:
+            return {"saved": False, "whole": False, "short": [], "listed": None}
+        if again or h not in self._readings:
+            try:
+                self._readings[h] = self.ask("reading", h, state={k: rep.get(k) for k in
+                                                                   ("content_hash", "titles", "format")})
+            except EngineError as exc:
+                di.logger.warning(i18n.log("MakeMKV's saved reading of {disc}: {error}", disc=h[:8], error=exc))
+                return {"saved": False, "whole": False, "short": [], "listed": None}
+        return self._readings[h]
+
+    def lab_short_again(self, rep):
+        """lab_short, MakeMKV's reading just saved: asked again."""
+        return list(self.lab_reading(rep, again=True).get("short") or [])
+
     def lab_short(self, rep):
         """The titles MakeMKV's saved reading of a disc has well short of their length (core.lab_short_titles)."""
-        try:
-            with open(di.makemkv_log_store(rep["content_hash"]), encoding="utf-8", errors="replace") as fh:
-                return di.lab_short_titles(fh.read(), rep.get("titles"), rep.get("format"))
-        except OSError:
-            return []
+        return list(self.lab_reading(rep).get("short") or [])
 
     def fetch_credits(self, rep):
-        """The film's credits into your case files, once (di.film_credits: the IMDb credits index,
-        else TMDB), in the background: the network only, not the drive."""
+        """The film's credits into your case files, once (film-credits, asked of serve: the IMDb credits index, else
+        TMDB), in the background: the network only, not the drive."""
         imdb_id = ((rep or {}).get("match") or {}).get("imdb_id")
         if not imdb_id or imdb_id in self.credits_asked:
             return
         self.credits_asked.add(imdb_id)
-        args = self.scan_args()
-
-        def work():
-            con = di.library_open(args.db)
-            try:
-                rows = di.film_credits(con, imdb_id, args.tmdb_key, args.imdb_dir, online=not args.offline)
-                di.logger.info(i18n.log("credits of {imdb_id}: {count} in your case files", imdb_id=imdb_id, count=len(rows)))
-            except Exception:
-                di.logger.exception(i18n.log("fetching the credits of {imdb_id} failed", imdb_id=imdb_id))
-            finally:
-                con.close()
-        threading.Thread(target=work, daemon=True).start()
+        self.engine.request(["film-credits"] + self.engine_words() + [imdb_id])
 
     def _prescan_worker(self, exe, drive, job):
         try:
             source = makemkv_source(drive)
             if job["stopped"]:
                 return
-            if not di.same_disc(drive, job["hash"]):     # (its reading kept under the case's fingerprint)
+            if not self.same_disc(drive, job["hash"]):     # (its reading kept under the case's fingerprint)
                 di.logger.info(i18n.log("MakeMKV's background reading stopped: not the disc scanned"))
                 return
-            job["proc"] = subprocess.Popen([exe, *MAKEMKV_SWITCHES, "info", source], stdout=subprocess.PIPE,
-                                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                           creationflags=NO_WINDOW)
-            info = job["proc"].communicate()[0]
-            if job["stopped"] or not di.parse_makemkv_log(info)["titles"]:
+            # (MakeMKV's reading asked of serve, kept where packets and rips find it: written only once it's whole)
+            store = di.makemkv_log_store(job["hash"])
+            job["req"] = req = self.engine.request(["makemkv", drive, "--makemkvcon", exe, "--makemkv-log", store],
+                                                   on_event=self.engine_events(scan=False))
+            if job["stopped"]:
+                req.cancel()
+            req.wait()
+            if job["stopped"] or req.error:
                 di.logger.info((i18n.log("MakeMKV's background reading stopped") if job["stopped"] else
                                 i18n.log("MakeMKV's background reading found no titles")))
                 return
-            store = di.makemkv_log_store(job["hash"])
-            os.makedirs(os.path.dirname(store), exist_ok=True)
-            with open(store, "w", encoding="utf-8", newline="") as fh:
-                fh.write(info)
             job["ok"] = True
             di.logger.info(i18n.log("MakeMKV's reading of {hash} saved", hash=job["hash"][:8]))
         except Exception:
@@ -3365,7 +3063,7 @@ class App:
             self.show_drive()
         # its report, on its case: (a scan since will say "on file" itself, once it's done)
         if not job["stopped"] and self.rep and self.rep.get("content_hash") == job["hash"]:
-            short = self.lab_short(self.rep) if job["ok"] else []
+            short = self.lab_short_again(self.rep) if job["ok"] else []
             for s in short:
                 di.logger.warning(i18n.log("MakeMKV reads {id} {seconds} seconds short of its {length}: part of it couldn't be read (a dirty or "
                                   "damaged disc?)", id=s["id"], seconds=s["seconds"], length=s["length"]))
@@ -3400,8 +3098,8 @@ class App:
         if not job:
             return None
         job["stopped"] = True
-        if job["proc"] and job["proc"].poll() is None:
-            job["proc"].terminate()
+        if job.get("req") is not None and not job["req"].done:
+            job["req"].cancel()              # (MakeMKV stopped)
         self.mkv_scan = None
         self._build_rip_menu()
         self.show_drive()
@@ -3437,145 +3135,60 @@ class App:
         self.run_bg(self._rip_worker, exe, self.source.get(), out, self.rep, opts)
 
     def _rip_worker(self, exe, drive, out, rep, opts):
-        plan, undo = [], None
-        self.mkv = makemkv.Rip(exe, lambda: self.cancelled)
-        try:
-            # MakeMKV's title list: read once per disc and kept (a confirmed disc's was read in the
-            # background, maybe still being read: wait for it rather than read it twice)
-            job = opts.get("prescan")
-            if job and not job["done"].is_set():
-                di.logger.info(i18n.log("waiting for MakeMKV's background reading of the disc"))
-                self.post(self.set_status, _("Waiting for the lab to finish examining the disc…"))
-                while not job["done"].wait(0.5):
-                    if self.cancelled:
-                        self.post(self.rip_done, [], 0, None)
-                        return
-            if not self.still_the_disc(rep):     # (another disc in the drive since the scan: not ripped)
-                return
-            source = makemkv_source(drive)
-            store = di.makemkv_log_store(rep["content_hash"])        # reused by --packet later
-            mk, reading = {"titles": []}, ""
-            if os.path.exists(store):
-                with open(store, encoding="utf-8", errors="replace") as fh:
-                    reading = fh.read()
-                mk = di.parse_makemkv_log(reading)
-                if mk["titles"]:
-                    di.logger.info(i18n.log("using MakeMKV's saved reading of the disc"))
-            if not mk["titles"]:
-                reading = self.mkv.read_titles(source)
-                mk = di.parse_makemkv_log(reading)
-                os.makedirs(os.path.dirname(store), exist_ok=True)
-                with open(store, "w", encoding="utf-8", newline="") as fh:
-                    fh.write(reading)
-            plan = self.current_plan(mk["titles"], extras=opts["extras"], selected=opts["selected"])
-            # what you asked for, by the disc's own list, that MakeMKV doesn't list at all (with no
-            # minimum length, every title it can reach): a sting for those
-            wanted = {p["title_id"] for p in self.current_plan(preview_titles(rep), extras=opts["extras"], selected=opts["selected"])}
-            missing = wanted - {p["title_id"] for p in plan}
-            self.rip_problem = None
-            own = {}                       # our playlists, once there are any: {its file: the title}
-            if missing and not self.cancelled:
-                try:
-                    sting = self.mkv.sting(drive, missing, lambda: self.post(self.set_status, _("Setting up a sting…")))
-                    if sting:
-                        source, own, undo = sting
-                        reading = self.mkv.read_titles(source)
-                        plan = self.current_plan(makemkv.named_titles(reading, own), extras=opts["extras"], selected=opts["selected"])
-                        missing = wanted - {p["title_id"] for p in plan}
-                except makemkv.STING_ERRORS as exc:
-                    # the rest of the rip goes ahead without them, from the disc as it was
-                    di.logger.warning(i18n.log("the sting fell through: {error}", error=exc))
-                    if undo:
-                        undo()
-                        undo = None
-                    source, own = makemkv_source(drive), {}
-                    if not self.cancelled:
-                        self.rip_problem = _("The sting fell through: {error}", error=exc)
-            if missing:                    # (the outcome says so: fewer ripped than asked for)
-                di.logger.warning(i18n.log("MakeMKV doesn't list these, so they can't be ripped: {titles}", titles=", ".join(sorted(missing))))
-            expected = makemkv.makemkv_added(reading)
-            numbers = None                 # once re-read: which number each title has now
-            di.logger.info(i18n.log("rip {disc} from {drive} ({source}) into {folder}: {count} titles", disc=rep["content_hash"][:8], drive=drive, source=source, folder=out, count=len(plan)))
-            ripping = {item["title_id"] for item in plan}
-            self.rip_short = [s for s in self.lab_short(rep) if s["id"] in ripping]
-            for item in plan:
-                di.logger.info("  " + i18n.log("MakeMKV title {number} ({title_id}, {length}) -> {dest}", number=item["mk"], title_id=item["title_id"], length=item["length"], dest=item["dest"]))
-            done = []
-            # One MakeMKV run per title: makemkvcon's mkv takes one title or "all", not a list, and
-            # each run rescans the disc (minutes, on a protected one). A list is a requested
-            # MakeMKV feature (forum.makemkv.com/forum/viewtopic.php?f=10&t=40891): once it's
-            # there, one run for the whole plan scans the disc once.
-            for i, item in enumerate(plan):
+        """The rip asked of serve ("rip", the case handed in as its state; on this thread): MakeMKV's background
+        reading waited for first, the disc checked, then its events told here (the status line, the progress bar),
+        its answer in the footer. MakeMKV's reading kept where packets find it (makemkv_log_store), handed to it."""
+        # MakeMKV's title list: read once per disc and kept (a confirmed disc's was read in the background, maybe
+        # still being read: waited for rather than read twice)
+        prescan = opts.get("prescan")
+        if prescan and not prescan["done"].is_set():
+            di.logger.info(i18n.log("waiting for MakeMKV's background reading of the disc"))
+            self.post(self.set_status, _("Waiting for the lab to finish examining the disc…"))
+            while not prescan["done"].wait(0.5):
                 if self.cancelled:
-                    break
-                number = item["mk"] if numbers is None else numbers.get(item["title_id"])
-                if number is None:
-                    di.logger.warning(i18n.log("MakeMKV doesn't list {title_id} now: not ripped", title_id=item["title_id"]))
-                    continue
-                self.post(self.set_status, _("Bagging the evidence, {number} of {total}: {file}", number=i + 1, total=len(plan), file=item["dest"].split("/")[-1]))
-                work = os.path.join(out, ".ripping_%s_%d" % (rep["content_hash"][:8], item["mk"]))
-                shutil.rmtree(work, ignore_errors=True)
-                os.makedirs(work)
-                progress = lambda fraction, i=i: self.post(self.progress.configure, {"value": int(1000 * (i + fraction) / len(plan))})
-                ok = self.mkv.title(source, number, work, expected, progress=progress)
-                if self.mkv.numbers_changed and numbers is None and not self.cancelled:
-                    # numbered differently from the reading the plan used (MakeMKV's minimum title
-                    # length changed, or this is a backup of the disc read): read it again, once, and
-                    # ask for the same titles by their new numbers. The saved reading stays as it
-                    # was: packets use it. A second difference stops the title rather than guess.
-                    di.logger.warning(i18n.log("MakeMKV numbers this disc's titles differently from its saved reading: reading it again"))
-                    self.post(self.set_status, _("The lab's numbering changed: examining the disc again…"))
-                    fresh = self.mkv.read_titles(source)
-                    expected = makemkv.makemkv_added(fresh)
-                    again = self.current_plan(makemkv.named_titles(fresh, own), extras=opts["extras"], selected=opts["selected"])
-                    numbers = {p["title_id"]: p["mk"] for p in again}
-                    number = numbers.get(item["title_id"])
-                    if number is None:
-                        di.logger.warning(i18n.log("MakeMKV doesn't list {title_id} now: not ripped", title_id=item["title_id"]))
-                    else:
-                        shutil.rmtree(work, ignore_errors=True)
-                        os.makedirs(work)
-                        self.post(self.set_status, _("Bagging the evidence, {number} of {total}: {file}", number=i + 1, total=len(plan), file=item["dest"].split("/")[-1]))
-                        ok = self.mkv.title(source, number, work, expected, progress=progress)
-                files = [f for f in os.listdir(work) if f.lower().endswith(".mkv")]
-                if ok and files and not self.cancelled:
-                    dest = rip_path(os.path.join(out, *item["dest"].split("/")), item, rep)
-                    os.makedirs(os.path.dirname(dest), exist_ok=True)
-                    shutil.move(os.path.join(work, max(files, key=lambda f: os.path.getsize(os.path.join(work, f)))), dest)
-                    done.append(dest)
-                    di.logger.info("  " + i18n.log("ripped {dest}", dest=dest))
-                elif not self.cancelled:
-                    gone = self.disc_gone(drive)
-                    why = ("numbered differently from the reading" if self.mkv.numbers_changed else "no file written" if ok
-                           else "MakeMKV reported a failure, exit code %s" % getattr(self.mkv, "exit_code", "?"))
-                    # (a disc taken out isn't a problem to report: the log has it, errors.log doesn't)
-                    (di.logger.info if gone else di.logger.warning)((i18n.log("MakeMKV title {number} did not rip (the disc was removed)", number=number) if gone else
-                         i18n.log("MakeMKV title {number} did not rip ({why})", number=number, why=why)))
-                    if self.mkv.problem and not gone:
-                        self.rip_problem = _("MakeMKV says: {problem}", problem=self.mkv.problem)
-                    if gone:                      # (taken out mid-rip: the rest would only fail too)
-                        shutil.rmtree(work, ignore_errors=True)
-                        di.logger.info(i18n.log("the disc was removed: rip aborted"))
-                        self.post(self.rip_done, done, len(plan), None, True)
-                        return
-                shutil.rmtree(work, ignore_errors=True)
-            di.logger.info((i18n.log("rip finished: {ripped} of {total} titles (cancelled)", ripped=len(done), total=len(plan) + len(missing))
-                            if self.cancelled else
-                            i18n.log("rip finished: {ripped} of {total} titles", ripped=len(done), total=len(plan) + len(missing))))
-            self.post(self.rip_done, done, len(plan) + len(missing), None)
-        except Exception as exc:
-            gone = self.disc_gone(drive)
-            if gone:                     # (as a scan: its disc taken out isn't a problem to report)
-                di.logger.info(i18n.log("rip stopped: the disc was removed ({name}: {error})", name=type(exc).__name__, error=exc))
-            else:
-                di.logger.exception(i18n.log("rip failed"))
-            self.post(self.rip_done, [], len(plan), "%s: %s" % (type(exc).__name__, exc), gone)
+                    self.post(self.rip_done, [], 0, None)
+                    return
+        if not self.still_the_disc(rep):     # (another disc in the drive since the scan: not ripped)
+            return
+
+        def told(ev):
+            kind = ev.get("event")
+            if kind == "progress" and ev.get("stage") == "rip":
+                k, n, fraction = ev["k"], ev["n"], ev.get("fraction") or 0.0
+                if fraction == 0:
+                    self.post(self.set_status, _("Bagging the evidence, {number} of {total}: {file}", number=k,
+                                                 total=n, file=ev.get("file")))
+                self.post(self.progress.configure, {"value": int(1000 * (k - 1 + fraction) / max(1, n))})
+            elif kind == "notice" and ev.get("what") == "sting":
+                self.post(self.set_status, _("Setting up a sting…"))
+            elif kind == "notice" and ev.get("what") == "renumbered":
+                self.post(self.set_status, _("The lab's numbering changed: examining the disc again…"))
+
+        cmd = ["rip", drive, "--to", out, "--makemkvcon", exe,
+               "--makemkv-log", di.makemkv_log_store(rep["content_hash"])]
+        if opts["selected"] is not None:
+            cmd += ["--titles", ",".join(sorted(opts["selected"]))]
+        if opts["extras"]:
+            cmd.append("--extras")
+        req = self.engine.request(cmd, state=rep, on_event=told)
+        self.rip_job = req
+        if self.cancelled:
+            req.cancel()
+        try:
+            req.wait()
         finally:
-            if undo:
-                try:
-                    undo()
-                except OSError as exc:
-                    di.logger.warning(i18n.log("couldn't clean up after the sting: {error}", error=exc))
+            self.rip_job = None
+        got = req.result
+        if req.error:
+            gone = req.error["code"] == "disc-removed"
+            self.post(self.rip_done, [], 0, None if gone else req.error["message"], gone)
+            return
+        problem = got.get("problem")
+        self.rip_problem = None if not problem else (
+            _("The sting fell through: {error}", error=problem["message"]) if problem["kind"] == "sting" else
+            _("MakeMKV says: {problem}", problem=problem["message"]))
+        self.rip_short = got.get("short") or []
+        self.post(self.rip_done, got["files"], got["planned"], None, got.get("removed", False))
 
     def rip_done(self, done, planned, err, gone=False):
         """The rip's outcome, in the footer: green, all ripped; amber, called off or some didn't
@@ -3606,8 +3219,8 @@ class App:
 
     def cancel(self):
         self.cancelled = True
-        if self.mkv:
-            self.mkv.stop()
+        if self.rip_job:
+            self.rip_job.cancel()             # (MakeMKV stopped)
         self.stop_detect()
         self.set_status(_("Cancelling…"), "warn")
 
@@ -3623,6 +3236,7 @@ class App:
             return
         self.cancel()
         self.stop_prescan()
+        self.engine.close()                     # (serve stopped: anything it was doing called off)
         from . import menus
         menus.stop_watching()                   # (a title playing in VLC: closed with the app)
         self.remember()
@@ -4172,22 +3786,24 @@ class TitlesDialog:
         self.unnamed = set()                      # (and those you've typed but not named: left out till named)
         args = app.scan_args()
         self.db = args.db
-        con = di.library_open(self.db)
-        self.stored = {r["title_id"]: dict(r) for r in con.execute("SELECT * FROM titles WHERE hash=?", (h,))}
+        try:                                      # (what your case files hold for it: asked of serve, the case command)
+            case = app.ask("case", h)
+        except EngineError as exc:
+            di.logger.warning(i18n.log("the case files couldn't be read: {error}", error=exc))
+            case = {"titles": {}, "labels": {}, "series": None, "disc": None, "discdb": None}
+        self.stored = case["titles"]
         # (the disc on the desk carries yours: read when it was scanned, kept up to date since)
-        self.mine = rep["labels"] if rep is not None and "labels" in rep else di.get_labels(con, h)
-        self.series = di.series_of(con, h)        # for episode names from season and number
-        disc = con.execute("SELECT kind, format FROM discs WHERE hash=?", (h,)).fetchone()
+        self.mine = rep["labels"] if rep is not None and "labels" in rep else case["labels"]
+        self.series = case["series"]              # for episode names from season and number
+        disc = case["disc"]
         self.tv = (rep.get("kind") if rep is not None else disc and disc["kind"]) == "tv"
         self.format = (rep or {}).get("format") or (disc["format"] if disc else None)
-        con.close()
         self.order = args.episode_order
         self.online = not args.offline
         if rep is not None:
             hit = (rep.get("discdb") or {}).get("hit")
         else:
-            index = di.discdb_index_open(args.discdb_dir or di.default_discdb_dir(), allow_download=False)
-            hit = di.index_hit(index, h) if index is not None else None
+            hit = case.get("discdb")
         self.items = discdb_items(hit)
         # a DVD on the desk: each title can be watched in VLC (its title numbers are the disc's)
         self.vlc = None
@@ -4301,34 +3917,24 @@ class TitlesDialog:
 
     def makemkv_listed(self):
         """The titles of this disc MakeMKV's saved reading has (a TheDiscDB packet's, matched to the scan's as
-        the packet does), or None with no reading saved."""
-        for path in (di.makemkv_log_store(self.h), di.makemkv_old_log_store(self.h)):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    mk = di.parse_makemkv_log(fh.read())
-            except OSError:
-                continue
-            pairs = di.map_makemkv(mk["titles"], list(self.stored.values()), self.format)
-            return {t["title_id"] for t, _x in pairs.values() if t}
-        return None
+        the packet does), or None with no reading saved (serve's reading command)."""
+        try:
+            got = self.app.ask("reading", self.h)
+        except EngineError:
+            return None
+        return set(got["listed"]) if got.get("saved") else None
 
     def packet_rows(self):
         """The disc's titles as its TheDiscDB packet has them (di.packet_labels, from the lab's reading): (the ones
         it labels, the ones it leaves blank that aren't a play-all, a copy, a piece or a loop). With no reading
         saved: the titles you've labelled, and nothing else."""
-        for path in (di.makemkv_log_store(self.h), di.makemkv_old_log_store(self.h)):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as fh:
-                    text = fh.read()
-            except OSError:
-                continue
-            con = di.library_open(self.db)
-            try:
-                entries = di.packet_labels(con, self.h, text)[4]
-            except SystemExit:                    # (a reading with no titles)
-                entries = []
-            finally:
-                con.close()
+        try:                                      # (asked of serve: packet-labels, from MakeMKV's saved reading)
+            got = self.app.ask("packet-labels", self.h)
+        except EngineError as exc:
+            di.logger.warning(i18n.log("the packet's titles couldn't be read: {error}", error=exc))
+            got = {"reading": False}
+        if got.get("reading"):
+            entries = got["entries"]
             # (one you've given a type but no name: in view, to name, though the packet leaves it out)
             self.unnamed = {e["our_title"] for e in entries if e["our_title"] and e.get("unnamed")}
             sent = {e["our_title"] for e in entries if e["our_title"] and e["sent"]} | self.unnamed
@@ -4748,6 +4354,16 @@ class TitlesDialog:
         for h in ("S", "E"):
             self.heads[h].config(text=_(h) if any_ep else "")
 
+    def episode_title(self, season, episode):
+        """An episode's name from its season and number (TVmaze, else IMDb), asked of serve (episode); None if
+        neither knows it, or the disc's series isn't known."""
+        if not self.series:
+            return None
+        try:
+            return self.app.ask("episode", self.series, str(season).strip(), str(episode).strip(), timeout=60)["name"]
+        except (EngineError, LookupError, TypeError):
+            return None
+
     def named(self, kind, episode_title):
         return self.NAMED[kind] % episode_title if episode_title and kind in self.NAMED else None
 
@@ -4765,7 +4381,7 @@ class TitlesDialog:
         s["want"] = key
 
         def work():
-            name = self.named(kind, di.episode_name(self.series, season, episode, self.order, online=self.online))
+            name = self.named(kind, self.episode_title(season, episode))
 
             def done():
                 if self.alive() and s.get("want") == key and name and \
@@ -4897,21 +4513,31 @@ class TitlesDialog:
 
     # ---- saving ----
     def save(self):
-        con = di.library_open(self.db)
-        try:
-            for tid, s in self.state.items():
-                # the menus' word once confirmed; any other row once changed (emptied: cleared)
-                if not (s["ok"] if s["from"] == "menus" else self.changed(tid)):
-                    continue
-                if self.numbered(s["type"]) and not s["title"].strip() \
-                        and s["season"].strip().isdigit() and di.episode_numbers(s["episode"]):
-                    s["title"] = self.named(s["type"], di.episode_name(
-                        self.series, s["season"], s["episode"], self.order, online=self.online)) or ""
-                di.set_label(con, self.h, tid, s["type"] or None, s["title"],
-                             (s["season"] or None) if self.numbered(s["type"]) else None,
-                             (s["episode"] or None) if self.numbered(s["type"]) else None)
-        finally:
-            con.close()
+        failed = []
+        for tid, s in self.state.items():
+            # the menus' word once confirmed; any other row once changed (emptied: cleared)
+            if not (s["ok"] if s["from"] == "menus" else self.changed(tid)):
+                continue
+            if self.numbered(s["type"]) and not s["title"].strip() \
+                    and s["season"].strip().isdigit() and di.episode_numbers(s["episode"]):
+                s["title"] = self.named(s["type"], self.episode_title(s["season"], s["episode"])) or ""
+            # (each saved by the label command, asked of serve: the case files are the program's)
+            words = ["label", self.h, tid]
+            numbered = self.numbered(s["type"])
+            for flag, value in (("--type", s["type"]), ("--name", (s["title"] or "").strip()),
+                                ("--season", s["season"] if numbered else None),
+                                ("--episode", s["episode"] if numbered else None)):
+                if value:
+                    words.append("%s=%s" % (flag, value))     # (=: a value starting with a dash is still a value)
+            if len(words) == 3:
+                words.append("--clear")
+            try:
+                self.app.ask(*words)
+            except EngineError as exc:
+                failed.append("%s: %s" % (tid, exc))
+        if failed:
+            messagebox.showerror(APP, _("Some labels couldn't be saved:\n{titles}", titles="\n".join(failed)),
+                                 parent=self.top)
         answer = self.films_answer()
         self.close(ask=False)
         if answer:                                # which film is which: the disc's answer, investigated again
@@ -5490,14 +5116,15 @@ class AskAIDialog:
             return
         self.ask_btn.config(state="disabled")
         self.note.config(text=_("Asking Gemini\u2026"))
-        q, key = di.ai_question(self.app.rep, as_json=True), self.key
+        rep, key = self.app.rep, self.key
 
         def work():
             try:
-                text, _x = di.gemini_ask(key, q, cur["full"])
-                a = di.parse_ai_answer(text)
-                msg = None if a else _("Gemini couldn't tell: {answer}", answer=text[:80])
-            except Exception as exc:
+                got = self.app.ask("ask-ai", "--gemini-key", key, "--", cur["full"], state=rep, timeout=60)
+                a, msg = got["answer"], got["error"]
+                if not a and not msg:
+                    msg = _("Gemini couldn't tell: {answer}", answer=(got["text"] or "")[:80])
+            except EngineError as exc:
                 a, msg = None, str(exc)
 
             def done():
@@ -5553,11 +5180,10 @@ class MatchDialog:
         self.picked = picked if picked and picked.get("imdb_id") else None
         self._filling = False
         self._after = None
-        try:
-            args = app.scan_args()
-            self.con = di.imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
-        except Exception:
-            self.con = None
+        try:                                      # (IMDb's data there to search: asked of serve, find)
+            self.con = bool(app.ask("find", "")["imdb"])
+        except (EngineError, LookupError, TypeError):
+            self.con = False
         self.top = top = new_dialog(root)
         top.title(_("Which film is this?") if on_pick else _("What's on this disc?"))
         top.transient(root)
@@ -5648,7 +5274,12 @@ class MatchDialog:
     def search(self):
         self._after = None
         self.results.delete(*self.results.get_children())
-        self.matches = di.imdb_lookup(self.con, self.title.get()) if self.con else []
+        self.matches = []
+        if self.con and len(self.title.get().strip()) >= 2:
+            try:
+                self.matches = self.app.ask("find", "--", self.title.get())["matches"]
+            except (EngineError, LookupError, TypeError) as exc:
+                di.logger.warning(i18n.log("IMDb's search: {error}", error=exc))
         for i, c in enumerate(self.matches):
             bits = [_(self.KINDS[c["type"]]) if c["type"] in self.KINDS else c["type"]]
             if c.get("runtime"):
@@ -5676,7 +5307,7 @@ class MatchDialog:
 
         def work():
             try:
-                found = di.thumbs_for(want, args)
+                found = self.app.ask("posters", *[c["imdb_id"] for c in want], timeout=120)["posters"]
             except Exception:
                 di.logger.exception(i18n.log("posters for the type-ahead list"))
                 return
@@ -5717,9 +5348,7 @@ class MatchDialog:
         self.pick_lbl.config(text=(_("Using IMDb {imdb_id}", imdb_id=self.picked["imdb_id"])) if self.picked else "")
 
     def close(self):
-        if self.con is not None:
-            self.con.close()
-            self.con = None
+        self.con = False
         self.top.destroy()
 
     def tv(self):
@@ -5789,7 +5418,7 @@ class MatchDialog:
 
         def work():
             try:
-                found = di.thumbs_for(want, args)
+                found = self.app.ask("posters", *[c["imdb_id"] for c in want], timeout=120)["posters"]
             except Exception:
                 di.logger.exception(i18n.log("posters for the film list"))
                 return
@@ -5915,18 +5544,13 @@ class AboutDialog:
     SYSTEMS = {"win32": "Windows", "darwin": "macOS"}
 
     def check(self):
-        try:
-            di.check_for_update()
-            err = None
-        except Exception as exc:                 # (offline, GitHub down: said so, and what was seen before kept)
-            di.logger.info(i18n.log("newer version check: {error}", error=exc))
-            err = str(exc)
-        self.app.post(lambda: self.checked(err))
+        got = self.app.version_info(check=True)      # (offline, GitHub down: said so, and what was seen before kept)
+        self.app.post(lambda: self.checked(got.get("error"), got.get("newer")))
 
-    def checked(self, err):
+    def checked(self, err, rel):
         self.app.show_update()
         if self.top.winfo_exists():
-            self.show_news(di.known_update(), "failed" if err else "done")
+            self.show_news(rel, "failed" if err else "done")
 
     def show_news(self, rel, state):
         """A newer version (rel) and how to update to it, or where the looking for one is (state: NEWS)."""
@@ -5975,7 +5599,8 @@ class AboutDialog:
         self.news = ttk.Frame(body, style="Desk.TFrame")
         self.news.pack(fill="x", pady=(10, 0))
         online = app is not None and not app.scan_args().offline
-        self.show_news(di.known_update(), "checking" if online else "offline" if app is not None else None)
+        self.show_news(app.update if app is not None else None,
+                       "checking" if online else "offline" if app is not None else None)
         if online:
             threading.Thread(target=self.check, daemon=True).start()
         ttk.Label(body, text=_("Credits and sources"), style="Kind.TLabel").pack(anchor="w", pady=(14, 6))
@@ -6071,9 +5696,9 @@ class EditsDialog:
     COLS = (("source", N_("Title there"), 110), ("length", N_("Length"), 70), ("type", N_("Type"), 110),
             ("title", N_("Title"), 300), ("se", N_("S/E"), 60), ("note", "", 160))
 
-    def __init__(self, root, r, db=None, on_change=None):
-        # (db: your case files, where what you submit is kept; on_change: told when it is)
-        self.r, self.db, self.on_change = r, db, on_change
+    def __init__(self, root, r, db=None, on_change=None, app=None):
+        # (db: your case files, where what you submit is kept; on_change: told when it is; app: who asks serve)
+        self.r, self.db, self.on_change, self.app = r, db, on_change, app
         self.top = top = new_dialog(root)
         top.title(_("Edits for TheDiscDB"))
         top.transient(root)
@@ -6161,13 +5786,20 @@ class EditsDialog:
     def mark(self):
         """The edit picked, submitted on TheDiscDB (kept till its data has it), or not after all."""
         e = self.current()
-        if not e or not self.db:
+        if not e or not self.db or self.app is None:
             return
-        con = di.library_open(self.db)
+        words = ["suggested", self.r["hash"], e["our_title"]]   # (kept by serve's suggested command)
+        if e.get("submitted"):
+            words.append("--clear")
+        else:
+            for flag, key in (("--type", "type"), ("--name", "title"), ("--season", "season"), ("--episode", "episode")):
+                if e.get(key) not in (None, ""):
+                    words.append("%s=%s" % (flag, e[key]))
         try:
-            di.set_suggested(con, self.r["hash"], e["our_title"], None if e.get("submitted") else e)
-        finally:
-            con.close()
+            self.app.ask(*words)
+        except EngineError as exc:
+            messagebox.showerror(APP, _("Couldn't keep it: {exc}", exc=exc), parent=self.top)
+            return
         e["submitted"] = None if e.get("submitted") else di.now_iso()
         e["stale"] = False
         self.tv.item(str(self.r["edits"].index(e)), values=self.cells(e))
@@ -6302,17 +5934,16 @@ class HelpDiscDBDialog:
         check_online = online and not args.no_discdb_online
 
         def work():
-            try:
-                con = di.library_open(args.db)
-                index = di.discdb_index_open(args.discdb_dir or di.default_discdb_dir(), allow_download=False)
-                sub = di.submission_candidates(con, index, check_online)
-                imp = di.improvement_candidates(con, index, check_online)
-                con.close()
-                self.app.post(lambda: self.show(sub, imp, check_online, None))
-            except Exception as exc:
-                di.logger.exception(i18n.log("Help TheDiscDB lists"))
-                msg = str(exc)           # (exc is gone once the except ends)
+            # (asked of serve: discdb-lists; checking thediscdb.com only when asked to)
+            req = self.app.engine.run(["discdb-lists"] + self.app.engine_words() +
+                                      ([] if check_online else ["--no-discdb-online"]))
+            if req.error:
+                di.logger.warning(i18n.log("Help TheDiscDB lists: {error}", error=req.error["message"]))
+                msg = req.error["message"]
                 self.app.post(lambda: self.show([], [], check_online, msg))
+                return
+            got = req.result
+            self.app.post(lambda: self.show(got["submit"], got["improve"], check_online, None))
         threading.Thread(target=work, daemon=True).start()
         if check_online:
             self.status.config(text=_("Checking thediscdb.com for newer entries…"))
@@ -6407,22 +6038,19 @@ class HelpDiscDBDialog:
     # ---- actions ----
     def tmdb_lookup(self, r, done):
         """The disc's TMDB id, which TheDiscDB's form finds the film by, from its IMDb id (TMDB's lookup with your
-        key: di.find_tmdb), kept; done(found, where it was looked for, error) after."""
-        args = self.app.scan_args()
+        key: tmdb-id, asked of serve), kept; done(found, where it was looked for, error) after."""
         key = self.tmdb_key()
         where = "TMDB"
 
         def work():
-            try:
-                found = di.find_tmdb(r["imdb_id"], key)
-                err = None
-            except Exception as exc:              # (offline, the service down: say so, and search instead)
-                di.logger.warning(i18n.log("TMDB id of {imdb_id}: {error}", imdb_id=r["imdb_id"], error=exc))
-                found, err = None, str(exc)
+            # (asked of serve: tmdb-id, which keeps it; offline, the service down: said, and searched for instead)
+            req = self.app.engine.run(["tmdb-id"] + self.app.engine_words() + (["--tmdb-key", key] if key else []) +
+                                      [r["hash"]])
+            found = tuple(req.result["tmdb"]) if req.result and req.result.get("tmdb") else None
+            err = req.error["message"] if req.error else None
+            if err:
+                di.logger.warning(i18n.log("TMDB id of {imdb_id}: {error}", imdb_id=r["imdb_id"], error=err))
             if found:
-                con = di.library_open(args.db)
-                di.set_disc_tmdb(con, r["hash"], found)
-                con.close()
                 r["tmdb"] = found
             self.app.post(lambda: done(found, where, err))
         threading.Thread(target=work, daemon=True).start()
@@ -6444,7 +6072,7 @@ class HelpDiscDBDialog:
     def suggest(self):
         r = self.current("improve")
         if r:
-            self.edits_dialog = EditsDialog(self.top, r, db=self.app.scan_args().db,
+            self.edits_dialog = EditsDialog(self.top, r, db=self.app.scan_args().db, app=self.app,
                                             on_change=lambda: self.load(online=False))
 
     def build_packet(self):
@@ -6458,7 +6086,7 @@ class HelpDiscDBDialog:
         self.status.config(text=_("Looking for the disc…"))
 
         def find():
-            drive = next((d for d in optical_drives() if di.same_disc(d, r["hash"])), None)
+            drive = next((d for d in self.app.list_drives() if self.app.same_disc(d, r["hash"])), None)
             self.app.post(lambda: self.disc_found(r, drive))
         threading.Thread(target=find, daemon=True).start()
 
@@ -6476,7 +6104,7 @@ class HelpDiscDBDialog:
             if not folder:
                 self.status.config(text=_("Put the disc in the drive, then Submit again."))
                 return
-            if not di.same_disc(folder, r["hash"]):
+            if not self.app.same_disc(folder, r["hash"]):
                 self.status.config(text=_("That folder isn't this disc: pick its backup, the folder holding {folder}.", folder="BDMV" if r.get("format") == "Blu-ray" else "VIDEO_TS"))
                 return
             root = os.path.normpath(folder)
@@ -6484,24 +6112,22 @@ class HelpDiscDBDialog:
 
     def packet_work(self, r, root=None):
         h = r["hash"]
-        stored = di.makemkv_log_store(h)      # (the lab's reading of every title: each disc on the Ready list has one)
         args = self.app.scan_args()
         out = os.path.join(os.path.dirname(args.db), "packets", "thediscdb_%s" % h[:8])
         self.packet_btn.config(state="disabled")
         self.status.config(text=_("Writing the log…"))
 
         def work():
-            try:
-                with open(stored, encoding="utf-8", errors="replace") as fh:
-                    log_text = fh.read()
-                con = di.library_open(args.db)
-                pk = di.build_packet(con, h, log_text, out, root=root, find_edition=True)
-                con.close()
-                self.app.post(lambda: self.packet_done(r, out, pk, None))
-            except (Exception, SystemExit) as exc:
-                di.logger.exception(i18n.log("packet for {disc}", disc=h[:8]))
-                msg = str(exc)           # (exc is gone once the except ends)
+            # (asked of serve: packet, from MakeMKV's saved reading; root: the disc, or its backup, for its files)
+            req = self.app.engine.run(["packet"] + self.app.engine_words() + ["--packet-dir", out, h] +
+                                      ([root] if root else []))
+            if req.error:
+                di.logger.warning(i18n.log("packet for {disc}: {error}", disc=h[:8], error=req.error["message"]))
+                msg = req.error["message"]
                 self.app.post(lambda: self.packet_done(r, out, None, msg))
+                return
+            pk = req.result
+            self.app.post(lambda: self.packet_done(r, out, pk, None))
         threading.Thread(target=work, daemon=True).start()
 
     def packet_done(self, r, out, pk, err):
@@ -6927,12 +6553,11 @@ class SettingsDialog:
             var.trace_add("write", lambda *a: self.save())
 
     def refresh_status(self):
-        args = self.app.scan_args()
-        d = di.discdb_index_info(args.discdb_dir or di.default_discdb_dir())
+        info = self.app.data_info()
+        d = info.get("discdb")
         self.status["discdb"].config(text=_("{count} discs · built {date}", count=human_count(_n(d.get("discs"))), date=d.get("built", "")[:10])
                                      if d else _("not downloaded yet"))
-        i = di.imdb_index_info(args.imdb_dir)
-        c = di.imdb_credits_info(args.imdb_dir)
+        i, c = info.get("imdb"), info.get("credits")
         if i:
             people = _("{count} people", count=human_count(c["people"])) if c else _("no credits yet")
             text = _("{count} titles · {people} · built {date}", count=human_count(i["titles"]), people=people, date=i["built"])
@@ -6944,20 +6569,13 @@ class SettingsDialog:
         """Settings as they stand in this window (a path typed in, not yet saved, counts)."""
         return dict(self.app.settings, **{k: v.get() for k, v in self.paths.items()})
 
-    def missing_tools(self):
-        return [t["key"] for t in tools.LISTED if not tools.find(t["key"], self.tool_settings())]
+    def found_tools(self):
+        """Where each program is, as serve finds it with the paths in this window (app.find_tools)."""
+        return self.app.find_tools(self.tool_settings(), keys=[t["key"] for t in tools.LISTED])
 
-    def chosen_tool(self, k):
-        """A copy of a program chosen with Find…: (its path, whether it's there), or None."""
-        p = self.paths[k].get().strip()
-        if not p:
-            return None
-        if k == "vlc":
-            from . import menus
-            ok = menus.find_vlc(p) == p
-        else:
-            ok = os.path.isfile(p) and (k == "makemkv" or tools.runs(k, p))
-        return p, ok
+    def missing_tools(self, found=None):
+        found = found or self.found_tools()
+        return [t["key"] for t in tools.LISTED if not found[t["key"]]["path"]]
 
     def pick_tool(self, k):
         """Find…: a copy of your own, used instead of the one found (VLC: its folder)."""
@@ -6998,11 +6616,13 @@ class SettingsDialog:
             return
         winget = tools.winget()
         missing = []
+        every = self.found_tools()
         for t in tools.LISTED:
             k = t["key"]
             note, btn, pick, auto = self.tool_rows[k]
-            chosen = self.chosen_tool(k)
-            found = tools.find(k, self.tool_settings())
+            got = every[k]
+            chosen = (got["chosen"], got["chosen_ok"]) if got["chosen"] else None
+            found = got["path"]
             pick.config(state="disabled" if self.installing else "normal")
             if chosen:
                 auto.pack(side="left", padx=(4, 0), after=pick)
@@ -7023,7 +6643,7 @@ class SettingsDialog:
             else:
                 missing.append(k)
                 why = self.failed.get(k)
-                broken = tools.found_broken(k) if k in ("ffmpeg", "tesseract") else None
+                broken = got["broken"]
                 if why:
                     text = _("Not installed: {why}.", why=why[:1].upper() + why[1:])
                 elif broken:
@@ -7086,7 +6706,8 @@ class SettingsDialog:
             alive = bool(self.top.winfo_exists())
         except tk.TclError:
             alive = False
-        found = tools.find(k, self.app.settings)
+        self.app.forget_tools()
+        found = self.app.find_tools(keys=(k,))[k]["path"]
         di.logger.info("%s %s", tools.BY_KEY[k]["name"], ("installed: %s" % found) if ok and found else ("not installed (%s)" % last))
         if not alive:                     # (the window closed meanwhile: what's left isn't installed)
             self.installing, self.queue = None, []
@@ -7107,9 +6728,9 @@ class SettingsDialog:
 
         def work():
             try:
-                di.tmdb_get(key, "/configuration")
-                msg = _("Key works.")
-            except Exception as exc:
+                got = self.app.ask("key-test", "tmdb", "--tmdb-key", key)
+                msg = _("Key works.") if got["ok"] else _("That key didn't work: {error}", error=got["error"])
+            except EngineError as exc:
                 msg = _("That key didn't work: {error}", error=exc)
             self.app.post(lambda: self.top.winfo_exists() and self.key_note.config(text=msg))
         threading.Thread(target=work, daemon=True).start()
@@ -7123,9 +6744,10 @@ class SettingsDialog:
 
         def work():
             try:
-                text, model = di.gemini_ask(key, "Reply with the single word OK.")
-                msg = _("Key works ({model}).", model=model)
-            except Exception as exc:
+                got = self.app.ask("key-test", "gemini", "--gemini-key", key, timeout=60)
+                msg = (_("Key works ({model}).", model=got["model"]) if got["ok"] else
+                       _("That key didn't work: {error}", error=got["error"]))
+            except EngineError as exc:
                 msg = _("That key didn't work: {error}", error=exc)
             self.app.post(lambda: self.top.winfo_exists() and self.gkey_note.config(text=msg))
         threading.Thread(target=work, daemon=True).start()
@@ -7161,6 +6783,7 @@ class SettingsDialog:
         for k, var in self.paths.items():
             st[k] = var.get().strip()
         tools.choose(st)
+        self.app.forget_tools()
         st["menu_detect"] = bool(self.detect.get())
         st["bluray_menus"] = bool(self.bluray_menus.get())
         st["episode_order"] = self.order.get()

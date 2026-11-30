@@ -10,7 +10,7 @@ import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODULES = ("app", "core", "scan", "menus", "bdmenus", "bdcrawl", "bdhdmv", "dvdvm", "makemkv", "theme", "tools", "i18n")
+MODULES = ("app", "core", "scan", "jobs", "plan", "ripping", "serve", "client", "cases", "services", "drives", "menus", "bdmenus", "bdcrawl", "bdhdmv", "dvdvm", "makemkv", "theme", "tools", "i18n")
 
 
 def _modules():
