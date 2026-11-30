@@ -2170,16 +2170,22 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
     class FakeMakeMKV:                        # 'makemkvcon -r info': one 1:45:56 title
         def __init__(self, cmd, **kw):
             runs.append(cmd)
+            self.stdout = self.lines()
 
-        def communicate(self, timeout=None):
+        def lines(self):                      # (its messages, once the lab's let go)
             release.wait(5)
-            return ('CINFO:2,0,"FATHER_OF_THE_BRIDE_2"\nTINFO:0,9,0,"1:45:56"\nTINFO:0,24,0,"1"\n', None)
+            yield from ['CINFO:2,0,"FATHER_OF_THE_BRIDE_2"\n', 'TINFO:0,9,0,"1:45:56"\n', 'TINFO:0,24,0,"1"\n']
 
         def poll(self):
             return None
 
+        def wait(self, timeout=None):
+            return 0
+
         def terminate(self):
             release.set()
+
+        kill = terminate
     monkeypatch.setattr(dd_app.subprocess, "Popen", FakeMakeMKV)
 
     def settle(job):

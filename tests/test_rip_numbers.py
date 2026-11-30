@@ -39,11 +39,17 @@ class Reading:
     """MakeMKV's reading of a disc (makemkv.Rip.read_titles' Popen), its text from the fake's run."""
 
     def __init__(self, text):
+        import io
         self.text, self.returncode = text, None
+        self.stdout = io.StringIO(text)
 
     def communicate(self, timeout=None):
         self.returncode = 0
         return self.text, None
+
+    def wait(self, timeout=None):
+        self.returncode = 0
+        return 0
 
     def terminate(self):
         self.returncode = 1
@@ -267,3 +273,69 @@ def test_added_titles_of_a_dvd_keep_their_order():
 
 def test_added_titles_of_text_without_them():
     assert mk.makemkv_added("") == [] and mk.makemkv_added('MSG:5011,0,0,"Done","Done"\n') == []
+
+
+def test_a_reading_called_off_is_called_off_not_a_failure(tmp_path, monkeypatch):
+    # The Iron Giant: MakeMKV's reading, stopped for Detect titles, ends with no titles; that's the job called off,
+    # not "MakeMKV found no titles" with a traceback in errors.log
+    from disc_detective import jobs, ripping
+    job = jobs.Job("makemkv", lambda j: ripping.makemkv_read(str(tmp_path), "makemkvcon", j))
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: Reading(""))
+    job.stop.set()
+    job.run()
+    assert job.error["code"] == "cancelled"
+    # not called off: no titles is a failure, said as one
+    job = jobs.Job("makemkv", lambda j: ripping.makemkv_read(str(tmp_path), "makemkvcon", j))
+    job.run()
+    assert job.error["code"] == "failed" and "found no titles" in job.error["message"]
+
+
+ADDED = ('MSG:3028,0,3,"Title #1 was added (43 cell(s), 1:29:32)","Title #%1 was added (%2 cell(s), %3)",'
+         '"1","43","1:29:32"\n')
+BAD = ("MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR' occurred while reading "
+       "'/VIDEO_TS/VTS_03_1.VOB' at offset '20193280'\",\"Error '%1' occurred while reading '%2' at offset '%3'\"\n")
+
+
+class Endless:
+    """makemkvcon reading a disc it never finishes: its first lines, then `then` for ever, until it's killed."""
+
+    def __init__(self, first, then):
+        self.killed, self.returncode = False, None
+        test = self
+
+        def lines():
+            yield from first
+            while not test.killed:
+                yield then
+        self.stdout = lines()
+
+    def kill(self):
+        self.killed, self.returncode = True, -9
+
+    terminate = kill
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_a_damaged_spot_is_logged_and_the_reading_given_up_when_it_never_recovers(monkeypatch, caplog):
+    # The Iron Giant: every title listed in a minute, then the same unreadable spot retried for 15 minutes and
+    # more. Said once as it's met; given up after STALL_LIMIT seconds of nothing else, saying where and why
+    clock = iter(range(0, 10 ** 6, 20))
+    monkeypatch.setattr(mk.time, "time", lambda: next(clock))
+    procs = []
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: procs.append(Endless([ADDED], BAD)) or procs[-1])
+    with caplog.at_level("WARNING"), pytest.raises(SystemExit, match="couldn't read /VIDEO_TS/VTS_03_1.VOB at 19 MB"):
+        mk.Rip("makemkvcon").read_titles("dev:E:")
+    assert procs[0].killed
+    said = [r.getMessage() for r in caplog.records if "can't read part of the disc" in r.getMessage()]
+    assert len(said) == 1 and "VTS_03_1.VOB at 19 MB" in said[0]
+    assert mk.read_error(ADDED) is None and mk.read_error(BAD) == ("/VIDEO_TS/VTS_03_1.VOB", 20193280)
+
+
+def test_a_reading_that_never_ends_says_so(monkeypatch):
+    clock = iter(range(0, 10 ** 6, 30))
+    monkeypatch.setattr(mk.time, "time", lambda: next(clock))
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: Endless([], ADDED))
+    with pytest.raises(SystemExit, match=r"no reading of the disc \(dev:E:\) in 15 minutes"):
+        mk.Rip("makemkvcon").read_titles("dev:E:")
