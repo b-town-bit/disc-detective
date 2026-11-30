@@ -5715,6 +5715,7 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
                     pass
     c.pool.shutdown(wait=False)
     c.more.shutdown(wait=False)
+    draw_highlights(drive, pages, result, out_dir, log)
     if _rapid:
         read_again(result, out_dir, log)
     for b, seconds in menu_only(result, structure):
@@ -5742,6 +5743,89 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
         out["found"]["reader"] = "rapidocr"
     out["anchored"] = [[t, k] for t, k in sorted((anchored or {}).items(), key=lambda kv: str(kv[0]))]
     return finish_crawl(out, out_dir)
+
+
+def draw_highlights(drive, pages, result, out_dir, log=print):
+    """Each pictured page's buttons drawn lit, as a player lights them (dvdspu), for its picture: the page's
+    subpicture read from the disc's menu file once VLC's let go of it, the pages in the order they're on the
+    disc (one reader: few seeks), from plain packs only; a page whose subpicture is scrambled (Spider-Man's)
+    goes without, as before. Each button's lit picture saved beside the page's (page_..._lit<n>.png, the
+    button's "highlight"); not for a button pictured selected already (its "picture")."""
+    from . import dvdspu
+    vt = os.path.join(drive, "VIDEO_TS") if os.path.isdir(os.path.join(drive, "VIDEO_TS")) else drive
+    try:
+        names = {f.upper(): os.path.join(vt, f) for f in os.listdir(vt)}
+    except OSError:
+        return
+    todo = []
+    for page in result:
+        if not page.get("image") or "domain" not in page:
+            continue
+        st = (page["domain"], page["page"], page["program"])
+        p = pages.get(st[:2])
+        if not p or not p.get("cells") or not p.get("palette"):
+            continue
+        starts = [c for c in p.get("program_cells") or [1] if 1 <= c <= len(p["cells"])] or [1]
+        k = st[2] - 1
+        if not 0 <= k < len(starts):
+            continue
+        cells = p["cells"][starts[k] - 1:(starts[k + 1] - 1 if k + 1 < len(starts) else None)]
+        if cells:
+            todo.append((str(st[0]), cells[0]["first"], cells[-1]["last"], st, page, p))
+    if not todo:
+        return
+    files, pal, drawn, scrambled, buttons_lit = {}, {}, 0, 0, 0
+    try:
+        for dom, first, last, st, page, p in sorted(todo, key=lambda t: (t[0], t[1])):
+            base = "VIDEO_TS" if st[0] == "vmgm" else "VTS_%02d_0" % st[0]
+            if base not in files:
+                vob, ifo = names.get(base + ".VOB"), names.get(base + ".IFO")
+                files[base] = open(vob, "rb") if vob else None
+                try:
+                    with open(ifo, "rb") as fh:
+                        pal[base] = _pal_menus(fh.read())
+                except (OSError, TypeError):
+                    pal[base] = False
+            fh = files[base]
+            if fh is None:
+                continue
+            try:
+                unit, pci = dvdspu.read_unit(fh, first, last)
+            except dvdspu.Scrambled:
+                scrambled += 1
+                continue
+            except OSError as e:
+                log("  " + i18n.log("page {page} of {where}: its highlights couldn't be read ({error})",
+                                    page=st[1], where=_domain_name(st[0]), error=e))
+                continue
+            sub = dvdspu.decode(unit)
+            if not sub or not pci:
+                continue
+            raw = {b["n"]: b for b in dvdspu.buttons(pci)}
+            lit_here = 0
+            for e in page["buttons"]:
+                if e.get("picture") or e["n"] not in raw:
+                    continue
+                img = dvdspu.lit(sub, raw[e["n"]], p["palette"], pal[base])
+                if img is not None:
+                    name = "page_%s_%d_%d_lit%d.png" % (st + (e["n"],))
+                    img.save(os.path.join(out_dir, name))
+                    e["highlight"] = name
+                    lit_here += 1
+            if lit_here:
+                drawn += 1
+                buttons_lit += lit_here
+    finally:
+        for fh in files.values():
+            if fh:
+                fh.close()
+    log("  " + i18n.log("highlights drawn from the disc's subpictures: {buttons} buttons on {drawn} of {pages} "
+                        "pages", buttons=buttons_lit, drawn=drawn, pages=len(todo))
+        + ((" " + i18n.log("({n} scrambled: left as they are)", n=scrambled)) if scrambled else ""))
+
+
+def _domain_name(d):
+    return i18n.log("the disc's first menus") if d == "vmgm" else i18n.log("title set {vts}", vts=d)
 
 
 def finish_crawl(out, out_dir):
@@ -6850,6 +6934,7 @@ def title_pictures(out, out_dir, anchored=None):
             shown = {"image": os.path.join(out_dir, b.get("picture") or p["image"]), "rect": list(b["rect"]),
                      "text": b.get("text") or "", "_rects": [x["rect"] for x in p["buttons"]],
                      "_words": b.get("words"), "lit": bool(b.get("picture")),
+                     **({"highlight": os.path.join(out_dir, b["highlight"])} if b.get("highlight") else {}),
                      **({"page_from": came} if came else {}), **({"page_trail": trail} if trail else {}),
                      **({"description": b["description"]} if b.get("description") else {}),
                      **({"shape": [list(p) for p in b["shape"]]} if b.get("shape") else {})}
@@ -6879,6 +6964,8 @@ def title_pictures(out, out_dir, anchored=None):
                                                "rect": list(b["rect"]), "text": b.get("text") or "",
                                                "_rects": [x["rect"] for x in p["buttons"]], "_words": b.get("words"),
                                                "lit": bool(b.get("picture")), "page_from": way[-1], "page_trail": way,
+                                               **({"highlight": os.path.join(out_dir, b["highlight"])}
+                                                  if b.get("highlight") else {}),
                                                **({"shape": [list(q) for q in b["shape"]]} if b.get("shape") else {}),
                                                **({"pressed": pressed_first(p, b, o.get("by"))}
                                                   if pressed_first(p, b, o.get("by")) else {})})
@@ -7346,12 +7433,16 @@ def tv_pictures(tv, out_dir, pictures=None, pages=None):
             st = tuple(r["page"]) if r.get("page") else None
             came = page_from(states, st) if st in states else ""
             trail = page_trail(states, st) if st in states else []
+            # (its button drawn lit, the crawl's draw_highlights: the page's button where the reading is)
+            lit_by = next((x["highlight"] for x in (states.get(st) or {}).get("buttons") or []
+                           if x.get("highlight") and list(x["rect"]) == list(r["rect"])), None)
             # (its outline round its description's lines too: part of its title there)
             out[r["title"]] = {"image": os.path.join(out_dir, r["image"]),
                                "rect": outline(r.get("words"), r.get("description_words") if r.get("words") else None) or list(r["rect"]),
                                "button": list(r["rect"]), "text": r.get("on_button", r.get("read") or r["text"]),
                                "alone": bool(r.get("alone")),       # (what was read, as a film's: put right, "read")
                                "lit": bool(r.get("lit")),              # (the page drawn with its button selected)
+                               **({"highlight": os.path.join(out_dir, lit_by)} if lit_by and not r.get("lit") else {}),
                                **({"page_from": came} if came else {}), **({"page_trail": trail} if trail else {}),
                                **({"description": r["description"]} if r.get("description") else {}),
                                **({"shape": [list(p) for p in r["shape"]]} if r.get("shape") else {})}

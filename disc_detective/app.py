@@ -4742,6 +4742,13 @@ class MenuPicture:
         shot = menus.photo_of(pic["image"])
         with Image.open(shot if os.path.isfile(shot) else pic["image"]) as im:
             im = im.convert("RGB")
+        # (its button lit, as a player lights it: drawn from the disc's subpicture where it could be read)
+        if pic.get("highlight") and os.path.isfile(pic["highlight"]):
+            try:
+                with Image.open(pic["highlight"]) as hl:
+                    im = Image.alpha_composite(im.convert("RGBA"), hl.convert("RGBA").resize(im.size)).convert("RGB")
+            except (OSError, ValueError):
+                pass
         sx, sy = im.width / self.FRAME[0], im.height / self.FRAME[1]
         # a spotlight: the rest of the menu a touch darker and paler, the button's area (and its
         # words) as they are, so the eye finds them

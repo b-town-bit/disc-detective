@@ -2506,6 +2506,38 @@ def test_a_menu_picture_shows_the_words_read_on_demand(tmp_path):
         root.destroy()
 
 
+def test_a_menu_picture_shows_its_button_lit_as_the_disc_draws_it(tmp_path):
+    """The Iron Giant's Deleted Scenes: the crawl drew each button lit from the disc's subpicture (a glow over its
+    icon); the picture shows the title's button that way, the rest as it was. A highlight file gone: as before."""
+    from PIL import Image
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        path, glow = str(tmp_path / "page.png"), str(tmp_path / "page_lit3.png")
+        Image.new("RGB", (720, 480), (40, 60, 90)).save(path)
+        hl = Image.new("RGBA", (720, 480), (0, 0, 0, 0))
+        hl.paste((120, 140, 150, 255), (150, 210, 180, 250))
+        hl.save(glow)
+        v = dd_app.MenuPicture(root)
+        pic = {"image": path, "rect": [190, 215, 280, 245], "button": [144, 207, 279, 255], "text": "Campfire"}
+        v.show("Title 17", pic)
+        root.update()
+        k = v.photos[0].width() / 720
+        icon = (round(165 * k), round(230 * k))
+        before = v.photos[0].get(*icon)
+        v.show("Title 17", dict(pic, highlight=glow))
+        root.update()
+        assert v.photos[0].get(*icon) != before and v.photos[0].get(*icon)[0] > before[0]
+        v.show("Title 17", dict(pic, highlight=str(tmp_path / "gone.png")))
+        root.update()
+        assert v.photos[0].get(*icon) == before
+    finally:
+        root.destroy()
+
+
 def test_a_menu_pictures_description_has_its_own_wrapped_line(tmp_path):
     """A title's description, read under its name (Order of the Phoenix's run long), shown on a line of its own under
     the name, wrapped, never on the name's line running off the window; none, no such line."""
