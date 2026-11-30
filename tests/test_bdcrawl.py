@@ -831,10 +831,9 @@ def test_a_blu_rays_crawl_in_a_scan_feeds_the_search(monkeypatch):
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "tv", "status": "unidentified",
            "candidates": []}
     got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
-    assert settled == [raw] and got["settled"] and got["staked_out"] and a.stakeouts["AB"] is raw
-    # the switch off: the scan as it was
+    assert settled == [raw] and got["settled"] and got["staked_out"] and got["menu_raw"] is raw
+    # the switch off: the scan as it was (no state handed in: nothing staked out before)
     a.options.detect_formats = ("DVD",)       # (as settings_cli puts a Blu-ray's switch off)
-    a.stakeouts.clear()
     settled[:] = []
     a.stakeout = lambda rep, vlc: pytest.fail("no crawl with the switch off")
     got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
@@ -923,7 +922,7 @@ def test_a_scan_goes_on_after_an_unsupported_menu_style(monkeypatch, caplog):
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie", "status": "unidentified", "candidates": []}
     with caplog.at_level("INFO", logger=core.logger.name):
         got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
-    assert got["path"] == "E:\\" and "menu_raw" not in got and "AB" not in a.stakeouts
+    assert got["path"] == "E:\\" and "menu_raw" not in got
     assert "no menu answered" not in caplog.text
     assert told == ["unsupported"]
 

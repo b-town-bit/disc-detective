@@ -55,10 +55,15 @@ class Rip:
             self.proc.terminate()
 
     def read_titles(self, source):
-        """MakeMKV's reading of the disc, as it stands (its robot-mode text)."""
-        info = subprocess.run([self.exe, *MAKEMKV_SWITCHES, "info", source], capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=900,
-                              creationflags=NO_WINDOW).stdout
+        """MakeMKV's reading of the disc, as it stands (its robot-mode text). stop() ends it."""
+        self.proc = subprocess.Popen([self.exe, *MAKEMKV_SWITCHES, "info", source], stdout=subprocess.PIPE,
+                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                                     creationflags=NO_WINDOW)
+        try:
+            info = self.proc.communicate(timeout=900)[0]
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            info = self.proc.communicate()[0]
         if not parse_makemkv_log(info)["titles"]:
             raise RuntimeError("MakeMKV found no titles on %s" % source)
         return info

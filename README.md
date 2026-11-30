@@ -101,18 +101,32 @@ updates with `git pull`, or `pip install --upgrade "git+https://github.com/b-tow
 rip with MakeMKV as usual). The ▾ menus hold the rest: other drives or folders,
 Settings, which titles to rip, where to put them.
 
-**The command line:**
+**The command line:** the app is a front end to the same commands, so anything it
+does can be done here too.
 
 ```
 disc-detective D:\                     investigate a disc (or a folder backup)
 disc-detective D:\ --json              the full report as JSON
+disc-detective identify D:\ --save s.json   one step of a scan; the next one picks up
+disc-detective detect D:\ --state s.json    from its report (menus, detect, credits)
+disc-detective rip D:\ --to D:\Plex   rip the feature (or the episodes), named for Plex
+disc-detective case 3EBA9FFF           what your case files hold for a disc
+disc-detective answer 3EBA9FFF "Psych S1 D2"     confirm a disc; instant next time
+disc-detective label 3EBA9FFF "Title 3" --type DeletedScene --name "Alternate ending"
+disc-detective discdb-lists            your discs TheDiscDB doesn't have, and those to label better
+disc-detective packet 3EBA9FFF         help submit a disc to TheDiscDB
+disc-detective data-update             refresh IMDb and TheDiscDB data now
 disc-detective --list                  every disc you've scanned
-disc-detective --set-truth 3EBA9FFF "Psych S1 D2"     confirm a disc; instant next time
-disc-detective --to-submit            list your discs TheDiscDB doesn't have yet
-disc-detective --to-improve           list discs TheDiscDB has, with titles worth labelling
-disc-detective --packet 3EBA9FFF --makemkv-log disc02.txt   help submit a disc to TheDiscDB
-disc-detective --update-data           refresh IMDb and TheDiscDB data now
 ```
+
+`disc-detective --help` lists every command and option. The older forms
+(`--set-truth`, `--packet`, `--to-submit`, `--to-improve`, `--update-data`) still work.
+Exit codes: 0 done, 1 failed, 2 a request it can't take, 3 the disc was removed,
+4 the drive is busy, 5 a rip that saved only some titles, 6 another disc, 7 a disc your case files don't have,
+130 called off.
+
+**Writing another front end:** `disc-detective serve` takes the same commands as JSON
+lines and sends their progress back; [docs/API.md](docs/API.md) describes it.
 
 Your library, the downloaded data, cached pictures and settings live in
 `~/.disc_detective` (set `DISC_DETECTIVE_HOME` to move it).

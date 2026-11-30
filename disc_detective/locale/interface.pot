@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-29 09:20-0600\n"
+"POT-Creation-Date: 2026-11-29 20:10-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -562,6 +562,10 @@ msgid "Enter it myself…"
 msgstr ""
 
 #: disc_detective/app.py
+msgid "the program didn't answer"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "Copy picture"
 msgstr ""
 
@@ -854,17 +858,12 @@ msgid "Waiting for the lab to finish examining the disc…"
 msgstr ""
 
 #: disc_detective/app.py
-msgid "Setting up a sting…"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "The sting fell through: {error}"
-msgstr ""
-
-#: disc_detective/app.py
 #, python-brace-format
 msgid "Bagging the evidence, {number} of {total}: {file}"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Setting up a sting…"
 msgstr ""
 
 #: disc_detective/app.py
@@ -872,6 +871,11 @@ msgid "The lab's numbering changed: examining the disc again…"
 msgstr ""
 
 #: disc_detective/app.py
+#, python-brace-format
+msgid "The sting fell through: {error}"
+msgstr ""
+
+#: disc_detective/app.py disc_detective/core.py
 #, python-brace-format
 msgid "MakeMKV says: {problem}"
 msgstr ""
@@ -1427,6 +1431,13 @@ msgstr ""
 #: disc_detective/app.py
 #, python-brace-format
 msgid "{name} isn't on the disc in the drive"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid ""
+"Some labels couldn't be saved:\n"
+"{titles}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -2100,6 +2111,11 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Not submitted"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "Couldn't keep it: {exc}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -2793,6 +2809,46 @@ msgid ""
 "{error}: {detail}\n"
 "\n"
 "Details are in errors.log (Open logs folder, at the bottom of the window)."
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "{path} isn't a DVD or Blu-ray"
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "{word} isn't a disc: give its drive, its folder or its fingerprint"
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "{prefix} matches {n} disc in your case files"
+msgid_plural "{prefix} matches {n} discs in your case files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: disc_detective/cases.py disc_detective/services.py
+#, python-brace-format
+msgid "{disc} isn't in your case files: scan it first"
+msgstr ""
+
+#: disc_detective/cases.py
+msgid "answer takes the answer (\"Title (Year)\") or --forget"
+msgstr ""
+
+#: disc_detective/cases.py
+msgid "label takes one title: label DISC \"Title 3\" --type Extra --name ..."
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "{disc}: not in your case files"
+msgstr ""
+
+#: disc_detective/cases.py
+#, python-brace-format
+msgid "your answer: {truth}"
 msgstr ""
 
 #: disc_detective/core.py
@@ -3809,6 +3865,27 @@ msgid ""
 msgstr ""
 
 #: disc_detective/core.py
+msgid ""
+"commands (disc-detective COMMAND ..., docs/API.md has each one's answer):"
+"\n"
+"  a disc's steps   scan DISC (the default), identify, menus, detect, "
+"credits; makemkv DISC; rip DISC --to DIR\n"
+"  case files       case DISC, answer DISC \"Title (Year)\" | --forget, "
+"label DISC TITLE --type T --name N | --clear\n"
+"  the data         data-info, data-update, data-refresh, film-credits "
+"IMDB_ID, find TEXT, posters IMDB_ID...,\n"
+"                   episode SERIES SEASON EPISODE\n"
+"  TheDiscDB        discdb-lists, tmdb-id DISC, packet DISC, packet-labels"
+" DISC, suggested DISC TITLE\n"
+"  the drives       drives [--probe] [--models], disc-check PATH HASH, "
+"reading DISC\n"
+"  the program      version [--check], tools, key-test tmdb|gemini, ask-ai"
+" IMAGE\n"
+"  front ends       serve: these commands as JSON lines on stdin, their "
+"events on stdout"
+msgstr ""
+
+#: disc_detective/core.py
 msgid "disc root(s) or full-disc backup folder(s)"
 msgstr ""
 
@@ -4017,6 +4094,123 @@ msgid "VLC's folder (default: where it's installed)"
 msgstr ""
 
 #: disc_detective/core.py
+msgid "FFmpeg's program, used instead of the one found (empty: the one found)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "Tesseract's program, used instead of the one found (empty: the one found)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"an earlier step's report (from --save): this disc's, its steps aren't run"
+" again and its guesses and stakeout are built on; another disc's isn't "
+"used"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "write this step's report here, for a later step's --state"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "rip: the folder the files go in, as Plex has them"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"rip: just these titles, comma-separated (00034.mpls, Title 3); default: "
+"the feature or the episodes"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "rip: the extras too"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "MakeMKV's command-line tool (default: where it's installed)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"scan: read the disc's menus again for its name, even when it's named "
+"(Detect titles found several films)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"detect: don't scan again when the titles settle the show or find several "
+"films; the report says what's next (follow_up)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"serve: send the log's lines to the client as note events, instead of the "
+"log files"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"keep the menus' pictures here, for a later step to read (default: a "
+"folder gone when the command ends)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "answer: forget your answer for the disc"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"label: the title's type, TheDiscDB's word (MainMovie, Episode, Extra, "
+"DeletedScene, Trailer...)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "label: the title's name"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "label: an episode's season"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "label: an episode's number (or numbers: 1-2)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "label: remove your label for the title"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "data-update: which data, comma-separated: imdb, discdb (default both)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "data-update: download it again even if it's current"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "drives: ask each drive whether it has a disc and what it's called"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "drives: each drive's make and model"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "version: ask GitHub for a newer one first"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "no such data: {kinds} (imdb, discdb)"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{path} isn't a disc's report (from --save)"
+msgstr ""
+
+#: disc_detective/core.py
 #, python-brace-format
 msgid "no such step: {steps} (the steps: {known})"
 msgstr ""
@@ -4024,6 +4218,19 @@ msgstr ""
 #: disc_detective/core.py
 #, python-brace-format
 msgid "no such format: {formats} (dvd, bluray)"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{command} needs a disc: disc-detective {command} E:"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "--state and --save are for one disc at a time"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "rip needs a folder for the files: --to DIR"
 msgstr ""
 
 #: disc_detective/core.py
@@ -4036,12 +4243,50 @@ msgstr ""
 msgid "Details are in {path}"
 msgstr ""
 
-#: disc_detective/core.py disc_detective/jobs.py
+#: disc_detective/core.py
+msgid ""
+"MakeMKV's command-line tool (makemkvcon) wasn't found: install MakeMKV, "
+"or give it (--makemkvcon)"
+msgstr ""
+
+#: disc_detective/core.py disc_detective/jobs.py disc_detective/serve.py
 msgid "called off"
 msgstr ""
 
 #: disc_detective/core.py
-msgid "calling the scan off (Ctrl+C again to leave at once)..."
+msgid "calling it off (Ctrl+C again to leave at once)..."
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{ripped} of {n} title ripped"
+msgid_plural "{ripped} of {n} titles ripped"
+msgstr[0] ""
+msgstr[1] ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "not ripped: {title} (MakeMKV doesn't list it)"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "not ripped: {title} ({why})"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{title} reads {n} second short: compare it"
+msgid_plural "{title} reads {n} seconds short: compare it"
+msgstr[0] ""
+msgstr[1] ""
+
+#: disc_detective/core.py
+msgid "setting up our own playlists for titles MakeMKV doesn't list"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "MakeMKV numbers the titles differently now: reading the disc again"
 msgstr ""
 
 #: disc_detective/core.py
@@ -4049,13 +4294,54 @@ msgid "Detect titles couldn't read this disc's menus (the log has why)"
 msgstr ""
 
 #: disc_detective/core.py
+msgid ""
+"Detect titles needs VLC for a DVD's menus: install it, or give its folder"
+" (--vlc)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "Detect titles needs MakeMKV to open a Blu-ray: install it"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "Detect titles needs RapidOCR, which isn't working here (the log has why)"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "no menu answered on this disc"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "the state handed in is another disc's: not used"
+msgstr ""
+
+#: disc_detective/core.py
 #, python-brace-format
-msgid "the scan stopped: {error}"
+msgid "it stopped: {error}"
 msgstr ""
 
 #: disc_detective/core.py
 #, python-brace-format
 msgid "{what}: {result}"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{disc}: your answer is {truth}"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{disc}: your answer forgotten"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{disc} {title}: labelled {label}"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "(none)"
 msgstr ""
 
 #: disc_detective/core.py
@@ -4113,6 +4399,38 @@ msgstr ""
 #: disc_detective/jobs.py
 #, python-brace-format
 msgid "{drive} is being read by another Disc Detective"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "the disc in {drive} isn't the one this report is of"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "no saved MakeMKV reading of {disc}: scan it with MakeMKV installed"
+msgstr ""
+
+#: disc_detective/services.py
+msgid "key-test takes tmdb or gemini"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "key-test {which} needs its key (--{which}-key)"
+msgstr ""
+
+#: disc_detective/services.py
+msgid "ask-ai needs the disc's report (--state)"
+msgstr ""
+
+#: disc_detective/services.py
+msgid "ask-ai needs a Gemini key (--gemini-key)"
+msgstr ""
+
+#: disc_detective/services.py
+#, python-brace-format
+msgid "{command} needs {n} word(s) after it: disc-detective --help"
 msgstr ""
 
 #: disc_detective/tools.py

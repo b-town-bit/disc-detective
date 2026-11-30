@@ -9,7 +9,7 @@ Each event is a plain dict, JSON-ready: {"api": API, "job": kind, "event": ..., 
   status    {"text", "tone"}: a line for the user (core.log's, core.step's story)
   notice    {"what"}: a word the user should see, its words the front end's ("unsupported")
   found     {"what", ...}: a result as it settles ("match": the disc as identify named it)
-  error     {"code", "message"}: "cancelled", "drive-busy", "disc-removed", "stopped" or "failed"
+  error     {"code", "message"}: "cancelled", "drive-busy", "other-disc", "disc-removed", "stopped" or "failed"
   done      {"result"}: the work's answer (a scan's report)
 Nothing here knows of a window; no traceback ever reaches the user (the log has it).
 """
@@ -39,6 +39,10 @@ class DriveBusy(Exception):
     """Another job is reading the drive: this process's, or another Disc Detective's."""
 
 
+class OtherDisc(Exception):
+    """The disc in the drive isn't the one the job's report is of (or there's none)."""
+
+
 def current():
     """The job running on this thread (or the only one running, for a helper thread's word), or None."""
     job = getattr(_here, "job", None)
@@ -63,9 +67,10 @@ class Job:
 
     def __init__(self, kind, work, drive=None, disc_gone=None, listeners=()):
         self.kind, self.work, self.drive = kind, work, drive
-        self.disc_gone = disc_gone or (lambda d: bool(d) and is_drive(d) and not os.path.isdir(d))
+        self.disc_gone = disc_gone or (lambda d: globals()["disc_gone"](d))
         self.listeners = list(listeners)
         self.stop = threading.Event()
+        self.stoppers = []        # (called by cancel(): what the work is waiting on, stopped -- MakeMKV)
         self.result = self.error = None
         self.t0 = None
         self.thread = None
@@ -86,6 +91,11 @@ class Job:
 
     def cancel(self):
         self.stop.set()
+        for fn in list(self.stoppers):
+            try:
+                fn()
+            except Exception:
+                di.logger.exception(i18n.log("stopping a job failed"))
 
     def check(self):
         """Called off: Cancelled."""
@@ -108,9 +118,15 @@ class Job:
         except Cancelled:
             di.logger.info(i18n.log("{job} of {drive}: called off", job=self.kind, drive=where))
             self.fail("cancelled", i18n.ui("called off"))
+        except OtherDisc as exc:
+            di.logger.info(i18n.log("{job} of {drive}: {error}", job=self.kind, drive=where, error=exc))
+            self.fail("other-disc", str(exc))
         except DriveBusy as exc:
             di.logger.info(i18n.log("{job} of {drive}: {error}", job=self.kind, drive=where, error=exc))
             self.fail("drive-busy", str(exc))
+        except di.CommandRefused as exc:  # (what it was asked can't be done: said, with its code; not a failure)
+            di.logger.info(i18n.log("{job} of {drive}: {error}", job=self.kind, drive=where, error=exc))
+            self.fail(exc.code, str(exc))
         except SystemExit as exc:
             msg = str(exc)
             gone = self.disc_gone(self.drive)
@@ -146,6 +162,11 @@ class Job:
             self.thread.join(timeout)
             return not self.thread.is_alive()
         return True
+
+
+def disc_gone(path):
+    """Whether a drive's disc has been taken out (its root not there): a folder never is."""
+    return bool(path) and is_drive(path) and not os.path.isdir(path)
 
 
 def is_drive(path):

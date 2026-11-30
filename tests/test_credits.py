@@ -843,3 +843,42 @@ def test_a_years_numerals_misread_are_voted_on():
     assert s.years == {1962: 1.0, 1967: 1.0}                                  # (MCMEXYII and MCMLXV: two as near)
     s.roman_years(frames[2:])
     assert s.years == {1966: 1.0, 1967: 1.0} and s._roman_set == {1966, 1967}  # (the earlier vote's replaced)
+
+
+def test_a_title_the_disc_wont_read_stops_its_credits_and_says_so(monkeypatch):
+    """A Blu-ray's frames read off the disc (DiscSource): a read the disc refuses (a CRC error) or gives only after
+    the drive's retries is trouble, kept for the title's warning; TROUBLE_MOST of it and the title's reading stops
+    (Unreadable), never half an hour on one bad stretch (Hitch's, 2026-11-29)."""
+    import pytest
+    from disc_detective import credits
+    src = credits.DiscSource.__new__(credits.DiscSource)
+    src.trouble, src.read_bytes, src.ffmpeg = [], 0, "ffmpeg"
+    now = [100.0]
+    monkeypatch.setattr(credits.time, "time", lambda: now[0])
+
+    class Disc:
+        def __init__(self, how):
+            self.how = how
+
+        def read_clip(self, clip, off, length):
+            if self.how == "crc":
+                raise OSError("Data error (cyclic redundancy check). (os error %d)" % min(core.DISC_READ_ERRORS))
+            if self.how == "missing":
+                raise OSError("The system cannot find the file specified. (os error 2)")
+            now[0] += credits.SLOW_READ + 5 if self.how == "slow" else 0.5
+            return b""
+    src.disc = Disc("missing")
+    assert src._decode("00038", 0, 10, 0.0, 4, 4) == b"" and src.trouble == []      # (not the disc's: no trouble)
+    src.disc = Disc("quick")
+    src._decode("00038", 0, 10, 0.0, 4, 4)
+    assert src.trouble == []
+    src.disc = Disc("crc")
+    src._decode("00038", 0, 10, 0.0, 4, 4)
+    assert src.trouble == [{"file": "00038.m2ts", "error": src.trouble[0]["error"], "slow": False}]
+    src.disc = Disc("slow")
+    with pytest.raises(credits.Unreadable):
+        src._decode("00038", 0, 10, 0.0, 4, 4)
+    assert [t["slow"] for t in src.trouble] == [False, True] and len(src.trouble) == credits.TROUBLE_MOST
+    # (what a rip reads: the title's own video, its warning by it)
+    rep = {"unreadable": [{"file": "00038.m2ts", "what": "video", "error": "slow", "titles": ["00034.mpls"]}]}
+    assert core.unreadable_titles(rep)["00034.mpls"][0]["what"] == "video"

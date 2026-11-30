@@ -9467,8 +9467,22 @@ def print_report(rep):
     p("")
 
 
+def commands_help():
+    """The commands, for --help (docs/API.md has their answers)."""
+    return ui("""commands (disc-detective COMMAND ..., docs/API.md has each one's answer):
+  a disc's steps   scan DISC (the default), identify, menus, detect, credits; makemkv DISC; rip DISC --to DIR
+  case files       case DISC, answer DISC "Title (Year)" | --forget, label DISC TITLE --type T --name N | --clear
+  the data         data-info, data-update, data-refresh, film-credits IMDB_ID, find TEXT, posters IMDB_ID...,
+                   episode SERIES SEASON EPISODE
+  TheDiscDB        discdb-lists, tmdb-id DISC, packet DISC, packet-labels DISC, suggested DISC TITLE
+  the drives       drives [--probe] [--models], disc-check PATH HASH, reading DISC
+  the program      version [--check], tools, key-test tmdb|gemini, ask-ai IMAGE
+  front ends       serve: these commands as JSON lines on stdin, their events on stdout""")
+
+
 def make_parser():
-    ap = argparse.ArgumentParser(prog="disc-detective", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="disc-detective", description=__doc__, epilog=commands_help(),
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("paths", nargs="*", help=ui("disc root(s) or full-disc backup folder(s)"))
     ap.add_argument("--db", default=default_library(),
                     help=ui("library database (default ~/.disc_detective/library.sqlite)"))
@@ -9534,7 +9548,88 @@ def make_parser():
     ap.add_argument("--every-title", action="store_true",
                     help=ui("Detect titles reads menus for copies and Play Alls too (slower: a picture for every title)"))
     ap.add_argument("--vlc", help=ui("VLC's folder (default: where it's installed)"))
+    ap.add_argument("--ffmpeg", metavar="FILE", help=ui("FFmpeg's program, used instead of the one found (empty: the "
+                                                        "one found)"))
+    ap.add_argument("--tesseract", metavar="FILE", help=ui("Tesseract's program, used instead of the one found "
+                                                           "(empty: the one found)"))
+    ap.add_argument("--state", metavar="FILE",
+                    help=ui("an earlier step's report (from --save): this disc's, its steps aren't run again and its "
+                            "guesses and stakeout are built on; another disc's isn't used"))
+    ap.add_argument("--save", metavar="FILE", help=ui("write this step's report here, for a later step's --state"))
+    ap.add_argument("--to", metavar="DIR", help=ui("rip: the folder the files go in, as Plex has them"))
+    ap.add_argument("--titles", type=lambda t: [w.strip() for w in t.split(",") if w.strip()], metavar="IDS",
+                    help=ui("rip: just these titles, comma-separated (00034.mpls, Title 3); default: the feature or "
+                            "the episodes"))
+    ap.add_argument("--extras", action="store_true", help=ui("rip: the extras too"))
+    ap.add_argument("--makemkvcon", metavar="FILE", help=ui("MakeMKV's command-line tool (default: where it's installed)"))
+    ap.add_argument("--menus-again", action="store_true",
+                    help=ui("scan: read the disc's menus again for its name, even when it's named (Detect titles "
+                            "found several films)"))
+    ap.add_argument("--no-follow-up", action="store_true",
+                    help=ui("detect: don't scan again when the titles settle the show or find several films; the "
+                            "report says what's next (follow_up)"))
+    ap.add_argument("--notes", action="store_true",
+                    help=ui("serve: send the log's lines to the client as note events, instead of the log files"))
+    ap.add_argument("--work", metavar="DIR",
+                    help=ui("keep the menus' pictures here, for a later step to read (default: a folder gone when "
+                            "the command ends)"))
+    # (your case files' commands: cases.py)
+    ap.add_argument("--forget", action="store_true", help=ui("answer: forget your answer for the disc"))
+    ap.add_argument("--type", help=ui("label: the title's type, TheDiscDB's word (MainMovie, Episode, Extra, "
+                                      "DeletedScene, Trailer...)"))
+    ap.add_argument("--name", help=ui("label: the title's name"))
+    ap.add_argument("--season", help=ui("label: an episode's season"))
+    ap.add_argument("--episode", help=ui("label: an episode's number (or numbers: 1-2)"))
+    ap.add_argument("--clear", action="store_true", help=ui("label: remove your label for the title"))
+    # (the data's, TheDiscDB's and the drives' commands: services.py)
+    ap.add_argument("--data", type=_data_kinds, metavar="KINDS",
+                    help=ui("data-update: which data, comma-separated: imdb, discdb (default both)"))
+    ap.add_argument("--force", action="store_true", help=ui("data-update: download it again even if it's current"))
+    ap.add_argument("--probe", action="store_true",
+                    help=ui("drives: ask each drive whether it has a disc and what it's called"))
+    ap.add_argument("--models", action="store_true", help=ui("drives: each drive's make and model"))
+    ap.add_argument("--check", action="store_true", help=ui("version: ask GitHub for a newer one first"))
     return ap
+
+
+def _data_kinds(text):
+    """--data: imdb, discdb."""
+    got = tuple(w.strip().lower() for w in text.split(",") if w.strip())
+    bad = [w for w in got if w not in ("imdb", "discdb")]
+    if bad:
+        raise argparse.ArgumentTypeError(ui("no such data: {kinds} (imdb, discdb)", kinds=", ".join(bad)))
+    return got
+
+
+# the commands: the first word (disc-detective detect E: ...); none, a scan
+STEP_COMMANDS = ("scan", "identify", "menus", "detect", "credits")
+CASE_COMMANDS = ("case", "answer", "label")     # (your case files', cases.py: no drive read)
+SERVICE_COMMANDS = ("data-info", "data-update", "data-refresh", "film-credits", "find", "posters", "episode",
+                    "discdb-lists", "tmdb-id", "packet", "packet-labels", "suggested", "drives", "disc-check",
+                    "reading", "version", "tools", "key-test", "ask-ai")
+# (the data's, TheDiscDB's and the drives': services.py; no drive taken for a read)
+COMMANDS = STEP_COMMANDS + ("makemkv", "rip") + CASE_COMMANDS + SERVICE_COMMANDS + ("serve",)
+DISC_COMMANDS = STEP_COMMANDS[1:] + ("makemkv", "rip") + CASE_COMMANDS      # (a disc named first, always)
+
+
+def read_state(path):
+    """A state file (--state, a --save's): the report it holds."""
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    if not isinstance(state, dict) or not state.get("content_hash"):
+        raise SystemExit(ui("{path} isn't a disc's report (from --save)", path=path))
+    state.pop("api", None)
+    return state
+
+
+def write_state(path, rep):
+    """A report kept for a later step (--save): JSON, with the API's version."""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    tmp = path + ".part"
+    with open(tmp, "w", encoding="utf-8", newline="") as fh:
+        json.dump(dict(rep, api=CLI_API), fh, indent=1, default=str)
+    os.replace(tmp, path)
 
 
 SCAN_STEPS = ("menus", "detect", "credits")     # (a scan's steps that can be left out; identifying it always runs)
@@ -9569,7 +9664,7 @@ def scan_steps(args):
 def cli_args(argv):
     """The command line's settings from its words (a front end's, the GUI's settings put as a command line: one way
     in for every client)."""
-    args = make_parser().parse_args(list(argv))
+    args = make_parser().parse_intermixed_args(list(argv))
     args.db = os.path.abspath(args.db)
     return args
 
@@ -9598,9 +9693,17 @@ def makemkv_old_log_store(h):
 def main():
     ap = make_parser()
     argv = sys.argv[1:]
-    if argv[:1] == ["scan"]:          # (disc-detective scan E: ..., the same as disc-detective E: ...)
-        argv = argv[1:]
-    args = ap.parse_args(argv)
+    command = "scan"
+    if argv[:1] and argv[0] in COMMANDS:     # (disc-detective scan E: ..., the same as disc-detective E: ...)
+        command, argv = argv[0], argv[1:]
+    args = ap.parse_intermixed_args(argv)     # (a disc's words after options too: label E: --db x "Title 3")
+    args.command = command
+    if command in DISC_COMMANDS and not args.paths:
+        ap.error(ui("{command} needs a disc: disc-detective {command} E:", command=command))
+    if (args.state or args.save) and len(args.paths) > 1:
+        ap.error(ui("--state and --save are for one disc at a time"))
+    if command == "rip" and not args.to:
+        ap.error(ui("rip needs a folder for the files: --to DIR"))
     if args.build_discdb_index:
         discdb_build_index(args.build_discdb_index, os.path.abspath(args.index_out), args.commit, log=log)
         return
@@ -9625,19 +9728,107 @@ def main():
 
 CLI_API = 1          # (the shape of --json's and --events' output: jobs.API)
 # what a scan's end says to the shell: done 0, failed 1, bad arguments 2 (argparse's)
-EXIT_CODES = {"failed": 1, "stopped": 1, "disc-removed": 3, "drive-busy": 4, "cancelled": 130}
+# 5: a rip done with some of its titles not ripped; 6: the disc isn't the report's; 7: a disc your case files don't have
+EXIT_CODES = {"failed": 1, "stopped": 1, "bad-request": 2, "disc-removed": 3, "drive-busy": 4, "partly": 5,
+              "other-disc": 6, "unknown-disc": 7, "cancelled": 130}
 
 
-def cli_scan(path, args):
-    """One disc scanned from the command line (scan.Scan, as a jobs.Job: the drive taken for it alone): its report
-    and its exit code (EXIT_CODES; 0 when done). --events: each event a JSON line on stdout, the report in the last;
-    otherwise the scan's lines on stderr, as ever. Ctrl+C calls it off (cancelled, 130); twice, it's left at once."""
+class CommandRefused(Exception):
+    """A command that can't start (its tool missing): what to tell, and its exit code's name (EXIT_CODES)."""
+
+    def __init__(self, message, code="failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def use_tools(args):
+    """The copies of FFmpeg and Tesseract a command was given (--ffmpeg, --tesseract) used from now on, in this
+    process (tools.choose): an empty one, the one found again. Neither given: as they were. tools doesn't choose
+    (it tells of copies typed in Settings, not yet saved)."""
+    if getattr(args, "command", None) == "tools":
+        return
+    ffmpeg, tesseract = getattr(args, "ffmpeg", None), getattr(args, "tesseract", None)
+    if ffmpeg is not None or tesseract is not None:
+        from . import tools
+        now = dict(tools.chosen())
+        now.update({k: v for k, v in (("ffmpeg", ffmpeg), ("tesseract", tesseract)) if v is not None})
+        tools.choose(now)
+
+
+def command_job(path, args, state=None, unlocked=None, disc_gone=None):
+    """One command on one disc as a jobs.Job, not started (args.command: a step of the scan, scan.COMMANDS;
+    makemkv; rip): the command line's and serve's alike. What it knows of an earlier step is handed in: state (a
+    report: --state's, or serve's request's), --makemkv-log (MakeMKV's reading). unlocked: a Blu-ray's unlock kept
+    across commands ({(path, fingerprint): the disc}: serve's). Its answer: a step's report (--save writes it),
+    MakeMKV's reading, or the rip's (ripping.rip). CommandRefused when it can't start."""
     from . import jobs
+    from . import menus
     from . import scan as scan_mod
+    command = getattr(args, "command", None) or "scan"
+    if command in CASE_COMMANDS:
+        from . import cases
+        return cases.job(args)
+    use_tools(args)
+    if command in SERVICE_COMMANDS:
+        from . import services
+        return services.job(args, state)
+    if state is None and getattr(args, "state", None):
+        state = read_state(args.state)
+    if getattr(args, "work", None):
+        menus.use_work_dir(args.work)
+    exe = None
+    if command in ("makemkv", "rip"):
+        exe = getattr(args, "makemkvcon", None) or find_makemkvcon()
+        if not exe:
+            raise CommandRefused(ui("MakeMKV's command-line tool (makemkvcon) wasn't found: install MakeMKV, or give "
+                                    "it (--makemkvcon)"), "no-makemkv")
+
+    def scanner(job):
+        return scan_mod.Scan(args, events=job.emit, disc_gone=job.disc_gone, stop=job.stop, unlocked=unlocked)
 
     def work(job):
-        return scan_mod.Scan(args, events=job.emit, stop=job.stop).run(path, args)
-    job = jobs.Job("scan", work, drive=path)
+        from . import ripping
+        if command == "makemkv":
+            return ripping.makemkv_read(path, exe, job, save=args.makemkv_log)
+        if command == "rip":
+            rep = state
+            if rep is None:              # (alone: the disc identified first, no step that's left out)
+                rep = scanner(job).command("identify", path, args)
+            return ripping.rip(path, rep, args.to, exe, job, extras=args.extras,
+                               selected=set(args.titles) if args.titles else None, reading_file=args.makemkv_log)
+        rep = scanner(job).command(command, path, args, state)
+        if getattr(args, "save", None):
+            write_state(args.save, rep)
+        return rep
+    return jobs.Job(command, work, drive=path, disc_gone=disc_gone)
+
+
+def job_exit_code(job):
+    """What a command's job says to the shell (EXIT_CODES; 0 when done)."""
+    if job.error:
+        return EXIT_CODES.get(job.error["code"], 1)
+    got = job.result
+    if job.kind == "rip" and got:
+        if got.get("removed"):
+            return EXIT_CODES["disc-removed"]
+        if got.get("cancelled"):
+            return EXIT_CODES["cancelled"]
+        if len(got["files"]) < got["planned"]:
+            return EXIT_CODES["partly"]
+    if job.stop.is_set():
+        return EXIT_CODES["cancelled"]
+    return 0
+
+
+def cli_command(path, args):
+    """One command on one disc from the command line (command_job, its thread watched here): its answer and its
+    exit code. --events: each event a JSON line on stdout, the answer in the last; otherwise the lines on stderr,
+    as ever. Ctrl+C calls it off (cancelled, 130); twice, it's left at once."""
+    try:
+        job = command_job(path, args)
+    except CommandRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return None, EXIT_CODES.get(exc.code, EXIT_CODES["failed"])
     if args.events:
         job.on(lambda ev: print(json.dumps(ev, default=str), flush=True))
     else:
@@ -9653,11 +9844,26 @@ def cli_scan(path, args):
                 print(ui("called off"), file=sys.stderr, flush=True)
                 return None, EXIT_CODES["cancelled"]
             asked = True
-            print(ui("calling the scan off (Ctrl+C again to leave at once)..."), file=sys.stderr, flush=True)
+            print(ui("calling it off (Ctrl+C again to leave at once)..."), file=sys.stderr, flush=True)
             job.cancel()
-    if job.error:
-        return None, EXIT_CODES.get(job.error["code"], 1)
-    return job.result, 0
+    return (None if job.error else job.result), job_exit_code(job)
+
+
+def print_rip(got):
+    """A rip's answer, for someone reading: each file, and what didn't rip."""
+    for f in got["files"]:
+        print(f)
+    print(ui_n("{ripped} of {n} title ripped", "{ripped} of {n} titles ripped", got["planned"], ripped=len(got["files"])),
+          file=sys.stderr)
+    for t in got["missing"]:
+        print(ui("not ripped: {title} (MakeMKV doesn't list it)", title=t), file=sys.stderr)
+    for f in got["failed"]:
+        print(ui("not ripped: {title} ({why})", title=f["title_id"], why=f["why"]), file=sys.stderr)
+    if got.get("problem"):
+        print(ui("MakeMKV says: {problem}", problem=got["problem"]["message"]), file=sys.stderr)
+    for sh in got.get("short") or []:
+        print(ui_n("{title} reads {n} second short: compare it", "{title} reads {n} seconds short: compare it",
+                   sh["seconds"], title=sh["id"]), file=sys.stderr)
 
 
 def _said_on_stderr(ev):
@@ -9666,14 +9872,26 @@ def _said_on_stderr(ev):
     if kind == "status" and not ev.get("key"):          # (core.log's lines, as the command line always showed them)
         print(ev.get("text"), file=sys.stderr, flush=True)
     elif kind == "notice":
-        words = {"unsupported": ui("Detect titles couldn't read this disc's menus (the log has why)")}
+        words = {"sting": ui("setting up our own playlists for titles MakeMKV doesn't list"),
+                 "renumbered": ui("MakeMKV numbers the titles differently now: reading the disc again"),
+                 "unsupported": ui("Detect titles couldn't read this disc's menus (the log has why)"),
+                 "no-vlc": ui("Detect titles needs VLC for a DVD's menus: install it, or give its folder (--vlc)"),
+                 "no-makemkv": ui("Detect titles needs MakeMKV to open a Blu-ray: install it"),
+                 "no-reader": ui("Detect titles needs RapidOCR, which isn't working here (the log has why)"),
+                 "no-menu": ui("no menu answered on this disc"),
+                 "other-disc": ui("the state handed in is another disc's: not used")}
         print(words.get(ev.get("what"), ev.get("what")), file=sys.stderr, flush=True)
+    elif kind == "notice" and ev.get("what") in ("sting", "renumbered"):
+        pass
     elif kind == "error":
-        print(ui("the scan stopped: {error}", error=ev.get("message")), file=sys.stderr, flush=True)
+        print(ui("it stopped: {error}", error=ev.get("message")), file=sys.stderr, flush=True)
 
 
 def _main(args, ap):
     import tempfile
+    if getattr(args, "command", None) == "serve":   # (commands as JSON lines on stdin, events on stdout: serve.py)
+        from . import serve
+        sys.exit(serve.main(args))
     if args.offline:
         args.tmdb_key = None
         os.environ.pop("TMDB_API_KEY", None)
@@ -9682,6 +9900,31 @@ def _main(args, ap):
             log(Said("{what}: {result}", what=k, result=v))
         return
     args.db = os.path.abspath(args.db)
+    if args.command in SERVICE_COMMANDS:  # (the data's, TheDiscDB's, the drives': their answer as JSON)
+        got, code = cli_command(args.paths[0] if args.paths else "", args)
+        if got is not None and not args.events:
+            print(json.dumps(dict(got, api=CLI_API), indent=2, default=str))
+        if code:
+            sys.exit(code)
+        return
+    if args.command in CASE_COMMANDS:     # (your case files' commands: one disc, its words after it)
+        from . import cases
+        got, code = cli_command(args.paths[0], args)
+        if got is not None:
+            if args.json or args.events:
+                if not args.events:
+                    print(json.dumps(dict(got, api=CLI_API), indent=2, default=str))
+            elif args.command == "case":
+                cases.print_case(got)
+            elif args.command == "answer":
+                print(ui("{disc}: your answer is {truth}", disc=got["hash"][:8], truth=got["truth"]) if got["truth"]
+                      else ui("{disc}: your answer forgotten", disc=got["hash"][:8]))
+            else:
+                print(ui("{disc} {title}: labelled {label}", disc=got["hash"][:8], title=got["title_id"],
+                         label=", ".join(str(w) for w in (got["label"] or {}).values() if w) or ui("(none)")))
+        if code:
+            sys.exit(code)
+        return
     args.library = library_open(args.db)
     try:
         if args.import_samples:
@@ -9750,9 +9993,19 @@ def _main(args, ap):
                 a = argparse.Namespace(**vars(args))
                 if len(args.paths) > 1 and args.out:
                     a.out = os.path.join(args.out, re.sub(r"[^\w.-]+", "_", path).strip("_") or "disc")
-                rep, code = cli_scan(path, a)
+                rep, code = cli_command(path, a)
                 worst = worst or code
                 if rep is None:
+                    continue
+                if args.command == "makemkv":
+                    if not (args.events or args.makemkv_log):
+                        print(rep)
+                    continue
+                if args.command == "rip":
+                    if args.json and not args.events:
+                        print(json.dumps(dict(rep, api=CLI_API), indent=2, default=str))
+                    elif not args.events:
+                        print_rip(rep)
                     continue
                 reports.append(rep)
                 if not (args.json or args.events):

@@ -19,6 +19,8 @@ def isolated(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("DISC_DETECTIVE_HOME", str(home))
+    # (the app's work asked of serve in this process: the tests' patches of it apply, each event through JSON still)
+    monkeypatch.setenv("DISC_DETECTIVE_INPROC", "1")
     monkeypatch.setenv("HOME", str(tmp_path / "user"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "user"))
     for var in ("TMDB_API_KEY", "DISC_DETECTIVE_DB", "DISC_DETECTIVE_IMDB", "DISC_DETECTIVE_DISCDB",
@@ -47,12 +49,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(menus, "VLC_DIRS", [])
     from disc_detective import bdhdmv                     # (no drive of this machine read for a menu's still)
     monkeypatch.setattr(bdhdmv, "video_still", lambda *a, **k: None)
-    try:                                  # (nor its drives asked what they are)
-        from disc_detective import app
-        monkeypatch.setattr(app, "drive_models", lambda drives=None: {})
-        monkeypatch.setattr(app, "optical_drives", lambda: [])      # (its drives aren't watched)
-    except ImportError:                   # (no Tk here: no app tests either)
-        pass
+    from disc_detective import drives     # (nor its drives asked what they are, nor watched)
+    monkeypatch.setattr(drives, "drive_models", lambda drives=None: {})
+    monkeypatch.setattr(drives, "optical_drives", lambda: [])
     monkeypatch.setattr(core, "log", lambda msg, tone="info": None)
     monkeypatch.setattr(core, "status_hook", None)
     monkeypatch.setattr(core, "progress", None)

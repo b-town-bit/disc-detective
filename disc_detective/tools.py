@@ -200,6 +200,11 @@ def choose(settings):
             _CHOSEN[key] = p
 
 
+def chosen():
+    """The copies chosen (choose's): {program: its path}."""
+    return dict(_CHOSEN)
+
+
 def _places(name):
     """Where a program may be, in turn: PATH (and its folders taken off the app's own, keep_off_path); winget's
     links and Windows' saved PATH (a tool installed this session, the app's PATH not yet showing it); where

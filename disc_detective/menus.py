@@ -2619,8 +2619,11 @@ def menu_dir(content_hash):
     Kept as test data: in the checkout's temp/menus (git ignores temp/), out of your case files
     folder. Otherwise in a folder of this session's
     own in the system's temp folder, gone when the session ends (the system may clear it after a
-    crash): the pictures of the last stakeout, and no more."""
+    crash): the pictures of the last stakeout, and no more. A folder handed in (use_work_dir: --work DIR): there,
+    and kept, for a later step run on its own to read."""
     global _session_dir
+    if _work_dir:
+        return os.path.join(_work_dir, content_hash)
     if keeping_test_data():
         return os.path.join(_checkout(), "temp", "menus", content_hash)
     if _session_dir is None:
@@ -2629,6 +2632,15 @@ def menu_dir(content_hash):
         _session_dir = tempfile.mkdtemp(prefix="disc_detective_menus_")
         atexit.register(end_session)
     return os.path.join(_session_dir, content_hash)
+
+
+_work_dir = None
+
+
+def use_work_dir(folder):
+    """The stakeouts' pictures kept in folder (--work DIR), by fingerprint; None: this session's own (menu_dir)."""
+    global _work_dir
+    _work_dir = os.path.abspath(folder) if folder else None
 
 
 def end_session():
