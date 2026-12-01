@@ -1661,6 +1661,8 @@ class App:
         if v is not None and v.alive():
             v.close()
         menus.stop_watching()
+        if (self.rep or {}).get("format") == "Blu-ray" and self.rep.get("path"):
+            self.engine.release(self.rep["path"])     # (its unlock, if serve keeps one, let go with it)
         self.rep, self.selected, self._before = None, None, None
         self._build_rip_menu()
         self.clear_case(_(self.EMPTY_TITLE), _(self.EMPTY_NOTE))

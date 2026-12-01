@@ -519,7 +519,7 @@ class Scan:
         key = (rep.get("path"), rep.get("content_hash"))
         say = log or (lambda line: di.logger.info(line))
         if kept is not None and key in kept:
-            say(i18n.log("the disc is already unlocked (this scan's)"))
+            say(i18n.log("the disc is already unlocked"))
             return kept[key]
         t0 = time.time()
         disc = hdmv_menus.Disc(rep["path"], aacs=bdhdmv.aacs_library())

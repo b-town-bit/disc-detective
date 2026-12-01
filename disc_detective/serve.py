@@ -5,6 +5,7 @@ stdout, JSON both ways; the requests are command lines, the same words and the s
   in   {"id": 7, "cmd": ["scan", "E:\\\\", "--skip", "credits"], "state": {...}}   a command (state: optional, a
                                                                                 report, as --state's file holds)
        {"cancel": 7}                                                            call request 7 off
+       {"release": "E:\\\\"}                                                     a Blu-ray kept unlocked let go (out)
        {"bye": true}                                                            stop (or stdin closed)
   out  {"api": 1, "event": "ready", "version"}                                  once, first
        {"api": 1, "id": 7, "job": "scan", "event": "step" | "progress" | ... "done" | "error", ...}
@@ -88,6 +89,9 @@ class Serve:
         if "cancel" in req:
             self.cancel(req["cancel"])
             return True
+        if "release" in req:
+            self.release(req["release"] if isinstance(req["release"], str) else None)
+            return True
         rid, cmd = req.get("id"), req.get("cmd")
         if rid is None or not isinstance(cmd, list) or not cmd or not all(isinstance(w, str) for w in cmd):
             self.say({"api": API, "id": rid, "event": "error", "code": "bad-request",
@@ -109,6 +113,23 @@ class Serve:
         job = self.jobs.get(rid)
         if job is not None:
             job.cancel()
+
+    def release(self, path=None, keep=None):
+        """The Blu-rays kept unlocked let go (path: those of that drive or folder, else all; keep(path, fingerprint):
+        False for each to let go, else kept): its disc out of the drive, the library's helper (MakeMKV's, for its
+        libmmbd) stopped with it. hdmv-menus 0.1.6 and later: a disc may be let go from any thread; its close on a
+        thread of its own, so nothing here waits for it."""
+        def same(p):
+            return os.path.normcase(os.path.normpath(p or "")) == os.path.normcase(os.path.normpath(path))
+        gone = [k for k in list(self.unlocked)
+                if (path is None or same(k[0])) and (keep is None or not keep(*k))]
+        discs = [self.unlocked.pop(k, None) for k in gone]
+        discs = [d for d in discs if d is not None]
+        if not discs:
+            return
+        di.logger.info(i18n.log("a Blu-ray kept unlocked let go: {disc} (no longer in the drive)",
+                                disc=", ".join((h or "?")[:8] for _, h in gone)))
+        threading.Thread(target=discs.clear, daemon=True, name="serve-release").start()
 
     def stop(self):
         """No more requests: the running one called off, the worker let go."""
@@ -173,6 +194,9 @@ class Serve:
         except SystemExit as exc:
             self.say({"api": API, "id": rid, "event": "error", "code": "bad-request", "message": str(exc)})
             return
+        if self.unlocked and command not in di.CASE_COMMANDS + di.SERVICE_COMMANDS:
+            # (a disc's request: any kept unlock whose disc has left its drive let go first -- one folder's listing)
+            self.release(keep=di.same_disc)
         try:
             job = di.command_job(args.paths[0] if args.paths else "", args, state=state, unlocked=self.unlocked)
         except di.CommandRefused as exc:
