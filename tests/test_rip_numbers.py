@@ -325,7 +325,10 @@ def test_a_damaged_spot_is_logged_and_the_reading_given_up_when_it_never_recover
     monkeypatch.setattr(mk.time, "time", lambda: next(clock))
     procs = []
     monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: procs.append(Endless([ADDED], BAD)) or procs[-1])
-    with caplog.at_level("WARNING"), pytest.raises(SystemExit, match="couldn't read /VIDEO_TS/VTS_03_1.VOB at 19 MB"):
+    # (the app's logger heard here whatever an earlier test set up: core.setup_logging stops it reaching the root)
+    monkeypatch.setattr(mk.logger, "propagate", True)
+    with caplog.at_level("WARNING", logger=mk.logger.name), \
+            pytest.raises(SystemExit, match="couldn't read /VIDEO_TS/VTS_03_1.VOB at 19 MB"):
         mk.Rip("makemkvcon").read_titles("dev:E:")
     assert procs[0].killed
     said = [r.getMessage() for r in caplog.records if "can't read part of the disc" in r.getMessage()]
