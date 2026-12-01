@@ -78,6 +78,50 @@ def test_what_isnt_a_request_is_said_so():
     assert codes == ["bad-request"] * 4
 
 
+def test_a_blu_ray_kept_unlocked_is_let_go_once_its_disc_is_out(tmp_path, monkeypatch):
+    """serve keeps a Blu-ray's unlock between requests; once that disc has left its drive it's let go (MakeMKV's
+    helper stopped with it): before a disc's request, those no longer there; on the front end's word, that drive's."""
+    import threading
+    import weakref
+
+    class Disc:                           # (an unlocked disc: only whether it's been let go matters here)
+        pass
+    here = fixtures.make_tv_bluray(str(tmp_path / "HERE"))
+    h = core.fingerprint(*core.detect_format(here))["hash"]
+    kept = {"here": Disc(), "gone": Disc(), "other": Disc()}
+    alive = {k: weakref.ref(d) for k, d in kept.items()}
+    srv = serve.Serve(lambda ev: None)
+
+    def refused(*a, **k):                 # (the request itself beside the point: it never starts)
+        raise core.CommandRefused("not here")
+    monkeypatch.setattr(core, "command_job", refused)
+
+    def settle():                         # (each let go on a thread of its own)
+        for t in [t for t in threading.enumerate() if t.name == "serve-release"]:
+            t.join(5)
+    try:
+        srv.unlocked.update({(here, h): kept.pop("here"), (here, "ANOTHER DISC"): kept.pop("gone"),
+                             (str(tmp_path / "OTHER"), "X"): kept.pop("other")})
+        # a disc's request: those no longer in their drives let go, the one still there kept
+        asked = []
+        real = srv.release
+        srv.release = lambda *a, **k: (asked.append(1), real(*a, **k))
+        srv.run(1, ["identify", str(tmp_path / "nowhere")], None)
+        assert asked
+        settle()
+        assert alive["here"]() is not None and alive["gone"]() is None and alive["other"]() is None
+        # a case file's request: nothing checked
+        asked.clear()
+        srv.run(2, ["case", "list"], None)
+        assert not asked
+        # the front end's word: that drive's let go, however it's written
+        srv.read(json.dumps({"release": str(tmp_path / "HERE") + "\\" if sys.platform == "win32" else here}))
+        settle()
+        assert alive["here"]() is None and not srv.unlocked
+    finally:
+        srv.stop()
+
+
 def test_the_packaged_build_and_a_checkout_start_serve_their_own_way(monkeypatch):
     assert client.serve_command()[1:] == ["-m", "disc_detective", "serve"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)

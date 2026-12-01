@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-30 17:17-0600\n"
+"POT-Creation-Date: 2026-12-01 07:11-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1209,7 +1209,7 @@ msgid "no menu answered on this disc ({error})"
 msgstr ""
 
 #: disc_detective/scan.py
-msgid "the disc is already unlocked (this scan's)"
+msgid "the disc is already unlocked"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1411,6 +1411,11 @@ msgstr ""
 
 #: disc_detective/scan.py
 msgid "searching IMDb's episodes for the menus' names failed"
+msgstr ""
+
+#: disc_detective/serve.py
+#, python-brace-format
+msgid "a Blu-ray kept unlocked let go: {disc} (no longer in the drive)"
 msgstr ""
 
 #: disc_detective/serve.py

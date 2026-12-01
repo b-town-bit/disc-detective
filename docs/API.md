@@ -23,6 +23,7 @@ in a way an existing front end would notice.
 ```
 in   {"id": 7, "cmd": ["scan", "E:\\", "--skip", "credits"], "state": {...}}
      {"cancel": 7}
+     {"release": "E:\\"}
      {"bye": true}
 out  {"api": 1, "event": "ready", "version": "0.5"}
      {"api": 1, "id": 7, "job": "scan", "event": "step", "step": "identify", "t": 0.4}
@@ -55,6 +56,14 @@ Other requests don't wait for the disc:
 **Kept between requests.** Only the Blu-ray unlock, which otherwise takes about 14 seconds
 each time. It changes how soon an answer comes, never what the answer is. Anything else
 a command needs from an earlier one, you hand to it in its request.
+
+The unlock is let go when its disc leaves the drive:
+
+- Before each disc request, serve checks that every disc it keeps unlocked is still in its
+  drive, and lets go of any that isn't.
+- `{"release": "E:\\"}` lets go of that drive's disc straight away, and `{"release": true}`
+  lets go of all of them. Send it when you see a disc ejected. For an encrypted disc read
+  through MakeMKV's library, that also stops the MakeMKV helper the library started.
 
 ## Events
 

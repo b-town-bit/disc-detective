@@ -150,6 +150,12 @@ class Client:
         req.wait(timeout)
         return req
 
+    def release(self, path):
+        """A Blu-ray serve keeps unlocked let go (its disc out of the drive at path): nothing started for it."""
+        if self.inproc and self.srv is None or not self.inproc and (self.proc is None or self.proc.poll() is not None):
+            return
+        self.send({"release": path})
+
     def close(self):
         """serve stopped: anything running called off."""
         if self.inproc:
