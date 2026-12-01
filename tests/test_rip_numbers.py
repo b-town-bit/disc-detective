@@ -318,20 +318,27 @@ class Endless:
         return self.returncode
 
 
-def test_a_damaged_spot_is_logged_and_the_reading_given_up_when_it_never_recovers(monkeypatch, caplog):
+def test_a_damaged_spot_is_logged_and_the_reading_given_up_when_it_never_recovers(monkeypatch):
     # The Iron Giant: every title listed in a minute, then the same unreadable spot retried for 15 minutes and
     # more. Said once as it's met; given up after STALL_LIMIT seconds of nothing else, saying where and why
+    import logging
     clock = iter(range(0, 10 ** 6, 20))
     monkeypatch.setattr(mk.time, "time", lambda: next(clock))
     procs = []
     monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: procs.append(Endless([ADDED], BAD)) or procs[-1])
-    # (the app's logger heard here whatever an earlier test set up: core.setup_logging stops it reaching the root)
-    monkeypatch.setattr(mk.logger, "propagate", True)
-    with caplog.at_level("WARNING", logger=mk.logger.name), \
-            pytest.raises(SystemExit, match="couldn't read /VIDEO_TS/VTS_03_1.VOB at 19 MB"):
-        mk.Rip("makemkvcon").read_titles("dev:E:")
+    # (heard on the app's own logger: not through the root, which core.setup_logging cuts it off from, nor
+    # pytest's caplog, which hears a record once or twice by version)
+    heard = []
+    keep = logging.Handler(logging.WARNING)
+    keep.emit = heard.append
+    mk.logger.addHandler(keep)
+    try:
+        with pytest.raises(SystemExit, match="couldn't read /VIDEO_TS/VTS_03_1.VOB at 19 MB"):
+            mk.Rip("makemkvcon").read_titles("dev:E:")
+    finally:
+        mk.logger.removeHandler(keep)
     assert procs[0].killed
-    said = [r.getMessage() for r in caplog.records if "can't read part of the disc" in r.getMessage()]
+    said = [r.getMessage() for r in heard if "can't read part of the disc" in r.getMessage()]
     assert len(said) == 1 and "VTS_03_1.VOB at 19 MB" in said[0]
     assert mk.read_error(ADDED) is None and mk.read_error(BAD) == ("/VIDEO_TS/VTS_03_1.VOB", 20193280)
 
