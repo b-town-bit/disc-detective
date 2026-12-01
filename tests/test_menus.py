@@ -971,7 +971,7 @@ def test_starting_over_by_dvd_menu(monkeypatch):
     monkeypatch.setattr(menus, "_lead_in", lambda pages, st: 0)
     lands = {"start": True}
 
-    def find(cands, timeout=40):
+    def find(cands, timeout=40, colour=True):
         if lands["start"]:
             return cands[0], 1
         raise menus.Lost("not there")
@@ -987,6 +987,138 @@ def test_starting_over_by_dvd_menu(monkeypatch):
     calls.clear()
     c.restart((1, 2, 1))
     assert calls == ["close", "open"]
+
+
+def _colour_page(lit_on, unlit=None):
+    """Friends' first menu, darkened to black: two buttons, its lit blue half see-through on lit_on; unlit: a
+    colour every other button's lettering shows in."""
+    from PIL import Image, ImageDraw
+    blue = [144, 188, 227]
+    buttons = [{"n": n, "rect": rect, "auto": False, "up": n, "down": n, "left": 3 - n, "right": 3 - n, "lit": [0]}
+               for n, rect in ((1, [218, 398, 260, 433]), (2, [269, 398, 344, 434]))]
+    img = Image.new("RGB", (720, 480))
+    draw = ImageDraw.Draw(img)
+    for b in buttons:
+        x0, y0, x1, y1 = b["rect"]
+        if b["n"] == lit_on:
+            draw.rectangle([x0 + 4, y0 + 8, x1 - 4, y1 - 8], fill=tuple(v // 2 for v in blue))
+        elif unlit:
+            draw.rectangle([x0 + 4, y0 + 8, x1 - 4, y1 - 8], fill=unlit)
+    pages = {(1, 1): {"palette": [blue] + [[128, 128, 128]] * 15, "buttons": buttons}}
+    return img, pages
+
+
+def test_the_lit_button_is_told_by_its_colours():
+    # over the video darkened, Friends' highlight is its palette's blue half way to black: the lit button
+    img, pages = _colour_page(2)
+    btns = pages[(1, 1)]["buttons"]
+    counts = menus.lit_counts(img, btns, pages[(1, 1)]["palette"], 0)
+    assert counts[1] == 0 and counts[2] > 500 and menus.lit_button(counts) == 2
+    # lettering in another colour on the unlit one doesn't count
+    img, _ = _colour_page(2, unlit=(240, 240, 240))
+    assert menus.lit_button(menus.lit_counts(img, btns, pages[(1, 1)]["palette"], 0)) == 2
+    # nothing lit, or every button in the lit colour: the colours can't say
+    img, _ = _colour_page(None)
+    assert menus.lit_button(menus.lit_counts(img, btns, pages[(1, 1)]["palette"], 0)) is None
+    img, _ = _colour_page(2, unlit=(72, 94, 113))
+    assert menus.lit_button(menus.lit_counts(img, btns, pages[(1, 1)]["palette"], 0)) is None
+
+
+def _colour_crawler(monkeypatch, img, pages):
+    monkeypatch.setattr(menus.time, "sleep", lambda t: None)
+    pressed = []
+
+    class V:
+        is_dark, dark_level = False, None
+
+        def frame(self):
+            f = img.copy()
+            if self.is_dark:
+                f.info["dark"], f.info["level"] = True, self.dark_level
+            return f
+
+        def dark(self, on, level=0):
+            self.is_dark, self.dark_level = on, level if on else None
+
+        def state(self):
+            return {"title": 0}
+
+        def press(self, key):
+            pressed.append(key)
+    c = object.__new__(menus._Crawler)
+    c.v, c.pages, c.log, c.spent, c.placed = V(), pages, lambda s: None, {}, [0, 0, 0]
+    c.dark_ok, c.colour_seen, c.colour_misses, c.colour_unsure, c.glanced = None, False, 0, set(), {}
+    c.COLOUR_WAIT = 0.2
+    c.read = []
+    c._read = lambda st, f1, f2, was: c.read.append((st, was))
+    return c, pressed
+
+
+def test_arriving_on_a_page_its_colours_confirm_the_program_without_a_key(monkeypatch):
+    # the disc's program says button 2 is lit and the colours agree: no round trip, no key pressed
+    img, pages = _colour_page(2)
+    c, pressed = _colour_crawler(monkeypatch, img, pages)
+    assert c.arrive((1, 1, 1), 2) == ((1, 1, 1), 2)
+    assert pressed == [] and c.read == [((1, 1, 1), 2)] and c.placed[0] == 1
+    assert c.spent["colour checks"] == 1 and c.dark_ok and c.v.dark_level == 0
+    # a page told the same way by find, the button unknown
+    c.read.clear()
+    assert c.find([(1, 1, 1)]) == ((1, 1, 1), 2) and pressed == []
+
+
+def test_colours_that_disagree_or_say_nothing_leave_it_to_the_keys(monkeypatch):
+    img, pages = _colour_page(1)                # (lit on 1; the program said 2)
+    c, pressed = _colour_crawler(monkeypatch, img, pages)
+    trips = []
+
+    def round_trip(cands, key, back, weak=False):
+        trips.append(key)
+        raise menus.Lost("stop here")
+    c._round_trip = round_trip
+    c.ROUND_TRIPS = (("right", "left"),)
+    with pytest.raises(menus.Lost):
+        c.arrive((1, 1, 1), 2, timeout=5)
+    assert trips == ["right"]
+    # nothing lit yet (a page's intro): looked at again next time
+    img, pages = _colour_page(None)
+    c, _ = _colour_crawler(monkeypatch, img, pages)
+    assert c._colour_lit((1, 1, 1)) is None and c._colour_lit((1, 1, 1)) is None
+    assert c.spent["colour checks"] == 2 and not c.colour_unsure
+    # a disc whose lit colours never show where the keys find the highlight: after a few, no more looking
+    for _ in range(c.COLOUR_MISSES):
+        c._glance((1, 1, 1))
+        c._keys_found((1, 1, 1))
+    assert c.colour_misses == c.COLOUR_MISSES and not c._colour_ready((1, 1, 1))
+    # every button in the lit colours: the page's colours can't say, and aren't looked at again
+    img, pages = _colour_page(2, unlit=(72, 94, 113))
+    c, _ = _colour_crawler(monkeypatch, img, pages)
+    assert c._colour_lit((1, 1, 1)) is None and (1, 1, 1) in c.colour_unsure
+    assert c._colour_lit((1, 1, 1)) is None and c.spent["colour checks"] == 1
+
+
+def test_a_highlight_that_comes_on_late_is_seen_between_the_round_trips(monkeypatch):
+    # Spider-Man's main menu lights its button 20 s in, after its intro: past the first look, the colours are
+    # glanced at between the keys' round trips, and tell it as soon as it shows
+    img, pages = _colour_page(None)
+    c, pressed = _colour_crawler(monkeypatch, img, pages)
+    lit, _ = _colour_page(2)
+    trips = []
+
+    def round_trip(cands, key, back, weak=False):
+        trips.append(key)
+        img.paste(lit)                          # (its buttons come on)
+        return [], img, img
+    c._round_trip = round_trip
+    c.ROUND_TRIPS = (("right", "left"),)
+    assert c.arrive((1, 1, 1), 2, timeout=30) == ((1, 1, 1), 2)
+    assert len(trips) == 2 and c.read == [((1, 1, 1), 2)] and c.colour_seen
+    # find, the same
+    img.paste(_colour_page(None)[0])
+    c, _ = _colour_crawler(monkeypatch, img, pages)
+    trips.clear()
+    c._round_trip = round_trip
+    c._safe_trips = lambda cands: [("right", "left")]
+    assert c.find([(1, 1, 1)]) == ((1, 1, 1), 2) and len(trips) == 2
 
 
 def test_only_pages_the_disc_reaches_are_looked_among():
@@ -1224,7 +1356,7 @@ def test_dvd_menu_from_another_title_set(monkeypatch):
     c.v = type("V", (), {"menu": lambda self: calls.append("dvd menu")})()
     c.menu_back, c.pages, c.log = None, {}, lambda s: None
 
-    def lost(cands, timeout=40):
+    def lost(cands, timeout=40, colour=True):
         raise menus.Lost("not there")
     c.find = lost
     c.close, c.open = (lambda: calls.append("close")), (lambda: calls.append("open"))

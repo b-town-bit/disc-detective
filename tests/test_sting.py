@@ -129,11 +129,17 @@ class Reading:
     """MakeMKV's reading of a disc (makemkv.Rip.read_titles' Popen), its text from the fake's run."""
 
     def __init__(self, text):
+        import io
         self.text, self.returncode = text, None
+        self.stdout = io.StringIO(text)
 
     def communicate(self, timeout=None):
         self.returncode = 0
         return self.text, None
+
+    def wait(self, timeout=None):
+        self.returncode = 0
+        return 0
 
     def terminate(self):
         self.returncode = 1

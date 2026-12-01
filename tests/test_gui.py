@@ -2170,16 +2170,22 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
     class FakeMakeMKV:                        # 'makemkvcon -r info': one 1:45:56 title
         def __init__(self, cmd, **kw):
             runs.append(cmd)
+            self.stdout = self.lines()
 
-        def communicate(self, timeout=None):
+        def lines(self):                      # (its messages, once the lab's let go)
             release.wait(5)
-            return ('CINFO:2,0,"FATHER_OF_THE_BRIDE_2"\nTINFO:0,9,0,"1:45:56"\nTINFO:0,24,0,"1"\n', None)
+            yield from ['CINFO:2,0,"FATHER_OF_THE_BRIDE_2"\n', 'TINFO:0,9,0,"1:45:56"\n', 'TINFO:0,24,0,"1"\n']
 
         def poll(self):
             return None
 
+        def wait(self, timeout=None):
+            return 0
+
         def terminate(self):
             release.set()
+
+        kill = terminate
     monkeypatch.setattr(dd_app.subprocess, "Popen", FakeMakeMKV)
 
     def settle(job):
@@ -2496,6 +2502,38 @@ def test_a_menu_picture_shows_the_words_read_on_demand(tmp_path):
         assert "Press the numbered buttons in order" in v.read.cget("text") and not said_before
         near = [v.photos[0].get(on_ring[0] - d, on_ring[1]) for d in range(0, round(12 * k))]
         assert any(px != before for px in near) and v.photos[1].get(*on_ring) == v.photos[0].get(*on_ring)
+    finally:
+        root.destroy()
+
+
+def test_a_menu_picture_shows_its_button_lit_as_the_disc_draws_it(tmp_path):
+    """The Iron Giant's Deleted Scenes: the crawl drew each button lit from the disc's subpicture (a glow over its
+    icon); the picture shows the title's button that way, the rest as it was. A highlight file gone: as before."""
+    from PIL import Image
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    try:
+        path, glow = str(tmp_path / "page.png"), str(tmp_path / "page_lit3.png")
+        Image.new("RGB", (720, 480), (40, 60, 90)).save(path)
+        hl = Image.new("RGBA", (720, 480), (0, 0, 0, 0))
+        hl.paste((120, 140, 150, 255), (150, 210, 180, 250))
+        hl.save(glow)
+        v = dd_app.MenuPicture(root)
+        pic = {"image": path, "rect": [190, 215, 280, 245], "button": [144, 207, 279, 255], "text": "Campfire"}
+        v.show("Title 17", pic)
+        root.update()
+        k = v.photos[0].width() / 720
+        icon = (round(165 * k), round(230 * k))
+        before = v.photos[0].get(*icon)
+        v.show("Title 17", dict(pic, highlight=glow))
+        root.update()
+        assert v.photos[0].get(*icon) != before and v.photos[0].get(*icon)[0] > before[0]
+        v.show("Title 17", dict(pic, highlight=str(tmp_path / "gone.png")))
+        root.update()
+        assert v.photos[0].get(*icon) == before
     finally:
         root.destroy()
 

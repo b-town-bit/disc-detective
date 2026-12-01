@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-29 20:10-0600\n"
+"POT-Creation-Date: 2026-11-30 17:17-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -729,6 +729,25 @@ msgstr ""
 
 #: disc_detective/makemkv.py
 #, python-brace-format
+msgid ""
+"MakeMKV can't read part of the disc: {file} at {mb:.0f} MB (retrying; a "
+"dirty or damaged disc?)"
+msgstr ""
+
+#: disc_detective/makemkv.py
+#, python-brace-format
+msgid ""
+"MakeMKV gave up reading the disc ({source}): it couldn't read {spots} "
+"(tried {n} times in {seconds:.0f} s); the disc may need cleaning"
+msgstr ""
+
+#: disc_detective/makemkv.py
+#, python-brace-format
+msgid "MakeMKV gave no reading of the disc ({source}) in {minutes} minutes"
+msgstr ""
+
+#: disc_detective/makemkv.py
+#, python-brace-format
 msgid "run: {command}"
 msgstr ""
 
@@ -825,6 +844,13 @@ msgstr ""
 #: disc_detective/menus.py
 #, python-brace-format
 msgid ""
+"the highlight's colours are on button {n} of {page}, not {said} as the "
+"disc's program said: checking with the arrow keys"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid ""
 "the highlight is on button {n} of {page}, not {said} as the disc's "
 "program said"
 msgstr ""
@@ -850,6 +876,13 @@ msgstr ""
 
 #: disc_detective/menus.py
 msgid "the highlight shows over the video darkened: looking for it that way"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid ""
+"page {page} of title set {vts}: its colours don't say which button is "
+"lit: the arrow keys instead"
 msgstr ""
 
 #: disc_detective/menus.py
@@ -975,6 +1008,11 @@ msgstr ""
 
 #: disc_detective/menus.py
 #, python-brace-format
+msgid "{trips}, {n} looks at the colours"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
 msgid ""
 "the time: highlight checks {checks:.0f} s ({trips}; of it darkening "
 "{darkening:.0f} s), pages' frames {frames:.0f} s, waiting for words "
@@ -1041,6 +1079,32 @@ msgstr ""
 #: disc_detective/menus.py
 #, python-brace-format
 msgid "couldn't read the disc's titles for its Play All ({error})"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid "page {page} of {where}: its highlights couldn't be read ({error})"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid ""
+"highlights drawn from the disc's subpictures: {buttons} buttons on "
+"{drawn} of {pages} pages"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid "({n} scrambled: left as they are)"
+msgstr ""
+
+#: disc_detective/menus.py
+msgid "the disc's first menus"
+msgstr ""
+
+#: disc_detective/menus.py
+#, python-brace-format
+msgid "title set {vts}"
 msgstr ""
 
 #: disc_detective/ripping.py

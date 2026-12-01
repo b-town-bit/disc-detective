@@ -19,8 +19,19 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashi
 # length, whatever MakeMKV is set to: every title listed, however short (the app sorts out which
 # are worth ripping), numbered the same in every reading and rip, and as TheDiscDB's logs are
 MAKEMKV_SWITCHES = ["-r", "--noscan", "--cache=1", "--minlength=0"]
+READ_LIMIT = 900            # seconds MakeMKV's reading of a disc may take
+STALL_LIMIT = 120           # seconds of nothing but read errors before a reading is given up
 # What can go wrong setting up a sting: the rip goes on without it
 STING_ERRORS = (OSError, RuntimeError, ValueError, IndexError, struct.error, subprocess.SubprocessError)
+
+
+def read_error(line):
+    """(file, byte offset) of a robot-mode message saying a part of the disc couldn't be read (MSG 2003), else
+    None."""
+    if not line.startswith("MSG:2003,"):
+        return None
+    m = re.search(r"while reading '([^']*)' at offset '(\d+)'", line)
+    return (m.group(1), int(m.group(2))) if m else None
 
 
 def makemkv_source(drive):
@@ -55,16 +66,66 @@ class Rip:
             self.proc.terminate()
 
     def read_titles(self, source):
-        """MakeMKV's reading of the disc, as it stands (its robot-mode text). stop() ends it."""
-        self.proc = subprocess.Popen([self.exe, *MAKEMKV_SWITCHES, "info", source], stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                     creationflags=NO_WINDOW)
+        """MakeMKV's reading of the disc, as it stands (its robot-mode text). stop() ends it. Its messages are
+        read as they come: a part of the disc it can't read is logged as soon as it says so (each spot once),
+        and if it does nothing but retry such spots for STALL_LIMIT seconds, the reading is given up (a
+        damaged disc: The Iron Giant's VTS_03_1.VOB, 25 retries and counting at 15 minutes); so is one
+        that takes READ_LIMIT seconds. SystemExit then: the disc, not a fault of the program's."""
+        import queue
+        import threading
+        self.proc = proc = subprocess.Popen([self.exe, *MAKEMKV_SWITCHES, "info", source], stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                            errors="replace", creationflags=NO_WINDOW)
+        lines = queue.Queue()
+
+        def pump():
+            try:
+                for line in proc.stdout:
+                    lines.put(line)
+            finally:
+                lines.put(None)
+        threading.Thread(target=pump, daemon=True, name="makemkv-reading").start()
+        got, spots = [], {}
+        t0 = last_progress = time.time()
+        given_up = None
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                break
+            now = time.time()
+            if line:
+                got.append(line)
+                spot = read_error(line)
+                if spot:
+                    if spot not in spots:
+                        logger.warning(i18n.log("MakeMKV can't read part of the disc: {file} at {mb:.0f} MB "
+                                                "(retrying; a dirty or damaged disc?)", file=spot[0],
+                                                mb=spot[1] / 1048576))
+                    spots[spot] = spots.get(spot, 0) + 1
+                else:
+                    last_progress = now
+            if spots and now - last_progress > STALL_LIMIT:
+                given_up = i18n.log("MakeMKV gave up reading the disc ({source}): it couldn't read {spots} (tried {n} times "
+                                    "in {seconds:.0f} s); the disc may need cleaning", source=source,
+                                    spots=", ".join("%s at %.0f MB" % (f, at / 1048576) for f, at in spots),
+                                    n=sum(spots.values()), seconds=now - last_progress)
+            elif now - t0 > READ_LIMIT:
+                given_up = i18n.log("MakeMKV gave no reading of the disc ({source}) in {minutes} minutes", source=source,
+                                    minutes=READ_LIMIT // 60)
+            if given_up:
+                proc.kill()
+                break
         try:
-            info = self.proc.communicate(timeout=900)[0]
+            proc.wait(timeout=30)
         except subprocess.TimeoutExpired:
-            self.proc.kill()
-            info = self.proc.communicate()[0]
+            pass
+        info = "".join(got)
         if not parse_makemkv_log(info)["titles"]:
+            if given_up and not self.cancelled():
+                raise SystemExit(given_up)          # (logged by whoever runs the reading: the job)
             raise RuntimeError("MakeMKV found no titles on %s" % source)
         return info
 

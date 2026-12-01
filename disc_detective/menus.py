@@ -4012,6 +4012,49 @@ def _unseen(by):
     return all(area(by[n]["rect"]) < SEEN for n in to)
 
 
+LIT_SHADE = 0.15        # how see-through a lit colour may be and still count (Friends' blue: about half)
+LIT_OFF = 24            # how far a pixel may be from a lit colour's line over the backdrop and still count
+LIT_AHEAD = 4           # times the next button's count the lit one's must be, to say which it is
+
+
+def lit_counts(frame, buttons, palette, level):
+    """{button: its pixels in its lit colours}, over the video darkened to a flat grey (level): what's there is
+    the subpicture alone. A lit colour is often see-through (Friends' blue shows half way to black), so a pixel
+    counts when it lies on the line from the backdrop's grey to one of its button's lit colours (the nav pack's
+    selected four, in the page's palette), at least LIT_SHADE of the way. A colour too near the backdrop's
+    grey to tell from it counts nothing."""
+    import numpy as np
+    img = np.asarray(frame.convert("RGB"), dtype=np.float32)
+    grey = np.full(3, float(level), dtype=np.float32)
+    out = {}
+    for b in buttons:
+        x0, y0, x1, y1 = b["rect"]
+        crop = img[max(0, y0):y1 + 1, max(0, x0):x1 + 1].reshape(-1, 3) - grey
+        hit = np.zeros(len(crop), dtype=bool)
+        for c in b.get("lit") or []:
+            if c >= len(palette):
+                continue
+            d = np.asarray(palette[c], dtype=np.float32) - grey
+            span = float(d @ d)
+            if span < 40 * 40:
+                continue
+            a = crop @ d / span
+            off = np.abs(crop - a[:, None] * d[None, :]).max(axis=1)
+            hit |= (a >= LIT_SHADE) & (a <= 1.1) & (off <= LIT_OFF)
+        out[b["n"]] = int(hit.sum())
+    return out
+
+
+def lit_button(counts):
+    """The button lit_counts says is lit: one clearly ahead of every other, seen at all; else None."""
+    order = sorted(counts.items(), key=lambda kv: -kv[1])
+    if not order or order[0][1] < SEEN:
+        return None
+    if len(order) > 1 and order[1][1] * LIT_AHEAD > order[0][1]:
+        return None
+    return order[0][0]
+
+
 def _overlaps(r, q):
     return min(r[2], q[2]) > max(r[0], q[0]) and min(r[3], q[3]) > max(r[1], q[1])
 
@@ -4200,6 +4243,9 @@ class _Crawler:
         self.menu_skip = False                  # Menu, once in the menus: past the first page's intro
         self.lengths = None                     # {VLC's title: seconds}
         self.dark_ok, self.dark_missed = None, 0  # whether the highlight shows over the video darkened
+        self.colour_seen, self.colour_misses = False, 0   # whether its colours have told the lit button (_colour_lit)
+        self.colour_unsure = set()              # pages whose colours didn't say
+        self.glanced = {}                       # {page: what its colours showed at the last look (_glance)}
         if os.environ.get("DISC_DETECTIVE_NO_DARK"):  # (for comparing: checked as it is only)
             self.dark_ok = False
         self.menu_back = None                   # whether DVD Menu leads back to the start (restart)
@@ -4255,7 +4301,9 @@ class _Crawler:
             try:
                 self.v.menu()
                 pause(2)
-                found = self.find([start], timeout=MENU_BACK_WAIT + _lead_in(self.pages, start))
+                # (by colour only once DVD Menu is known to lead there: whether it does is what this finds out)
+                found = self.find([start], timeout=MENU_BACK_WAIT + _lead_in(self.pages, start),
+                                  colour=self.menu_back is True)
                 if self.menu_back is None:
                     self.log("  " + i18n.log("DVD Menu leads back to {start}: starting over that way", start=start))
                 self.menu_back = True
@@ -4305,12 +4353,24 @@ class _Crawler:
                                           "the disc's program's word for it", page=st[1], vts=st[0]))
                 self._read(st, self.v.frame(), None, None)
             return st, sel
+        # its colours first: no key pressed (a round trip's four frames and two presses, and no keys while the
+        # page's buttons come on). The program's word and the colours agreeing is enough; else the keys decide
+        t_colour = time.time()
+        lit = self._colour_lit(st, wait) if sel in by else None
+        if lit == sel:
+            self.placed[0] += 1
+            self._read(st, self.v.frame(), None, sel)
+            return st, sel
+        if lit is not None:
+            self.log("  " + i18n.log("the highlight's colours are on button {n} of {page}, not {said} as the disc's "
+                                      "program said: checking with the arrow keys", n=lit, page=st, said=sel))
+        wait = max(0.0, wait - (time.time() - t_colour))
         trips = [(k, back) for k, back in self.ROUND_TRIPS if sel in by and by[sel][k] in by and
                  by[sel][k] != sel and by[by[sel][k]][back] == sel and not by[by[sel][k]]["auto"]]
         if not trips:
             return self.find([st], timeout=timeout)
         pause(wait + 1)
-        t0, i, playing = time.time(), 0, None
+        t0, i, playing, last = time.time(), 0, None, None
         while time.time() - t0 < timeout:
             now = self.v.state()["title"]
             if now != 0:
@@ -4322,6 +4382,13 @@ class _Crawler:
                 pause(1)
                 t0 = time.time()
                 continue
+            if self._colour_ready(st):          # (a glance at its colours too: its buttons may come on late)
+                _, n = self._glance(st)
+                if n == sel and self._colour_agrees(st, n, last):
+                    self.placed[0] += 1
+                    self._read(st, self.v.frame(), None, sel)
+                    return st, sel
+                last = n
             key, back = trips[i % len(trips)]
             i += 1
             res, a, b = self._round_trip([st], key, back, weak=True)
@@ -4330,6 +4397,7 @@ class _Crawler:
             if scores.get((sel, m), -1) < SEEN:
                 moved = self._moved(st, sel, res, key, back, a, b, ours=wait > 0)
                 if moved:
+                    self._keys_found(st)
                     return st, moved
             if scores.get((sel, m), -1) >= SEEN:
                 again, _, _ = self._round_trip([st], key, back, weak=True)
@@ -4341,9 +4409,11 @@ class _Crawler:
                         self.log("  " + i18n.log("the highlight is on button {n} of {page}, not {said} as the disc's "
                                                   "program said", n=m, page=st, said=sel))
                         self._read(st, a, b, m)
+                        self._keys_found(st)
                         return st, m
                     self.placed[0] += 1
                     self._read(st, a, b, sel)
+                    self._keys_found(st)
                     return st, sel
             pause(0.3)
         if playing and self.v.state()["title"] != 0:
@@ -4437,6 +4507,91 @@ class _Crawler:
                 return n_first < m_first
         mean = lambda img, k: ImageStat.Stat(img.convert("L").crop(tuple(by[k]["rect"]))).mean[0]
         return (mean(before, n) - mean(after, n)) - (mean(before, m) - mean(after, m)) > 0
+
+    COLOUR_WAIT = 3         # seconds a colour check looks for the highlight, past a page's intro
+    COLOUR_MISSES = 3       # pages the keys found lit while their colours showed nothing, none ever seen by colour:
+                            # not for this disc
+
+    def _colour_ready(self, st):
+        """Whether page st's lit button may be told by its colours (_colour_lit): its buttons' lit colours known,
+        the highlight not found to be the video's own, and its colours not found wanting."""
+        btns = _state_buttons(self.pages, st)
+        palette = (self.pages.get(st[:2]) or {}).get("palette") or []
+        if (self.v is None or len(btns) < 2 or not palette or self.dark_ok is False
+                or st in getattr(self, "seen_as_is", set()) or st in self.colour_unsure
+                or not all(b.get("lit") for b in btns if not b["auto"])):
+            return False
+        return self.colour_seen or self.colour_misses < self.COLOUR_MISSES
+
+    def _glance(self, st):
+        """One look at page st's colours, over the video darkened: ("lit", button), ("unsure", None) when its lit
+        colours show on more buttons than one, or ("nothing", None) when they show nowhere (the page's buttons not
+        on yet: Spider-Man's main menu lights one 20 s in, after its intro)."""
+        t0 = time.time()
+        try:
+            if self.v.state()["title"] != 0:    # (a title before the page: no page yet)
+                return "nothing", None
+            counts = self._darkly(self._colour_counts, [st])
+        finally:
+            self.timed("highlight checks", t0)
+        n = lit_button(counts)
+        if n is not None:
+            kind = "lit"
+        else:
+            kind = "unsure" if max(counts.values(), default=0) >= SEEN else "nothing"
+        self.glanced[st] = kind
+        return kind, n
+
+    def _colour_counts(self, candidates):
+        st = candidates[0]
+        frame = self.v.frame()
+        return lit_counts(frame, [b for b in _state_buttons(self.pages, st) if not b["auto"]],
+                          self.pages[st[:2]]["palette"], frame.info.get("level", 0))
+
+    def _colour_agrees(self, st, n, last):
+        """n seen lit twice running by its colours (last: the look before): the lit button, and the colours known
+        to work on this disc."""
+        if n is None or n != last:
+            return False
+        self.colour_seen = True
+        if not self.dark_ok:
+            self.log("  " + i18n.log("the highlight shows over the video darkened: looking for it that way"))
+            self.dark_ok = True
+        return True
+
+    def _colour_lit(self, st, wait=0):
+        """The button lit on page st, by its colours alone, no key pressed: over the video darkened, the button
+        whose rectangle carries its lit colours (lit_counts), clearly ahead of the rest, twice running. Looks for up
+        to wait (the page's intro) and COLOUR_WAIT seconds more; None if it's not seen by then (the keys go on
+        looking, a glance between their round trips: _glance), or when the colours can't say: unlit buttons in
+        the same colours (then not looked at again on that page)."""
+        if not self._colour_ready(st):
+            return None
+        spent = getattr(self, "spent", None)
+        if spent is not None:
+            spent["colour checks"] = spent.get("colour checks", 0) + 1
+        last, until = None, time.time() + wait + self.COLOUR_WAIT
+        while time.time() < until:
+            kind, n = self._glance(st)
+            if self._colour_agrees(st, n, last):
+                return n
+            last = n
+            pause(0.3)
+        if self.glanced.get(st) == "unsure":
+            self._colour_wanting(st)
+        return None
+
+    def _colour_wanting(self, st):
+        """Page st's colours can't say which button is lit: not looked at again."""
+        self.colour_unsure.add(st)
+        self.log("  " + i18n.log("page {page} of title set {vts}: its colours don't say which button is lit: "
+                                  "the arrow keys instead", page=st[1], vts=st[0]))
+
+    def _keys_found(self, st):
+        """The keys found page st's highlight: if its colours showed nothing at their last look, a miss (a disc
+        whose lit colours never show darkened stops looking at them: COLOUR_MISSES)."""
+        if self.glanced.pop(st, None) == "nothing" and not self.colour_seen:
+            self.colour_misses += 1
 
     def _returns(self, st):
         """Whether a round trip can show a page: one of its buttons leads to another that leads back."""
@@ -4685,7 +4840,7 @@ class _Crawler:
         safe = [t for t in scored if risk(t) == 0]
         return safe or scored
 
-    def find(self, candidates, timeout=40):
+    def find(self, candidates, timeout=40, colour=True):
         """(state, selected button), by sending the highlight to a neighbour and back (an arrow
         key and its opposite: _round_trip) and seeing where it went. Every page that round trip
         fits stays a suspect; more round trips rule out the rest, until one page's layout is left.
@@ -4696,10 +4851,21 @@ class _Crawler:
         st = candidates[0]
         if len(candidates) == 1 and len(_state_buttons(self.pages, st)) == 1:
             return self._find_one_way(candidates)
+        if colour and len(candidates) == 1:     # one page: its lit button by its colours, no key pressed
+            lit = self._colour_lit(st)
+            if lit is not None:
+                self._read(st, self.v.frame(), None, lit)
+                return st, lit
         layout = lambda s: tuple(tuple(b["rect"]) for b in _state_buttons(self.pages, s))
         trips = self._safe_trips(candidates)
-        t0, i = time.time(), 0
+        t0, i, last = time.time(), 0, None
         while time.time() - t0 < timeout:
+            if colour and len(candidates) == 1 and self._colour_ready(st):   # (a glance at its colours too)
+                _, n = self._glance(st)
+                if self._colour_agrees(st, n, last):
+                    self._read(st, self.v.frame(), None, n)
+                    return st, n
+                last = n
             key, back = trips[i % len(trips)]
             i += 1
             weak = len(candidates) == 1         # (one page expected: a looser fit, confirmed below)
@@ -4738,6 +4904,7 @@ class _Crawler:
             if fits and len({layout(s) for s in fits}) == 1:
                 s = next(iter(fits))
                 self._read(s, a, b, fits[s])
+                self._keys_found(s)
                 return s, fits[s]
         raise Lost("couldn't find the highlight on %s" % (st,) if len(candidates) == 1
                    else "couldn't tell which menu VLC is on")
@@ -5381,6 +5548,8 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
         trips = (i18n.log("{n} round trips, darkened", n=sp.get("round trips", 0)) if c.dark_ok else
                  i18n.log("{n} round trips, as it is", n=sp.get("round trips", 0)) if c.dark_ok is False else
                  i18n.log("{n} round trips", n=sp.get("round trips", 0)))
+        if sp.get("colour checks"):
+            trips = i18n.log("{trips}, {n} looks at the colours", trips=trips, n=sp["colour checks"])
         log("  " + i18n.log("the time: highlight checks {checks:.0f} s ({trips}; of it darkening {darkening:.0f} s), pages' "
                             "frames {frames:.0f} s, waiting for words {words:.0f} s; the rest, moving page to page and VLC "
                             "opening {rest:.0f} s", checks=sp.get("highlight checks", 0), trips=trips,
@@ -5546,6 +5715,7 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
                     pass
     c.pool.shutdown(wait=False)
     c.more.shutdown(wait=False)
+    draw_highlights(drive, pages, result, out_dir, log)
     if _rapid:
         read_again(result, out_dir, log)
     for b, seconds in menu_only(result, structure):
@@ -5573,6 +5743,89 @@ def _crawl(drive, vlc_dir, structure, out_dir, log=print, everything=False, tv=F
         out["found"]["reader"] = "rapidocr"
     out["anchored"] = [[t, k] for t, k in sorted((anchored or {}).items(), key=lambda kv: str(kv[0]))]
     return finish_crawl(out, out_dir)
+
+
+def draw_highlights(drive, pages, result, out_dir, log=print):
+    """Each pictured page's buttons drawn lit, as a player lights them (dvdspu), for its picture: the page's
+    subpicture read from the disc's menu file once VLC's let go of it, the pages in the order they're on the
+    disc (one reader: few seeks), from plain packs only; a page whose subpicture is scrambled (Spider-Man's)
+    goes without, as before. Each button's lit picture saved beside the page's (page_..._lit<n>.png, the
+    button's "highlight"); not for a button pictured selected already (its "picture")."""
+    from . import dvdspu
+    vt = os.path.join(drive, "VIDEO_TS") if os.path.isdir(os.path.join(drive, "VIDEO_TS")) else drive
+    try:
+        names = {f.upper(): os.path.join(vt, f) for f in os.listdir(vt)}
+    except OSError:
+        return
+    todo = []
+    for page in result:
+        if not page.get("image") or "domain" not in page:
+            continue
+        st = (page["domain"], page["page"], page["program"])
+        p = pages.get(st[:2])
+        if not p or not p.get("cells") or not p.get("palette"):
+            continue
+        starts = [c for c in p.get("program_cells") or [1] if 1 <= c <= len(p["cells"])] or [1]
+        k = st[2] - 1
+        if not 0 <= k < len(starts):
+            continue
+        cells = p["cells"][starts[k] - 1:(starts[k + 1] - 1 if k + 1 < len(starts) else None)]
+        if cells:
+            todo.append((str(st[0]), cells[0]["first"], cells[-1]["last"], st, page, p))
+    if not todo:
+        return
+    files, pal, drawn, scrambled, buttons_lit = {}, {}, 0, 0, 0
+    try:
+        for dom, first, last, st, page, p in sorted(todo, key=lambda t: (t[0], t[1])):
+            base = "VIDEO_TS" if st[0] == "vmgm" else "VTS_%02d_0" % st[0]
+            if base not in files:
+                vob, ifo = names.get(base + ".VOB"), names.get(base + ".IFO")
+                files[base] = open(vob, "rb") if vob else None
+                try:
+                    with open(ifo, "rb") as fh:
+                        pal[base] = _pal_menus(fh.read())
+                except (OSError, TypeError):
+                    pal[base] = False
+            fh = files[base]
+            if fh is None:
+                continue
+            try:
+                unit, pci = dvdspu.read_unit(fh, first, last)
+            except dvdspu.Scrambled:
+                scrambled += 1
+                continue
+            except OSError as e:
+                log("  " + i18n.log("page {page} of {where}: its highlights couldn't be read ({error})",
+                                    page=st[1], where=_domain_name(st[0]), error=e))
+                continue
+            sub = dvdspu.decode(unit)
+            if not sub or not pci:
+                continue
+            raw = {b["n"]: b for b in dvdspu.buttons(pci)}
+            lit_here = 0
+            for e in page["buttons"]:
+                if e.get("picture") or e["n"] not in raw:
+                    continue
+                img = dvdspu.lit(sub, raw[e["n"]], p["palette"], pal[base])
+                if img is not None:
+                    name = "page_%s_%d_%d_lit%d.png" % (st + (e["n"],))
+                    img.save(os.path.join(out_dir, name))
+                    e["highlight"] = name
+                    lit_here += 1
+            if lit_here:
+                drawn += 1
+                buttons_lit += lit_here
+    finally:
+        for fh in files.values():
+            if fh:
+                fh.close()
+    log("  " + i18n.log("highlights drawn from the disc's subpictures: {buttons} buttons on {drawn} of {pages} "
+                        "pages", buttons=buttons_lit, drawn=drawn, pages=len(todo))
+        + ((" " + i18n.log("({n} scrambled: left as they are)", n=scrambled)) if scrambled else ""))
+
+
+def _domain_name(d):
+    return i18n.log("the disc's first menus") if d == "vmgm" else i18n.log("title set {vts}", vts=d)
 
 
 def finish_crawl(out, out_dir):
@@ -6681,6 +6934,7 @@ def title_pictures(out, out_dir, anchored=None):
             shown = {"image": os.path.join(out_dir, b.get("picture") or p["image"]), "rect": list(b["rect"]),
                      "text": b.get("text") or "", "_rects": [x["rect"] for x in p["buttons"]],
                      "_words": b.get("words"), "lit": bool(b.get("picture")),
+                     **({"highlight": os.path.join(out_dir, b["highlight"])} if b.get("highlight") else {}),
                      **({"page_from": came} if came else {}), **({"page_trail": trail} if trail else {}),
                      **({"description": b["description"]} if b.get("description") else {}),
                      **({"shape": [list(p) for p in b["shape"]]} if b.get("shape") else {})}
@@ -6710,6 +6964,8 @@ def title_pictures(out, out_dir, anchored=None):
                                                "rect": list(b["rect"]), "text": b.get("text") or "",
                                                "_rects": [x["rect"] for x in p["buttons"]], "_words": b.get("words"),
                                                "lit": bool(b.get("picture")), "page_from": way[-1], "page_trail": way,
+                                               **({"highlight": os.path.join(out_dir, b["highlight"])}
+                                                  if b.get("highlight") else {}),
                                                **({"shape": [list(q) for q in b["shape"]]} if b.get("shape") else {}),
                                                **({"pressed": pressed_first(p, b, o.get("by"))}
                                                   if pressed_first(p, b, o.get("by")) else {})})
@@ -7177,12 +7433,16 @@ def tv_pictures(tv, out_dir, pictures=None, pages=None):
             st = tuple(r["page"]) if r.get("page") else None
             came = page_from(states, st) if st in states else ""
             trail = page_trail(states, st) if st in states else []
+            # (its button drawn lit, the crawl's draw_highlights: the page's button where the reading is)
+            lit_by = next((x["highlight"] for x in (states.get(st) or {}).get("buttons") or []
+                           if x.get("highlight") and list(x["rect"]) == list(r["rect"])), None)
             # (its outline round its description's lines too: part of its title there)
             out[r["title"]] = {"image": os.path.join(out_dir, r["image"]),
                                "rect": outline(r.get("words"), r.get("description_words") if r.get("words") else None) or list(r["rect"]),
                                "button": list(r["rect"]), "text": r.get("on_button", r.get("read") or r["text"]),
                                "alone": bool(r.get("alone")),       # (what was read, as a film's: put right, "read")
                                "lit": bool(r.get("lit")),              # (the page drawn with its button selected)
+                               **({"highlight": os.path.join(out_dir, lit_by)} if lit_by and not r.get("lit") else {}),
                                **({"page_from": came} if came else {}), **({"page_trail": trail} if trail else {}),
                                **({"description": r["description"]} if r.get("description") else {}),
                                **({"shape": [list(p) for p in r["shape"]]} if r.get("shape") else {})}

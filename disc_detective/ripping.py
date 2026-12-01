@@ -29,7 +29,12 @@ def makemkv_read(drive, exe, job=None, save=None):
     if job is not None:
         job.stoppers.append(mkv.stop)
     di.logger.info(i18n.log("MakeMKV reads {drive}", drive=drive))
-    reading = mkv.read_titles(makemkv.makemkv_source(drive))
+    try:
+        reading = mkv.read_titles(makemkv.makemkv_source(drive))
+    except RuntimeError:
+        if job is not None:
+            job.check()                     # (called off, MakeMKV stopped: not a reading gone wrong)
+        raise
     if job is not None:
         job.check()
     if save:
