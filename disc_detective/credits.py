@@ -2737,7 +2737,7 @@ class Scan:
             base[n] = (TITLE_BOOST, text)
             if not any(r == text for _, r in reads.setdefault(n, [])):
                 reads[n].append((None, text))
-        new = []
+        new, said_ = [], collections.Counter()
         for n, (own, text) in base.items():
             agree = self.title_agrees(n, text, why)
             pts = own + min(TITLE_AGREE_MOST, TITLE_AGREE * len(agree))
@@ -2750,12 +2750,14 @@ class Scan:
                 new.append(n)
                 self.boosted.setdefault(n, t)
                 why[n].add("title " + " ".join(norm(text)))
-                self.log("the title %s names %s%s" % (text, self.ix.title(n)[0], said))
+                said_[(text, self.ix.title(n)[0], "", said)] += 1
             else:
-                self.log("the title %s names %s, now%s" % (text, self.ix.title(n)[0], said))
+                said_[(text, self.ix.title(n)[0], ", now", said)] += 1
             self.title_pts[n], self.title_bonus[n] = pts, pts - own
             score[n] += more
             self.cast[n] += max(0.0, own_more)     # (the bonus widens the ranking's gap; never counted as cast read)
+        for (text, name, now, said), k in said_.items():   # (films of one name, once: "names Sisters (0.3), 7 films")
+            self.log("the title %s names %s%s%s%s" % (text, name, now, said, ", %d films of that name" % k if k > 1 else ""))
         return new
 
     def title_own(self, n):

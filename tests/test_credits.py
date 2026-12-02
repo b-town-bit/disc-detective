@@ -779,6 +779,24 @@ def test_a_title_other_evidence_agrees_with_gets_a_bonus(monkeypatch):
     assert s.title_agrees(2, "IN THE NAVY", why) == ["another title", "names"]
     assert credits.TITLE_AGREE_MOST == 1.5 and min(credits.TITLE_AGREE_MOST, credits.TITLE_AGREE * 3) == 1.5
 
+
+def test_films_of_one_name_a_title_names_are_logged_once(monkeypatch):
+    """In the Navy's billing "ANDREWS SISTERS" names every film called Sisters alike: one line for them, with how
+    many, not a line each."""
+    found = {"ANDREWS SISTERS": [(n, 100, [(0.6, ())]) for n in (1, 2, 3)]}
+    monkeypatch.setattr(credits, "name_scores", lambda con, text, m, types=None: found.get(text, []))
+    s = _titled([[0.1, 40.0, "ANDREWS SISTERS", 2, 0, 1.0, 0.0]])
+    s.ix.ti = None
+    s.ix.title = lambda n: ("Sisters", 1990 + n, "movie", 86)
+    s.ix.votes = lambda n: 100
+    s.src = type("Src", (), {"dur": 86 * 60})()
+    s.want, s.candidates, s.boosted, s.title_pts, s._found, s.disc_words = "film", [], {}, {}, {}, frozenset()
+    s.cast, lines = collections.Counter(), []
+    s.log = lines.append
+    s.frames = [{"t": "0:00:40", "rows": [{"person": True, "text": "BUD ABBOTT"}]}]
+    s.title_evidence(collections.Counter(), collections.defaultdict(set), 40.0)
+    assert len(lines) == 1 and lines[0].startswith("the title ANDREWS SISTERS names Sisters (") and         lines[0].endswith(", 3 films of that name")
+
 def test_a_title_named_like_a_guess_boosts_its_film():
     """The opening's title held and named like one guess alone, whole name to whole name and as long as the title:
     that film's (boosted; the names still to agree). A part of a name, a film of another length, one frame, a guess

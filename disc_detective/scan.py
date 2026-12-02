@@ -1093,10 +1093,16 @@ class Scan:
         # (read only to tell which of the disc's known films each title is: each title's own answer, its words that
         # title's alone -- never the disc's, nor a film the disc is as a whole)
         each = bool(rep.get("unsure_titles")) and di.is_probable(rep.get("candidates")) and             all(t["id"] in with_copies(rep.get("titles"), rep["unsure_titles"]) for t in titles)
-        if each:
+        # (several titles read, each naming a film of its own -- a double feature's: said a title at a time, not as
+        # "no one film" -- Little Drummer Boy & Cricket on the Hearth, each special by its own opening)
+        own = [(a.get("winner") or {}).get("imdb_id") for a in answers]
+        several = len(answers) > 1 and all(own) and len(set(own)) == len(own)
+        if each or several:
             for title, a in zip(titles, answers):
                 named = (a.get("winner") or {}).get("name") or ((a.get("window") or [{}])[0] or {}).get("name")
                 di.logger.info(i18n.log("{title}'s credits name {film}", title=title["id"], film=named or i18n.log("nothing")))
+            di.logger.info(i18n.log("the credits read: {grabs} frames in {seconds:.0f} s", grabs=grabs,
+                                    seconds=time.time() - t0))
         elif win:
             di.logger.info(i18n.log("the credits name {film} ({year}), by {how}: {grabs} frames in {seconds:.0f} s",
                                     film=win["name"], year=win.get("year"), how=answer.get("by"),

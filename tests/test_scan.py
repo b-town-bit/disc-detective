@@ -223,9 +223,10 @@ def test_a_step_runs_alone_or_on_the_state_handed_in(tmp_path, imdb_dir, isolate
 
 def test_a_state_s_stakeout_is_kept_and_detect_puts_its_names_on_the_report(tmp_path, isolated, monkeypatch):
     """Detect titles alone (Scan.command "detect"): the menus staked out, the titles named, kept on the report for
-    you to confirm; the scan again on that state: the stakeout kept, not staked out again."""
+    you to confirm; the scan again on that state: the stakeout kept, not staked out again. (A folder, never a
+    drive: a disc left in E: was read by its program step.)"""
     from disc_detective import menus
-    rep0 = {"content_hash": "AB" * 16, "format": "DVD", "kind": "movie", "path": "E:\\", "status": "best guess: x",
+    rep0 = {"content_hash": "AB" * 16, "format": "DVD", "kind": "movie", "path": str(tmp_path), "status": "best guess: x",
             "candidates": [{"kind": "movie", "name": "Film", "imdb_id": "tt1", "score": 70}], "discdb": {"hit": None},
             "labels": {}, "titles": [{"id": "Title 1", "role": "feature", "duration": 5000},
                                      {"id": "Title 2", "role": "extra", "duration": 300}]}
@@ -236,7 +237,7 @@ def test_a_state_s_stakeout_is_kept_and_detect_puts_its_names_on_the_report(tmp_
     staked = []
     s.stakeout = lambda rep, vlc: staked.append(1) or raw
     s.name_titles = lambda got, rep: dict(got["found"])
-    got = s.command("detect", "E:\\", state=dict(rep0))
+    got = s.command("detect", str(tmp_path), state=dict(rep0))
     assert staked == [1] and got["menu_raw"] is raw and got["detected"]["Title 2"]["title"] == "Making Of"
     # its state handed to a scan: the stakeout kept
     s2 = scan.Scan(core.cli_args(["--offline"]))
@@ -244,7 +245,7 @@ def test_a_state_s_stakeout_is_kept_and_detect_puts_its_names_on_the_report(tmp_
     s2.menus_witness = lambda drive, args, rep, staked=False: rep
     s2.name_titles = lambda got, rep: dict(got["found"])
     s2.before = got
-    again = s2.menus("E:\\", core.cli_args([]), dict(rep0))
+    again = s2.menus(str(tmp_path), core.cli_args([]), dict(rep0))
     assert again["menu_raw"] is raw
 
 
@@ -495,6 +496,19 @@ def test_credits_read_to_tell_titles_apart_name_each_title_not_the_disc(monkeypa
     assert "Title 3's credits name A Close Shave" in said and "Title 7's credits name The Wrong Trousers" in said
     assert not any("name no one film" in line for line in said)
     assert seen == [[]]                                     # (no words of theirs the disc's)
+    # (a double feature read with nothing unsure -- Little Drummer Boy & Cricket on the Hearth, forced: each title
+    # naming its own film is said a title at a time too, not "no one film; close: both")
+    said.clear()
+    core.logger.addHandler(hear)
+    core.logger.setLevel(logging.INFO)
+    try:
+        s.credits("E:\\", s.args(), {"content_hash": "F" * 32, "format": "Blu-ray", "path": "E:\\", "kind": "collection",
+                                     "titles": titles, "candidates": [{"score": 50, "kind": "collection"}]})
+    finally:
+        core.logger.removeHandler(hear)
+        core.logger.setLevel(level)
+    assert "Title 3's credits name A Close Shave" in said and "Title 7's credits name The Wrong Trousers" in said
+    assert not any("name no one film" in line for line in said) and any(x.startswith("the credits read:") for x in said)
 
 
 def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
