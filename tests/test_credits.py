@@ -531,6 +531,19 @@ def _titled(titles, people=()):
     return s
 
 
+
+def test_a_shaky_line_as_big_as_a_sure_title_line_is_its_title_too():
+    """Frosty the Snowman's card: FROSTy read sure, its hand-lettered SNOWMAN not ("STONMaN", 0.67) -- as big as
+    FROSTy in its block, it's the title's too, and the two name Frosty the Snowman alone (FROSTy alone names Frosty
+    Returns as well). A shaky line alone, or one much smaller or bigger than the sure line, still isn't."""
+    frosty = ("FROSTy", (500, 300, 1400, 700), 0.30, 0.86, 5.7)
+    snowman = ("STONMaN", (420, 700, 1600, 1000), 0.31, 0.67, 0.9)
+    year = ("MCMLXIX VideocRaFT InTeRNaTiONaL, LiMiTed", (300, 1150, 1700, 1220), 0.047, 0.86, 0.0)
+    assert credits.title_lines([[frosty, snowman, year]]) == ("FROSTy STONMaN", 0.31)
+    assert credits.title_lines([[snowman, year]]) == (None, 0.0)                          # (no sure line beside it)
+    assert credits.title_lines([[frosty, snowman[:3] + (0.4,) + snowman[4:]]])[0] == "FROSTy"   # (too unsure)
+    assert credits.title_lines([[frosty, snowman[:2] + (0.1,) + snowman[3:]]])[0] == "FROSTy"   # (a smaller line)
+
 def test_a_title_seen_once_looked_at_again(monkeypatch):
     """Big lettering read in one frame: its card read again either side; a re-read like it counts as held, and the
     fuller reading is kept (A Charlie Brown Christmas' title card, animating on and off)."""

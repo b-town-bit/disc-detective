@@ -150,6 +150,8 @@ TITLE_MIN = 0.05            # (a title's letters, of the frame's height, at leas
 TITLE_NEAR = 0.5            # (a title's lines: its block's lines this near its biggest letters' size, and the small
 TITLE_SMALL = {"the", "a", "an", "of", "and", "in", "on", "to", "for"}   #  joining words between them: "THE")
 TITLE_SURE = 0.85           # (OCR this sure of a title's lines, at least: a big shape read as "n" isn't one)
+TITLE_SHAKY = 0.5           # (a line less sure, down to this, as big as a sure one in its block: its title's too --
+                            #  Frosty the Snowman's hand-lettered SNOWMAN, "STONMaN" at 0.67, beside "FROSTy" at 0.86)
 TITLE_LETTERS = 3           # (letters in a title's biggest line, at least)
 TITLE_WORDS = (1, 10)
 TITLE_NOT = re.compile(r"\b(presents?|presentation|production|release[sd]?|releasing|distribut\w*)\b", re.I)   # (a company's card)
@@ -214,7 +216,9 @@ def title_lines(blocks, others=False, frame=None):
     best = (None, 0.0)
     used, lines = 0, []
     for blk in blocks:
-        blk = card_order([x for x in blk if x[3] >= TITLE_SURE])
+        sure = max((x[2] for x in blk if x[3] >= TITLE_SURE), default=0.0)
+        blk = card_order([x for x in blk if x[3] >= TITLE_SURE or x[3] >= TITLE_SHAKY and sure and
+                          TITLE_NEAR * sure <= x[2] <= sure / TITLE_NEAR])
         if not blk:
             continue
         k_top = max(range(len(blk)), key=lambda k: blk[k][2])
