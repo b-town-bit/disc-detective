@@ -2657,6 +2657,14 @@ class Scan:
         """The reading's search found a name that needs words read elsewhere (a side of its colon)."""
         return any(need for _, _, scores in self.__dict__.get("_found", {}).get(text) or () for _, need in scores)
 
+    def in_a_name(self, x):
+        """A title line that's part of a person's name read on its frame -- the name's lines stacked, the bigger read
+        alone (Santa Claus Is Comin' to Town's "FRED" over "ASTAIRE", the row "FRED AstaiRE" a person): billing, not
+        a title, never searched apart from the name it belongs to."""
+        words, at = set(norm(x[2])), fmt(x[1])
+        return bool(words) and any(r.get("person") and words < set(norm(r.get("text") or ""))
+                                   for fr in getattr(self, "frames", ()) if fr["t"] == at for r in fr["rows"])
+
     def not_a_title_kept(self, text):
         """not_titles, kept a scan by the reading (one card read several ways, each looked at once)."""
         kept = self.__dict__.setdefault("_not_title", {})
@@ -2668,7 +2676,7 @@ class Scan:
         """The words read so far, a name's other words looked for among them: the disc's own (its label's, its
         menus'), the opening's lettering and rows."""
         frames, titles = getattr(self, "frames", ()), getattr(self, "titles", ())
-        key = (len(frames), len(titles), tuple(x[2] for x in titles))
+        key = (len(frames), len(titles), tuple(x[2] for x in titles), frozenset(getattr(self, "disc_words", ())))
         if getattr(self, "_seen_key", None) != key:
             self._seen_key = key
             self._seen = set(getattr(self, "disc_words", ())) | {w for x in titles for w in norm(x[2])} | \
@@ -2703,7 +2711,7 @@ class Scan:
             if k in done:                                                 #  a name's other side wants them)
                 continue
             done.add(k)
-            if self.not_a_title_kept(x[2]):
+            if self.not_a_title_kept(x[2]) or self.in_a_name(x):
                 continue
             films = self.title_films(x[2])
             for s, n in films:                 # (named as well as others: a word many films' names are, weaker)
@@ -2754,7 +2762,7 @@ class Scan:
             return {}
         held = self.held_titles()
         read = list(dict.fromkeys(x[2] for x in self.titles
-                                  if held[x[2]] >= TITLE_HELD and not self.not_titles(x[2])))
+                                  if held[x[2]] >= TITLE_HELD and not self.not_titles(x[2]) and not self.in_a_name(x)))
         m = self.src.dur / 60
         fits = lambda c: not c.get("runtime") or runtime_fits(c["runtime"], m) or c["runtime"] > m and runtime_fits(
             c["runtime"], m, c.get("type") or self.ix.title(int(c["imdb_id"][2:]))[2])   # (its type: a TV slot)
@@ -2765,6 +2773,33 @@ class Scan:
                 hits = [c for c in hits if c.get("runtime") and abs(c["runtime"] - m) <= 6 or c.get("year") in self.years]
             if len(hits) == 1:
                 out.setdefault(int(hits[0]["imdb_id"][2:]), text)
+                continue
+            by_n = {int(c["imdb_id"][2:]): c for c in self.candidates if str(c.get("imdb_id") or "").startswith("tt")}
+            own = [n for n, rest in self.own_words().items()        # (or the words only one of the guesses has)
+                   if all(near_word(r, norm(text)) for r in rest) and fits(by_n[n])]
+            if len(own) == 1:
+                out.setdefault(own[0], text)
+        return out
+
+    def own_words(self):
+        """What sets each guess apart from guesses sharing its lead, the lead on the disc already (its label, its
+        menus, the opening): Kung Fu Panda Secrets Collection's "Kung Fu Panda: Secrets of the" Scroll / Masters /
+        Furious Five -- a held title reading "SCROLL" names its short, as its whole name would. {IMDb number: [its own
+        words]}; a guess with no kin, or whose lead the disc hasn't shown, none."""
+        names = {int(c["imdb_id"][2:]): norm(c["name"]) for c in self.candidates or ()
+                 if str(c.get("imdb_id") or "").startswith("tt")}
+        out = {}
+        for n, w in names.items():
+            kin = [v for m, v in names.items() if m != n and len(v) > 2 and v[:2] == w[:2] and v != w]
+            if not kin:
+                continue
+            lead = 0
+            while lead < len(w) - 1 and all(len(v) > lead and v[lead] == w[lead] for v in kin):
+                lead += 1
+            rest = [x for x in w[lead:] if x not in TITLE_SMALL]
+            others = {x for v in kin for x in v[lead:]}
+            if rest and not set(rest) & others and set(w[:lead]) - TITLE_SMALL <= self.seen_words():
+                out[n] = rest
         return out
 
     def not_titles(self, text):

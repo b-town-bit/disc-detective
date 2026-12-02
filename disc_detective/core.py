@@ -1344,6 +1344,26 @@ def without_lost_copies(listed):
     return [t for t in listed if not lost(t)]
 
 
+KIND_DECIDES, KIND_STRONG, KIND_SOFT = "decides", "strong", "soft"   # (how much a vote on the disc's kind counts)
+
+
+def kind_vote(rep, kind, weight, by):
+    """One piece of evidence on what the disc is, a film's or a show's (the user's, 2026-12-02: the structure's
+    reading is the first guess, voted on with everything else -- your answer, TheDiscDB, the label, the searches, the
+    menus, the credits): kept on the report, in the order found, for the log (kind_said)."""
+    rep.setdefault("kind_votes", []).append({"kind": kind, "weight": weight, "by": by})
+
+
+def kind_said(rep):
+    """The disc's kind and the votes on it, for the log: "a film: your answer (decides); the structure: 2
+    episode-length titles (a show's, soft)"."""
+    word = {"movie": "a film", "tv": "a show", "collection": "films", "unknown": "unknown"}
+    votes = "; ".join("%s (%s%s)" % (v["by"], "" if v["kind"] == rep.get("kind") else word.get(v["kind"], v["kind"]) + "'s, "
+                                      if v["kind"] in ("movie", "tv") else "", v["weight"])
+                      for v in rep.get("kind_votes") or [])
+    return "%s: %s" % (word.get(rep.get("kind"), rep.get("kind")), votes or "no evidence")
+
+
 def classify(titles, fmt):
     """Label each title: junk / duplicate / play-all / version / feature / episode / extra."""
     for t in titles:
@@ -3891,24 +3911,37 @@ def special_on_disc(con, queries, titles, facts):
     if not best:
         return None
     main, c = best
-    rt = c[0]["runtime"]
-    # Which title is the special itself: of the titles about that long (IMDb's runtime is often a
-    # broadcast length), the one with the full set of soundtracks. Rudolph's special has English
-    # 5.1 and 2.0, Spanish and French; a 47-minute featurette beside it, English stereo only.
+    as_short_film(titles, c[0], main)
+    return c
+
+
+def as_short_film(titles, film, main=None):
+    """The disc turned out to be one film shorter than a feature -- a TV special, a TV movie, a short (Rudolph the
+    Red-Nosed Reindeer, 47 minutes in IMDb, 52 on the disc, beside a 47-minute documentary): the title as long as
+    the film its feature, the rest extras. Of the titles about that long (IMDb's runtime is often a broadcast
+    length), the one with the full set of soundtracks: Rudolph's special has English 5.1 and 2.0, Spanish and
+    French, the featurette English stereo only. main: the title tried for it, if none's that long. False if nothing
+    on the disc is."""
+    rt = film.get("runtime")
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
+                and t.get("duration", 0) >= 10 * 60]
+    if not rt or not playable:
+        return False
     near = [t for t in playable if 0.8 * rt <= t["duration"] / 60 <= 1.3 * rt]
     richness = lambda t: (len({a.get("lang") for a in t.get("audio") or []}),
                           max([a.get("channels") or 0 for a in t.get("audio") or []] or [0]),
                           -abs(t["duration"] / 60 - rt))
-    if near:
-        main = max(near, key=richness)
+    main = max(near, key=richness) if near else main
+    if main is None:
+        return False
     for t in titles:
         if t is main:
-            t["role"], t["note"] = Role.FEATURE, "the special: %s (%s, %d min)" % (c[0]["name"], c[0]["year"], rt)
+            t["role"], t["note"] = Role.FEATURE, "the special: %s (%s, %d min)" % (film["name"], film.get("year"), rt)
             t.pop("episode_index", None)
         elif t.get("role") in (Role.EPISODE, Role.FEATURE, Role.VERSION, Role.PART):
             t["role"], t["note"] = Role.EXTRA, t.get("note") or ""
             t.pop("episode_index", None)
-    return c
+    return True
 
 
 def _franchise(con, letters):
@@ -6531,6 +6564,10 @@ def identify(root, args):
         titles, kind, obfuscated = [], "unknown", False
         rep["structure_error"] = str(exc)
     rep["kind"] = kind
+    if kind in ("tv", "movie"):
+        n_eps = sum(1 for t in titles if t.get("role") == Role.EPISODE)
+        kind_vote(rep, kind, KIND_SOFT, "the structure: %d episode-length titles" % n_eps if kind == "tv"
+                  else "the structure: a feature-length title")
     rep["playlist_obfuscation"] = obfuscated
     rep["discdb_roles"] = discdb_roles(titles, (db.get("hit") or {}))
     number_episodes(titles)
@@ -6631,8 +6668,10 @@ def identify(root, args):
             # (the disc's kind too, not only the search's: Gladiator 4K's structure says nothing
             # sure, TheDiscDB a film; the case card said "Disc")
             kind = rep["kind"] = "tv" if pt["season"] is not None else "movie"
+            kind_vote(rep, kind, KIND_DECIDES, "TheDiscDB")
         if db["hit"] and str(db["hit"].get("type", "")).lower() in ("series", "tv", "show") and kind != "tv":
             kind = rep["kind"] = "tv"           # TheDiscDB files it under a series (a special's disc)
+            kind_vote(rep, "tv", KIND_DECIDES, "TheDiscDB files it under a series")
             eps = [t for t in titles if t["role"] == Role.EPISODE]
             facts = {k: v for k, v in facts.items() if k != "feature_minutes"}
             if eps:
@@ -6642,12 +6681,14 @@ def identify(root, args):
         hit_is_movie = db["hit"] and str(db["hit"].get("type", "")).lower() == "movie"
         if db["hit"] and discdb_extras_disc(titles, db["hit"]):
             kind = rep["kind"] = "movie"         # the film's extras disc: the film isn't on it
+            kind_vote(rep, "movie", KIND_DECIDES, "TheDiscDB: the film's extras disc")
             rep["extras_disc"] = True
             facts = {k: v for k, v in facts.items() if k not in ("feature_minutes", "episode_minutes", "episode_count")}
             rep["facts"] = facts
             eps = []
         elif kind == "tv" and not pt["season"] and not pt["films"] and (hit_is_movie or personal) and as_movie(titles, named_ids):
             kind = "movie"                     # your answer / TheDiscDB say film: the "episodes" are reels
+            kind_vote(rep, "movie", KIND_DECIDES, "your answer" if personal else "TheDiscDB")
             facts = movie_facts(titles, facts)
             rep["facts"] = facts
             rep["kind"] = kind
@@ -6672,6 +6713,7 @@ def identify(root, args):
         queries.insert(0, (sib_tv["title"], False))
         if kind == "movie" and as_tv(titles):
             kind = rep["kind"] = "tv"
+            kind_vote(rep, "tv", KIND_STRONG, "a disc of the same set you confirmed is a show's")
             number_episodes(titles)
             eps = [t for t in titles if t["role"] == Role.EPISODE]
             facts = {k: v for k, v in facts.items() if k != "feature_minutes"}
@@ -6680,10 +6722,12 @@ def identify(root, args):
             rep["facts"] = facts
     if kind == "unknown" and lp and lp.get("season"):
         kind = rep["kind"] = "tv"          # structure unreadable, but the label names a season
+        kind_vote(rep, "tv", KIND_STRONG, "the label names a season")
     if kind == "movie" and lp and lp.get("season") and not (anchor and pt.get("films")) and as_tv(titles):
         # the label (or your answer) names a season and disc: a TV disc whose two-hour
         # finale looked like a film
         kind = rep["kind"] = "tv"
+        kind_vote(rep, "tv", KIND_STRONG, "the label names a season and disc")
         number_episodes(titles)
         eps = [t for t in titles if t["role"] == Role.EPISODE]
         facts = {k: v for k, v in facts.items() if k != "feature_minutes"}
@@ -6697,6 +6741,7 @@ def identify(root, args):
         # episodes, not a film's two cuts; the disc's titles must read that way too
         if settled in IMDB_TV_TYPES and kind != "tv" and as_tv(titles):
             kind = rep["kind"] = "tv"
+            kind_vote(rep, "tv", KIND_STRONG, "the credits name a show")
             number_episodes(titles)
             eps = [t for t in titles if t["role"] == Role.EPISODE]
             facts = {k: v for k, v in facts.items() if k != "feature_minutes"}
@@ -6706,6 +6751,7 @@ def identify(root, args):
             rep["kind_by"] = "credits"
         elif settled not in IMDB_TV_TYPES and kind == "tv" and as_movie(titles, named_ids):
             kind = rep["kind"] = "movie"
+            kind_vote(rep, "movie", KIND_STRONG, "the credits name a film")
             facts = movie_facts(titles, facts)
             rep["facts"] = facts
             eps = []
@@ -6767,6 +6813,16 @@ def identify(root, args):
                                                    collection_name(own["query"]) if own.get("query") else None,
                                                    film_imdb) or picked
                     rep["candidates"] = [picked] if picked else imdb_candidates(con, queries, kind, facts)
+                    if picked and picked.get("kind") == "movie" and kind == "tv" and anchor and not menu_answer \
+                            and pt["season"] is None and not pt.get("films") and as_short_film(titles, picked):
+                        # your answer or TheDiscDB a film, as_movie finding no feature-length title: it decides all
+                        # the same, the title as long as the film its feature (Rudolph's special, 52 minutes on
+                        # the disc, beside a 47-minute documentary: the structure's two "episodes")
+                        kind = rep["kind"] = "movie"
+                        kind_vote(rep, "movie", KIND_DECIDES, "your answer" if personal else "TheDiscDB")
+                        facts = movie_facts(titles, facts)
+                        rep["facts"] = facts
+                        eps = []
                     if not rep["candidates"] and not anchor and lp and lp.get("short_query"):
                         # nothing for the whole label: try it without its short trailing code (_DES)
                         rep["candidates"] = imdb_candidates(con, [(lp["short_query"], False)], kind, facts)
@@ -6791,6 +6847,7 @@ def identify(root, args):
                                 abs(mc[0]["runtime"] - longest / 60) <= max(15, 0.2 * longest / 60)
                             if is_probable(mc) and fits and mc[0]["score"] > tv_best and as_movie(titles, named_ids):
                                 kind = rep["kind"] = "movie"
+                                kind_vote(rep, "movie", KIND_STRONG, "a film as long as its longest title matches better than any show")
                                 facts = movie_facts(titles, facts)
                                 rep["facts"] = facts
                                 rep["candidates"] = mc
@@ -6799,7 +6856,10 @@ def identify(root, args):
                     # (a collection has no votes of its own; its films carry them)
                     weak_tv = not is_probable(rep["candidates"]) or (tv_top and tv_top.get("kind") != "collection"
                                                                      and (tv_top.get("votes") or 0) < 1000)
-                    if kind == "tv" and weak_tv and not anchor:
+                    # (the structure the only word for a show -- two episode-length titles, no season named, nothing
+                    # else voting -- a film or special matching better outvotes it however well a show matched)
+                    thin_tv = sum(1 for t in titles if t.get("role") == Role.EPISODE) <= 2 and                         not (lp or {}).get("season") and                         all(v["weight"] == KIND_SOFT for v in rep.get("kind_votes") or [] if v["kind"] == "tv")
+                    if kind == "tv" and (weak_tv or thin_tv) and not anchor:
                         # a TV special, a TV movie or a short (Rudolph the Red-Nosed Reindeer, a 47-
                         # minute TV movie, plus its extras): too short for a film, but one title on
                         # the disc is exactly as long as a well-known one of those. Also when the only
@@ -6819,6 +6879,7 @@ def identify(root, args):
                             sp = None
                         if sp:
                             kind = rep["kind"] = "movie"
+                            kind_vote(rep, "movie", KIND_STRONG, "a special or TV movie as long as one of its titles matches better")
                             facts = movie_facts(titles, facts)
                             rep["facts"] = facts
                             rep["candidates"] = sp
@@ -6838,6 +6899,7 @@ def identify(root, args):
                         if tc and tc[0].get("name_score", 0) >= 0.999 and tc[0].get("votes", 0) >= 10000 \
                                 and (not top_m or top_m.get("name_score", 0) < 0.999) and as_tv(titles):
                             kind = rep["kind"] = "tv"
+                            kind_vote(rep, "tv", KIND_STRONG, "a well-known show of exactly its name")
                             number_episodes(titles)
                             eps = [t for t in titles if t["role"] == Role.EPISODE]
                             facts = dict(tf, episode_minutes=round(
@@ -6863,6 +6925,7 @@ def identify(root, args):
                                 rep["facts"] = facts
                                 eps = []
                             kind = rep["kind"] = "movie"
+                            kind_vote(rep, "movie", KIND_STRONG, "the label names a film")
                     if not is_probable(rep["candidates"]) and not anchor and kind == "movie" and rep.get("label"):
                         # BCS0NNW1-style codes, HP4: also when the words found only junk (HP-414...)
                         step("code")
@@ -7021,7 +7084,13 @@ def identify(root, args):
             if m and (m.group(1) in paired or t["id"] in paired):
                 paired |= {t["id"], m.group(1)}
     per_title_only = bool(paired) and set(getattr(args, "credits_per_title", None) or {}) <= paired
-    if answer and not db["hit"] and not personal and not per_title_only:
+    confirmed = [] if db["hit"] or personal else credits_confirm(top0, getattr(args, "credits_per_title", None))
+    if confirmed:                         # (each title its own film: the pair confirmed, ahead as the credits put it)
+        rest = max((c.get("score", 0) for c in rep["candidates"][1:]), default=0)
+        top0["score"] = round(max(top0["score"], CREDITS_FLOOR, rest + CREDITS_LEAD), 1)
+        top0["why"] = "; ".join(x for x in (top0.get("why"), "each title's credits name its film") if x)
+        rep["credits_confirmed"] = confirmed
+    if answer and not db["hit"] and not personal and not per_title_only and not confirmed:
         try:
             ccon = imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
             if ccon is not None:
@@ -7137,6 +7206,8 @@ def identify(root, args):
                         if k not in ("feature_minutes", "episode_minutes", "episode_count")}
     for c in rep["candidates"]:
         c.pop("_n", None)
+    if len(rep.get("kind_votes") or []) > 1:     # (more than the structure's word: how the vote went)
+        logger.info(i18n.log("the disc reads as {said}", said=kind_said(rep)))
     rep["status"] = status(rep, key)
     rep["best_guess"], rep["identified_by"] = best_guess(rep)
     if not getattr(args, "no_art", False):
@@ -7830,6 +7901,20 @@ def credits_films(titles, per_title, cands):
         return None
     return films_on_disc(titles, pairs, "%d films, each named by its own title's credits or the scan" % len(pairs),
                          CREDITS_FILMS_SCORE)
+
+
+def credits_confirm(top, per_title):
+    """Each title read naming the film the disc's answer pairs with it (a collection or double feature: The Little
+    Drummer Boy & Cricket on the Hearth, each special's opening its own title): its films confirmed, title by title
+    -- not "no one film" with both close, which brought each film near the pair. The titles confirmed, [title id],
+    else []: one title naming another's film, or none named."""
+    if not top or not per_title or top.get("kind") != "collection":
+        return []
+    film_of = {it.get("title_id"): it.get("imdb_id") for it in top.get("items") or [] if it.get("imdb_id")}
+    named = {tid: ((a or {}).get("winner") or {}).get("imdb_id") for tid, a in per_title.items()}
+    if not named or any(not iid or film_of.get(tid) != iid for tid, iid in named.items()):
+        return []
+    return sorted(named, key=lambda x: _title_num({"id": x}))
 
 
 def credits_cuts(titles, per_title):

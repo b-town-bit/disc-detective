@@ -699,3 +699,17 @@ def test_a_play_all_of_titles_named_on_their_own_is_never_the_film():
     titles = [dict(whole), dict(a), dict(b)]
     assert not core.as_movie(titles, {"Title 2", "Title 3"})                   # (its pieces named: a Play All)
     assert titles[0]["role"] == "play-all"
+
+
+def test_each_title_naming_its_own_film_confirms_the_pair():
+    """The Little Drummer Boy & Cricket on the Hearth: each special's credits name the film the pair has on its
+    title -- the pair confirmed; one naming the other's film, or one naming none, not."""
+    from disc_detective import core
+    top = {"kind": "collection", "items": [{"title_id": "Title 8", "imdb_id": "tt0061496", "name": "Cricket on the Hearth"},
+                                           {"title_id": "Title 17", "imdb_id": "tt0063217", "name": "The Little Drummer Boy"}]}
+    win = lambda iid: {"winner": {"imdb_id": iid}}
+    assert core.credits_confirm(top, {"Title 8": win("tt0061496"), "Title 17": win("tt0063217")}) == ["Title 8", "Title 17"]
+    assert core.credits_confirm(top, {"Title 17": win("tt0063217")}) == ["Title 17"]
+    assert core.credits_confirm(top, {"Title 8": win("tt0063217"), "Title 17": win("tt0061496")}) == []
+    assert core.credits_confirm(top, {"Title 8": win("tt0061496"), "Title 17": {"winner": None}}) == []
+    assert core.credits_confirm(dict(top, kind="movie"), {"Title 8": win("tt0061496")}) == []

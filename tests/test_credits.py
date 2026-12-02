@@ -968,3 +968,41 @@ def test_a_strong_title_well_ahead_is_the_openings_answer():
     sc.cast[trousers], score[trousers] = 1.0, 1.0
     sc.candidates, sc.cast[shave] = [], 3.0                           # (titled, but no guess and no names: a sign)
     assert sc.title_lead(score) is None
+
+
+def test_a_title_line_inside_a_persons_name_is_billing():
+    """Santa Claus Is Comin' to Town's billing: "FRED" stacked over "ASTAIRE", read as two lines, the row "FRED
+    AstaiRE" a person -- "FRED" alone no title, never matched to the guess Fred (1997)."""
+    s = _titled([[0.077, 154.0, "FRED", 7, 3, 1.0, 0.126]])
+    s.frames = [{"t": "0:02:34", "rows": [{"text": "FRED", "person": False}, {"text": "AstaiRE", "person": False},
+                                          {"text": "FRED AstaiRE", "person": True}]}]
+    s.candidates = [{"imdb_id": "tt0119150", "name": "Fred", "year": 1997, "runtime": 84}]
+    s.src, s.years = type("Src", (), {"dur": 48 * 60})(), {}
+    assert s.in_a_name(s.titles[0])
+    assert s.title_matches() == {}
+    s.frames[0]["t"] = "0:05:00"                       # (the name on another frame: says nothing of this one)
+    assert not s.in_a_name(s.titles[0])
+    s.frames = [{"t": "0:02:34", "rows": [{"text": "FRED", "person": True}]}]   # (the whole row the line: no more)
+    assert not s.in_a_name(s.titles[0])
+
+
+def test_the_words_only_one_guess_has_name_it():
+    """Kung Fu Panda Secrets Collection's shorts, all "Kung Fu Panda: Secrets of the ...": a held title reading
+    "SCROLL" names Secrets of the Scroll, as its whole name would -- once the disc shows the lead (its label); a
+    word two of them share, or a guess with no kin, nothing."""
+    guesses = [{"imdb_id": "tt5662106", "name": "Kung Fu Panda: Secrets of the Scroll", "runtime": 22},
+               {"imdb_id": "tt1980162", "name": "Kung Fu Panda: Secrets of the Masters", "runtime": 23},
+               {"imdb_id": "tt1287845", "name": "Kung Fu Panda: Secrets of the Furious Five", "runtime": 24}]
+    s = _titled([[0.2, 10.0, "SCROLL", 3]])
+    s.candidates, s.src, s.years, s.frames = guesses, type("Src", (), {"dur": 23 * 60})(), {}, []
+    s.disc_words = frozenset()
+    assert s.title_matches() == {}                                   # (the lead not on the disc: nothing)
+    s.disc_words = frozenset({"kung", "fu", "panda", "secrets", "collection"})
+    assert s.own_words() == {5662106: ["scroll"], 1980162: ["masters"], 1287845: ["furious", "five"]}
+    assert s.title_matches() == {5662106: "SCROLL"}
+    s.titles = [[0.2, 10.0, "FURIOUS", 3]]                           # (only part of its own words: not it)
+    assert s.title_matches() == {}
+    s.titles = [[0.2, 10.0, "SECRETS", 3]]                           # (the lead they share: none)
+    assert s.title_matches() == {}
+    s.candidates = guesses[:1]                                       # (no kin: no own words)
+    assert s.own_words() == {}
