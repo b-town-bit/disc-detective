@@ -722,10 +722,49 @@ def test_titles_give_the_films_they_name_evidence(monkeypatch):
     assert round(score[1], 2) == 3.0 and s.boosted[1] == 30.0        # (read better: only what's new added)
     assert s.title_phrases() == ["Wait Until Dark", "Dark"] and s.titled()
     s.titles[-1][4] = 6                                              # (the same in a busy scene: weighed down)
-    s.title_pts, s._weighed, score = {}, set(), collections.Counter()
+    s.title_pts, s.title_base, s.title_reads, s.title_bonus, s._weighed, score = {}, {}, {}, {}, set(), collections.Counter()
     s.title_evidence(score, why, 50.0)
     assert round(score[1], 2) == round(3 * 0.82, 2)
 
+
+
+def test_a_title_other_evidence_agrees_with_gets_a_bonus(monkeypatch):
+    """A film a title names that something else named already -- one of the scan's guesses, names read favouring it,
+    another card's title -- gets TITLE_AGREE more a source, TITLE_AGREE_MOST at most: the winner's gap wider. Never
+    as cast read, never in what the reading stops on (plain, title_own): In the Navy's flag gag "BUCK PRIVATES", a
+    guess, is boosted yet the opening reads on to IN THE NAVY. The same card read twice, or names two films share,
+    confirm nothing."""
+    found = {"SUCK PRIVATES": [(33436, 1000, [(1.0, ())])], "IN THE NAVY": [(2, 1000, [(1.0, ())])],
+             "NAVY BLUES": [(2, 1000, [(0.7, ())])], "NAVY AHOY": [(2, 1000, [(0.7, ())])]}
+    monkeypatch.setattr(credits, "name_scores", lambda con, text, m, types=None: found.get(text, []))
+    s = _titled([[0.2, 28.0, "SUCK PRIVATES", 5, 0, 1.0, 0.0]])
+    s.ix.ti = None
+    s.ix.votes = lambda n: 1000
+    s.src = type("Src", (), {"dur": 86 * 60})()
+    s.want, s.boosted, s.title_pts, s._found, s.disc_words = "film", {}, {}, {}, frozenset()
+    s.candidates = [{"imdb_id": "tt0033436", "name": "Buck Privates", "year": 1941, "runtime": 84}]
+    s.ix.title = lambda n: {33436: ("Buck Privates", 1941, "movie", 84), 2: ("In the Navy", 1941, "movie", 86)}[n]
+    s.cast, lines = collections.Counter(), []
+    s.log = lines.append
+    s.frames = [{"t": credits.fmt(t), "rows": [{"person": True, "text": "BUD ABBOTT"}]} for t in (28.0, 54.0, 80.0)]
+    score, why = collections.Counter(), collections.defaultdict(set)
+    why[33436] |= {"bud abbott", "lou costello"}       # (Abbott and Costello: both films' -- no confirmation)
+    why[2] |= {"bud abbott", "lou costello"}
+    s.title_evidence(score, why, 28.0)
+    assert score[33436] == 3.5 and s.title_bonus[33436] == 0.5 and "(3.0 + 0.5: a guess)" in lines[-1]
+    assert s.cast[33436] == 3.0 and s.title_own(33436) == 3.0 and s.plain(score)[33436] == 3.0
+    why[2].add("dick powell")                         # (a name only In the Navy has: favours it)
+    s.titles.append([0.2, 54.0, "IN THE NAVY", 4, 0, 1.0, 0.0])
+    s.title_evidence(score, why, 54.0)
+    assert s.title_bonus[2] == 0.5 and "(3.0 + 0.5: names)" in lines[-1] and s.plain(score)[2] == 3.0
+    s.titles.append([0.2, 56.0, "NAVY BLUES", 2, 0, 1.0, 0.0])       # (the same card, 2 s on: not another title)
+    s.title_evidence(score, why, 56.0)
+    assert s.title_bonus[2] == 0.5
+    s.titles.append([0.2, 80.0, "NAVY AHOY", 2, 0, 1.0, 0.0])        # (another card, 26 s on: another title)
+    s.title_evidence(score, why, 80.0)
+    assert s.title_bonus[2] == 1.0 and "now (3.0 + 1.0: another title, names)" in lines[-1]
+    assert s.title_agrees(2, "IN THE NAVY", why) == ["another title", "names"]
+    assert credits.TITLE_AGREE_MOST == 1.5 and min(credits.TITLE_AGREE_MOST, credits.TITLE_AGREE * 3) == 1.5
 
 def test_a_title_named_like_a_guess_boosts_its_film():
     """The opening's title held and named like one guess alone, whole name to whole name and as long as the title:

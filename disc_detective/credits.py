@@ -1006,6 +1006,10 @@ FRONT_CAP = 360           # (the opening read this far at most)
 FRONT_AFTER_TITLE = 30    # (s with no credits read after a title naming a film strongly: the opening's done)
 TITLE_LEAD = 1.5          # (a strong title's film this many points ahead of every rival, at least: well ahead)
 TITLE_STRONG = 0.8        # (a title naming a film this much of TITLE_BOOST, at least: strongly)
+TITLE_AGREE = 0.5         # (a title's film named already by other evidence: this much more a source -- one of the
+TITLE_AGREE_MOST = 1.5    #  scan's guesses, another title read, names read -- up to this, under two names' worth)
+TITLE_APART = 10          # (s between two readings, at least, for one to confirm the other: another card, not the same
+                          #  one read twice -- Little Drummer Boy's "The itle Drummer Boy" / "Drummer The itle Boy")
 FRONT_QUIET = 5           # (picture frames in a row past chapter 2, names read: the cards are over)
 
 
@@ -1553,6 +1557,9 @@ class Scan:
         self.walk_f = {}
         self.boosted = {}           # (films an opening's title named, boosted: when)
         self.title_pts = {}         # (films an opening's title named: the points it gave them)
+        self.title_base = {}        # (and the title's own, before what agrees with it: {film: (points, reading)})
+        self.title_reads = {}       # (the readings that named each film: {film: [(t, reading)]})
+        self.title_bonus = {}       # (what of title_pts other evidence agreeing gave: {film: points}, title_agrees)
         self._looked, self._found = set(), {}   # (readings looked at again; readings searched: the films named)
         self._looked_misread = set()            # (big held lettering naming nothing, looked at again)
         self._weighed, self._not_title, self._seen_key = set(), {}, None
@@ -1947,7 +1954,7 @@ class Scan:
             self.frames.append({"t": fmt(here_t), "rows": rowlog, "sparse": f is None})
             if f is None:                         # (a sparse card's rows: scored, nothing to stop on yet)
                 continue
-            _, win = self.close_window(score, why, src.dur)
+            _, win = self.close_window(self.plain(score), why, src.dur)
             lid = int(win[0][6][2:]) if win else None
             one = len(win) == 1
             held = held + 1 if one and lid == last else 0
@@ -2421,7 +2428,7 @@ class Scan:
             # (a title naming a film strongly, then FRONT_AFTER_TITLE s with no credits -- scenery, signs, a newspaper
             # in a scene, none of it a name or a heading: the opening's done, the user's. Wallace & Gromit's "CLOSE
             # SHAVE" at 1:00, its last credit before it at 0:44, then five minutes of its film's signs)
-            strong = [self.boosted[n] for n, p in self.title_pts.items() if p >= TITLE_STRONG * TITLE_BOOST
+            strong = [self.boosted[n] for n in self.title_pts if self.title_own(n) >= TITLE_STRONG * TITLE_BOOST
                       and n in self.boosted]
             if strong and t - max(last_credit, min(strong)) >= FRONT_AFTER_TITLE and t - min(strong) >= TITLE_SETTLE:
                 lead = self.title_lead(score)
@@ -2490,7 +2497,7 @@ class Scan:
                     self.decided, stop = pick, "the number %s" % self.cert[1]
                     break
             self.title_evidence(score, why, t)   # (the opening's titles: the films they name, the names to agree)
-            _, win = self.close_window(score, why, src.dur)
+            _, win = self.close_window(self.plain(score), why, src.dur)
             lid = int(win[0][6][2:]) if len(win) == 1 else None
             held = held + 1 if lid is not None and lid == last else 0
             last = lid
@@ -2537,7 +2544,8 @@ class Scan:
         -- the opening's answer, the end credits not needed (the user's: a probable match ends the search, as a
         rating card's number does). A film only a title names, no names, no guess -- a sign in a scene, Wallace &
         Gromit's van's "SERVICE" naming Service in LA -- neither wins this way nor stands in the way. Else None."""
-        pts = getattr(self, "title_pts", None) or {}
+        pts = {n: self.title_own(n) for n in getattr(self, "title_pts", None) or {}}
+        score = self.plain(score)
         guesses = {int(c["imdb_id"][2:]) for c in getattr(self, "candidates", None) or ()
                    if str(c.get("imdb_id") or "").startswith("tt")}
         named = lambda m: self.cast.get(m, 0.0) - pts.get(m, 0.0) > 0.01     # (names read for it, not its title only)
@@ -2552,7 +2560,7 @@ class Scan:
         """A film alone in the opening's window has enough to win: a number decided it, names read back it, or its
         title gave it TITLE_ALONE points or more (else it's listed, a weak title alone)."""
         n = int(x[6][2:])
-        ok = self.decided == n or bool(self.people_of(x)) or             (getattr(self, "title_pts", None) or {}).get(n, 0.0) >= TITLE_ALONE
+        ok = self.decided == n or bool(self.people_of(x)) or             self.title_own(n) >= TITLE_ALONE
         if not ok:
             self.log("%s: only a weak title for it, no names: listed, not won" % x[2])
         return ok
@@ -2703,10 +2711,11 @@ class Scan:
         done = self.__dict__.setdefault("_weighed", set())   # (readings weighed already: each once, a scan)
         seen_n = len(self.seen_words())
         credit_at = self.credit_times()
+        base = self.__dict__.setdefault("title_base", {})
+        reads = self.__dict__.setdefault("title_reads", {})
+        self.__dict__.setdefault("title_bonus", {})
         for x in self.titles if getattr(self, "want", "film") != "episode" else ():
-            w = (TITLE_BUSY_W if len(x) > 4 and x[4] > TITLE_BUSY else 1.0) * (x[5] if len(x) > 5 else 1.0) * \
-                (TITLE_SENTENCE_W if sentence(x[2]) else 1.0) * \
-                (TITLE_AWAY_W + (1 - TITLE_AWAY_W) * self.among(x[1], credit_at))
+            w = (TITLE_BUSY_W if len(x) > 4 and x[4] > TITLE_BUSY else 1.0) * (x[5] if len(x) > 5 else 1.0) *                 (TITLE_SENTENCE_W if sentence(x[2]) else 1.0) *                 (TITLE_AWAY_W + (1 - TITLE_AWAY_W) * self.among(x[1], credit_at))
             k = (x[2], round(w, 3), seen_n if self._needs(x[2]) else 0)   # (again once more words are read, when
             if k in done:                                                 #  a name's other side wants them)
                 continue
@@ -2716,24 +2725,71 @@ class Scan:
             films = self.title_films(x[2])
             for s, n in films:                 # (named as well as others: a word many films' names are, weaker)
                 share = math.sqrt(sum(1 for s2, _ in films if s2 >= s - TITLE_TIED))
-                if TITLE_BOOST * s * w / share > best.get(n, 0.0):
-                    best[n], said[n] = TITLE_BOOST * s * w / share, x[2]
+                if (x[1], x[2]) not in reads.setdefault(n, []):
+                    reads[n].append((x[1], x[2]))
+                if TITLE_BOOST * s * w / share > base.get(n, (0.0, ""))[0]:
+                    base[n] = (TITLE_BOOST * s * w / share, x[2])
         for n, text in self.title_matches().items():
-            best[n], said[n] = TITLE_BOOST, text
+            base[n] = (TITLE_BOOST, text)
+            if not any(r == text for _, r in reads.setdefault(n, [])):
+                reads[n].append((None, text))
         new = []
-        for n, pts in best.items():
+        for n, (own, text) in base.items():
+            agree = self.title_agrees(n, text, why)
+            pts = own + min(TITLE_AGREE_MOST, TITLE_AGREE * len(agree))
             more = pts - self.title_pts.get(n, 0.0)
             if more <= 0.01:
                 continue
+            said = " (%.1f + %.1f: %s)" % (own, pts - own, ", ".join(agree)) if agree else " (%.1f)" % own
+            own_more = own - (self.title_pts.get(n, 0.0) - self.title_bonus.get(n, 0.0))
             if n not in self.title_pts:
                 new.append(n)
                 self.boosted.setdefault(n, t)
-                why[n].add("title " + " ".join(norm(said[n])))
-                self.log("the title %s names %s (%.1f)" % (said[n], self.ix.title(n)[0], pts))
-            self.title_pts[n] = pts
+                why[n].add("title " + " ".join(norm(text)))
+                self.log("the title %s names %s%s" % (text, self.ix.title(n)[0], said))
+            else:
+                self.log("the title %s names %s, now%s" % (text, self.ix.title(n)[0], said))
+            self.title_pts[n], self.title_bonus[n] = pts, pts - own
             score[n] += more
-            self.cast[n] += more
+            self.cast[n] += max(0.0, own_more)     # (the bonus widens the ranking's gap; never counted as cast read)
         return new
+
+    def title_own(self, n):
+        """The points a title gave a film on its own, the bonus for what agrees with it left out (title_agrees)."""
+        return (getattr(self, "title_pts", None) or {}).get(n, 0.0) - (getattr(self, "title_bonus", None) or {}).get(n, 0.0)
+
+    def plain(self, score):
+        """The score less the titles' bonuses (title_agrees): what the reading stops on -- the bonus widens the
+        winner's gap, but never ends a reading sooner (In the Navy's flag gag "BUCK PRIVATES", a guess: boosted, yet
+        read on to its own title card, boosted alike)."""
+        bonus = getattr(self, "title_bonus", None) or {}
+        if not any(bonus.values()):
+            return score
+        out = collections.Counter(score)
+        for n, b in bonus.items():
+            out[n] -= b
+        return out
+
+    def title_agrees(self, n, text, why):
+        """What else named the film a title read names (confirmation, each source once): one of the scan's guesses
+        (its label, cover, menus, search), another title read (not the same card read again: another time, other
+        words), names read in its credits. ["a guess", "another title", "names"], those that hold."""
+        out = []
+        if any(c.get("imdb_id") == "tt%07d" % n for c in getattr(self, "candidates", None) or ()):
+            out.append("a guess")
+        at = lambda text: [x[1] for x in getattr(self, "titles", ()) if x[2] == text]   # (when a reading was on screen)
+        mine = at(text)
+        if any(r[1] != text and alike(r[1], text) < TITLE_LIKE and at(r[1]) and
+               all(abs(a - b) >= TITLE_APART for a in at(r[1]) for b in mine)
+               for r in self.title_reads.get(n, ())):
+            out.append("another title")
+        # (names only when they favour it: a name or more ahead of every other film's -- In the Navy's flag gag
+        # "BUCK PRIVATES" is backed by Abbott and Costello, but they're In the Navy's as much: no confirmation)
+        names = lambda m: sum(1 for k in why.get(m, ()) if not k.startswith(("title ", "char ", "pair ")))
+        mine = names(n)
+        if mine and mine - max((names(m) for m in why if m != n), default=0) >= 1:
+            out.append("names")
+        return out
 
     def film_like(self, text):
         """A reading worth more of the scan's time: alike a guess's name (TITLE_LIKE: a misreading still --

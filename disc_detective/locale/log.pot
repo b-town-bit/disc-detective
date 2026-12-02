@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-02 09:07-0600\n"
+"POT-Creation-Date: 2026-12-02 14:16-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -678,7 +678,12 @@ msgstr ""
 
 #: disc_detective/credits.py
 #, python-format
-msgid "the title %s names %s (%.1f)"
+msgid "the title %s names %s%s"
+msgstr ""
+
+#: disc_detective/credits.py
+#, python-format
+msgid "the title %s names %s, now%s"
 msgstr ""
 
 #: disc_detective/credits.py
