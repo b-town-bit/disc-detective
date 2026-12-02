@@ -3999,3 +3999,20 @@ def test_titles_the_disc_wouldnt_read_all_of_are_marked(gui, monkeypatch, tmp_pa
     picker = dd_app.TitlePicker(root, app)
     assert not marked(picker.top)
     picker.top.destroy()
+
+
+def test_a_scans_data_fetched_on_the_way_gives_back_the_busy_bar(gui, monkeypatch):
+    """Data a scan downloads or builds as it goes (the IMDb index): its percentage on the bar while it's fetched,
+    then the busy bar again for the scan's own steps -- not left at 100% to the end, the user's."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    app.show_progress(True, indeterminate=True)
+    app._on_progress("IMDb index", 50 * 2**20, 100 * 2**20)
+    root.update()
+    assert app.progress.cget("mode") == "determinate" and app.status_pct.cget("text") == "50%"
+    app._on_progress("IMDb index", 80 * 2**20, 100 * 2**20)
+    assert app.progress.cget("value") == 800
+    app._on_progress("IMDb index", 100 * 2**20, 100 * 2**20)
+    root.update()
+    assert app.progress.cget("mode") == "indeterminate" and app.status_pct.cget("text") == ""

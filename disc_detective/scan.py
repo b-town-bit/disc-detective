@@ -182,9 +182,10 @@ def credits_guesses(rep):
     the likeliest first."""
     tv = rep.get("kind") == "tv"
     out = []
-    for c in rep.get("candidates") or []:
+    for k, c in enumerate(rep.get("candidates") or []):
+        # (the disc's own answer whatever its kind: Rudolph's, a film, on a disc its two long titles make a show's)
         for x in (c.get("items") or []) if c.get("kind") == "collection" else [c]:
-            if x.get("imdb_id") and x.get("name") and (c.get("kind") == "tv") == tv and x["imdb_id"] not in                     {y["imdb_id"] for y in out}:
+            if x.get("imdb_id") and x.get("name") and (k == 0 or (c.get("kind") == "tv") == tv) and x["imdb_id"] not in                     {y["imdb_id"] for y in out}:
                 out.append({k: x.get(k) for k in ("imdb_id", "name", "year", "runtime")})
     return out[:CREDITS_GUESSES]
 
@@ -250,6 +251,32 @@ def title_word(t, mine, items, detected, guesses):
     if (detected.get(tid) or {}).get("note") == NOT_IN_MENUS:    # (no word from them: nothing to confirm)
         return detected[tid], "scan"
     return dict(guesses.get(tid) or {}, type=ROLE_TYPES.get(t["role"], "")), "scan"
+
+
+def with_copies(titles, ids):
+    """ids with their titles' copies and originals ("same video as ..."): a copy and its original one title, either
+    way round. A set."""
+    out = set(ids or ())
+    for t in titles or []:
+        m = re.match(r"same video as (.+?)\s*$", t.get("note") or "") if t.get("role") == Role.DUPLICATE else None
+        if m and (t["id"] in out or m.group(1) in out):
+            out |= {t["id"], m.group(1)}
+    return out
+
+
+def menu_named(rep):
+    """What the menus name each title (Detect titles, a menu project), where it's worth having (found_by_menus): for
+    identify to count a disc's films without those named as something else (core.not_films), and to tell which film
+    is which (core.settle_items) by every button's name the menus read, labelled or not -- Wallace & Gromit's "Close
+    S Have" on title 3, its Play All taken for the film. {title id: label}."""
+    out = {}
+    found = rep.get("menu_found") or {}
+    lone = [{"title": found["feature"], "name": found.get("feature_name")}] if found.get("feature") is not None else []
+    for e in lone + list(found.get("features") or []) + list(found.get("extras") or []):   # (a lone feature's too)
+        if isinstance(e, dict) and e.get("title") is not None and (e.get("name") or "").strip():
+            out[menu_title_id(e["title"])] = {"title": e["name"]}
+    out.update({tid: lab for tid, lab in (rep.get("detected") or {}).items() if found_by_menus(lab)})
+    return out
 
 
 def discdb_named(rep):
@@ -340,12 +367,17 @@ class Scan:
         owner = self.bd_open is None
         if owner:
             self.bd_open = self.unlocked if self.unlocked is not None else {}
+        if getattr(args, "in_session", False):   # (a run within a step's: its case files and folder, left open)
+            yield args
+            return
         args.library = di.library_open(args.db)
+        args.in_session = True
         try:
             with tempfile.TemporaryDirectory(prefix="disc_detective_") as tmp:
                 args.tmp_out = tmp
                 yield args
         finally:
+            args.in_session = False
             args.library.close()
             if owner:
                 self.bd_open = None
@@ -355,6 +387,11 @@ class Scan:
         this disc's."""
         self.step("identify")
         rep = di.identify(drive, args)
+        unsure = rep.get("unsure_titles") or {}
+        if unsure:
+            di.logger.info(i18n.log("{titles}: each as long as {films}, which is which unknown: settled by their menus "
+                                    "and credits", titles=", ".join(sorted(unsure, key=lambda x: di._title_num({"id": x}))),
+                                    films=" and ".join(sorted({n for v in unsure.values() for n in v}))))
         self.before = state if state and state.get("content_hash") == rep.get("content_hash") else None
         if state and self.before is None:
             di.logger.info(i18n.log("the state handed in is another disc's ({disc}): not used",
@@ -482,6 +519,9 @@ class Scan:
         labels = detected_for(rep, found)
         if labels:
             rep["detected"] = labels
+        # (a title counted as a film the menus name otherwise; titles whose films are unknown apart, their names read)
+        self.recount_films(drive, args, rep)
+        labels = rep.get("detected") or labels
         self.events("found", what="titles", detected=labels)
         return rep
 
@@ -632,6 +672,38 @@ class Scan:
             rep["detected"], rep["bd_project"] = labels, len(entries)
             rep["staked_out"] = bool(waiting)          # (titles waiting for you, if any)
             di.logger.info(i18n.log("the disc's menu project names {count} of its titles ({entries} entries; {waiting} waiting for you)", count=len(labels), entries=len(entries), waiting=len(waiting)))
+        self.recount_films(drive, args, rep)
+
+    def recount_films(self, drive, args, rep):
+        """A title counted as maybe one of the disc's films, named now as something else (by the menus, saved or
+        waiting for you): the disc identified again, its films counted without it -- Spider-Man's E! special
+        "Spider-Mania", its menu button an extra's, no second film. rep brought up to date in place."""
+        apart = set(rep.get("apart_ids") or [])
+        others = di.not_films(dict(menu_named(rep), **(rep.get("labels") or {}))) if rep.get("films_apart", 0) >= 2 else set()
+        # (and titles whose films were known but not which is which, the menus' words for them read now)
+        unsure = with_copies(rep.get("titles"), rep.get("unsure_titles") or {})
+        words = set(menu_named(rep)) | set(getattr(args, "title_phrases", None) or {})
+        if apart & others:
+            di.logger.info(i18n.log("{titles} named as not a film: its films counted again", titles=", ".join(sorted(apart & others))))
+        elif unsure & words:
+            di.logger.info(i18n.log("the menus' words for {titles}: which film each is, worked out again",
+                                    titles=", ".join(sorted(unsure & words, key=lambda x: di._title_num({"id": x})))))
+        else:
+            return
+        args.menu_named = menu_named(rep)
+        try:
+            again = di.identify(drive, args)
+        finally:
+            args.menu_named = None
+        kept = {k: rep[k] for k in ("detected", "bd_project", "staked_out", "menu_raw", "menu_found", "unreadable")
+                if k in rep and k not in again}
+        rep.clear()
+        rep.update(again, **kept)
+        if rep.get("menu_raw"):           # (the menus' titles named for the film as it is now)
+            rep["menu_found"] = self.name_titles(rep["menu_raw"], rep)
+            rep["detected"] = detected_for(rep, rep["menu_found"]) or rep.get("detected")
+        self.events("found", what="match", status=rep.get("status"), best_guess=rep.get("best_guess"),
+                    content_hash=rep.get("content_hash"), format=rep.get("format"), kind=rep.get("kind"))
 
     def program_seen(self, rep, pmap):
         """The program map on the scan (core.apply_program_map): the title each button plays the
@@ -664,6 +736,7 @@ class Scan:
             rep["unreadable"] = list(raw.get("unreadable") or [])   # (where the disc wouldn't read: core.unreadable_titles)
             rep["menu_found"] = self.name_titles(raw, rep)
             rep = self.settle_by_menus(drive, args, rep, raw)
+            self.recount_films(drive, args, rep)      # (titles named otherwise, or told apart, by the menus' words)
             if before is not None and before.get("staked_out"):
                 rep["staked_out"] = True          # (its titles still wait for you in Edit titles)
             return rep
@@ -695,6 +768,7 @@ class Scan:
         rep["unreadable"] = list(raw.get("unreadable") or [])       # (where the disc wouldn't read: core.unreadable_titles)
         rep["menu_found"] = self.name_titles(raw, rep)
         rep = self.settle_by_menus(drive, args, rep, raw)
+        self.recount_films(drive, args, rep)          # (titles named otherwise, or told apart, by the menus' words)
         rep["staked_out"] = True
         return rep
 
@@ -791,6 +865,8 @@ class Scan:
         weak = not rep.get("personal_hit") and not hit and (
             str(rep.get("status", "")).startswith("unidentified") or not di.is_probable(rep.get("candidates"))
             or self.more_films(rep))
+        # (titles whose films are known but not which is which: their menus read to tell, however sure the disc)
+        weak = weak or bool(rep.get("unsure_titles") and not rep.get("personal_hit") and not hit)
         known = bool(hit and hit.get("titles")) or bool(rep.get("labels"))
         # (a show's disc that doesn't say its season, yours too: its menus may)
         no_season = rep.get("kind") == "tv" and not known and not (rep.get("match") or {}).get("season")
@@ -859,7 +935,11 @@ class Scan:
             return True
         if rep.get("personal_hit") or (rep.get("discdb") or {}).get("hit"):
             return False
-        return not di.is_probable(rep.get("candidates")) or Scan.more_films(rep)
+        if not di.is_probable(rep.get("candidates")):
+            return True
+        # (the film named for sure, another film's worth of video beside it: only while a title of it is unknown --
+        # one the menus, the disc's files or you have named is classified already, as one you saved is)
+        return (Scan.more_films(rep) or bool(rep.get("unsure_titles"))) and bool(Scan.credits_titles(rep))
 
     def credits_vlc(self):
         """VLC's folder, for a DVD's frames (its decryption, the film's sectors scrambled), or None."""
@@ -871,24 +951,41 @@ class Scan:
         (the show's the same on every one). A film's: each title whose type is MainMovie (title_word: yours,
         TheDiscDB's, the menus', else the scan's reading -- the film, or another cut of it); and, the disc holding
         another film's worth of video (more_films), each feature-length title of its own video (core.apart_titles)
-        but the one the probable film fits, when it's the only one (In the Navy and Hold That Ghost, 86 minutes
-        each: both read)."""
+        nothing has named (yours, TheDiscDB's, the menus': classified already); and the film named for sure, only
+        those still unknown, but the one it fits when that's the only one (In the Navy and Hold That Ghost, 86
+        minutes each: both read; The Matrix's 42-minute extra set, unnamed: read; had its menus named it, nothing)."""
         mine, items, detected = rep.get("labels") or {}, discdb_items((rep.get("discdb") or {}).get("hit")),             rep.get("detected") or {}
         titles = [t for t in rep.get("titles") or [] if t.get("role") not in (Role.DUPLICATE, Role.DECOY, Role.SEGMENT)]
-        typed = lambda t: title_word(t, mine, items, detected, {})[0].get("type")
+        word = lambda t: title_word(t, mine, items, detected, {})
+        typed = lambda t: word(t)[0].get("type")
+        unknown = lambda t: word(t)[1] == "scan"    # (only the scan's own reading of it)
         if rep.get("kind") == "tv":
             return [t for t in titles if typed(t) == Type.EPISODE][:1]
         out, more = [t for t in titles if typed(t) == Type.MAIN_MOVIE], []
         if Scan.more_films(rep):
             ids = {t["id"] for t in out}
             apart = set(rep.get("apart_ids") or [t["id"] for t in di.apart_titles(titles)])   # (the report's own
-            more = [t for t in titles if t["id"] in apart and t["id"] not in ids]               #  titles: no segments)
+            more = [t for t in titles if t["id"] in apart and t["id"] not in ids and unknown(t)]  # titles: no segments)
             out += more
             cands = rep.get("candidates") or []
-            top = cands[0] if di.is_probable(cands) and cands[0].get("runtime") else None
-            fit = [t for t in out if top and abs(top["runtime"] - t["duration"] / 60) <= di.SEVERAL_FILMS_FIT]
-            if len(fit) == 1 and len(out) > 1:     # (several as long as it: which is its, unknown -- all read)
-                out = [t for t in out if t is not fit[0]]
+            if di.is_probable(cands):
+                top = cands[0] if cands[0].get("runtime") else None
+                fit = [t for t in out if top and abs(top["runtime"] - t["duration"] / 60) <= di.SEVERAL_FILMS_FIT]
+                if len(fit) == 1:              # (several as long as it: which is its, unknown -- all read)
+                    out = [t for t in out if t is not fit[0]]
+                out = [t for t in out if unknown(t)]
+        # (a copy and its original one title: Wallace & Gromit's program makes Title 7 the original of Title 6, the
+        # one paired -- the original read, a copy never)
+        ids = with_copies(rep.get("titles"), rep.get("unsure_titles") or {})
+        # (unsure whatever the menus called it -- their words told no film apart -- yours or TheDiscDB's word
+        # settling it; and only those: never a title settled already in their place, Kung Fu Panda's Title 55 once
+        # read for its two shorts the menus called ads)
+        unsure = [t for t in titles if t["id"] in ids and word(t)[1] not in ("yours", "discdb")]
+        if ids and di.is_probable(rep.get("candidates")):
+            # (the disc's films known, not which title is which: those titles read, and only those -- Wallace &
+            # Gromit's Title 3 and Title 6, The Wrong Trousers and A Close Shave each as long)
+            keep = out if Scan.more_films(rep) else []
+            out = keep + [t for t in unsure if t not in keep]
         order = {t["id"]: k for k, t in enumerate(rep.get("titles") or [])}
         # (the film's titles first, the others it may be after: the main answer sooner -- Legend's 51-minute
         #  documentary, three minutes of its own, read last)
@@ -902,6 +999,8 @@ class Scan:
         if not self.credits_wanted(rep):
             return rep
         titles = self.credits_titles(rep)
+        if not titles and "credits" in self.forced:     # (asked for, nothing unknown: the film's own, as ever)
+            titles = self.credits_titles(dict(rep, films_apart=0))
         if not titles:
             return rep
         if not di.imdb_credits_info(args.imdb_dir):
@@ -913,6 +1012,23 @@ class Scan:
             [x.get("name") or "" for v in (rep.get("menu_found") or {}).values() if isinstance(v, list)
              for x in v if isinstance(x, dict)]                # (the disc's own words: its label's, its menus')
         from . import credits
+        # (why it's read, the user's: a disc named for sure has its credits read only for a title nothing's named)
+        listed = ", ".join(t["id"] for t in titles)
+        unsure = rep.get("unsure_titles") or {}
+        joined = with_copies(rep.get("titles"), unsure)       # (Title 7 read for Title 6, its very video)
+        if "credits" in self.forced:
+            di.logger.info(i18n.log("the credits asked for: {titles} read", titles=listed))
+        elif di.is_probable(rep.get("candidates")) and unsure and all(t["id"] in joined for t in titles):
+            films = sorted({n for alts in unsure.values() for n in alts} |
+                           {it["name"] for it in (rep["candidates"][0].get("items") or []) if it["title_id"] in unsure})
+            di.logger.info(i18n.log("{titles} could each be {films} (as long as each): their credits read to tell which",
+                                    titles=listed, films=" or ".join(films)))
+        elif di.is_probable(rep.get("candidates")) and rep.get("kind") != "tv":
+            di.logger.info(i18n.log_n("an unknown title as long as a film found: {titles}; its credits read (another film?)",
+                                      "unknown titles as long as a film found: {titles}; their credits read (another film?)",
+                                      len(titles), titles=listed))
+        else:
+            di.logger.info(i18n.log("nothing named the disc for sure: the credits of {titles} read", titles=listed))
         self.step("credits")
         di.step("footage")
         t0 = time.time()
@@ -974,7 +1090,14 @@ class Scan:
         answer = credits_together(answers)
         win, close = answer.get("winner"), answer.get("window") or []
         grabs = sum(a.get("grabs") or 0 for a in answers)     # (every title read, not just the one that named it)
-        if win:
+        # (read only to tell which of the disc's known films each title is: each title's own answer, its words that
+        # title's alone -- never the disc's, nor a film the disc is as a whole)
+        each = bool(rep.get("unsure_titles")) and di.is_probable(rep.get("candidates")) and             all(t["id"] in with_copies(rep.get("titles"), rep["unsure_titles"]) for t in titles)
+        if each:
+            for title, a in zip(titles, answers):
+                named = (a.get("winner") or {}).get("name") or ((a.get("window") or [{}])[0] or {}).get("name")
+                di.logger.info(i18n.log("{title}'s credits name {film}", title=title["id"], film=named or i18n.log("nothing")))
+        elif win:
             di.logger.info(i18n.log("the credits name {film} ({year}), by {how}: {grabs} frames in {seconds:.0f} s",
                                     film=win["name"], year=win.get("year"), how=answer.get("by"),
                                     grabs=grabs, seconds=time.time() - t0))
@@ -988,16 +1111,21 @@ class Scan:
         phrases = [ph for a in answers for ph in a.get("phrases") or []]
         if phrases:                          # (the opening's title, searched as a menu's words are)
             di.logger.info(i18n.log("the opening's title reads: {phrases}", phrases=" / ".join(phrases)))
-        if not (win or close or phrases):
+        # (a title counted as maybe one of its films showing no credits at all: most likely an extra -- its films
+        # counted again without it, whatever else the credits said)
+        blank = {tid for tid, seen in read.items() if seen and not seen.get("any")} & set(rep.get("apart_ids") or [])
+        if not (win or close or phrases or blank):
             return rep
         args.credits_answer = answer
         args.credits_per_title = {t["id"]: a for t, a in zip(titles, answers)}   # (each title's own: several films)
         shown = list(getattr(args, "menu_phrases", None) or [])
-        args.menu_phrases = shown + [ph for ph in phrases if ph not in shown]
+        args.menu_phrases = shown + ([] if each else [ph for ph in phrases if ph not in shown])
+        args.menu_named = menu_named(rep)
         try:
             again = di.identify(drive, args)
         finally:
             args.credits_answer, args.credits_per_title, args.menu_phrases = None, None, shown or None
+            args.menu_named = None
         cuts = again.get("credits_cuts")
         if cuts:
             di.logger.info(i18n.log("the credits name {film} on {titles}: its cuts", film=cuts["name"],
@@ -1119,6 +1247,13 @@ class Scan:
         found = menus.correct_names(found, names, is_word, ad_fix,
                                     seen=menus.disc_words(raw, is_word, names), film=naming_film(rep))
         found = menus.plain_names(found, is_word)
+        # (a Play All is never the feature, the user's: the menus' main button playing a title the scan knows plays
+        # others -- Wallace & Gromit's Play All of its shorts -- is its Play All)
+        f = found.get("feature")
+        role = {t["id"]: t.get("role") for t in rep.get("titles") or []}
+        if f is not None and role.get(menu_title_id(f)) == Role.PLAY_ALL:
+            found = dict(found, feature=None, feature_name=None,
+                         play_alls=list(dict.fromkeys(list(found.get("play_alls") or []) + [f])))
         # the well-known films trailers are named for (Spider-Man's xXx, Mr. Deeds...): for the namer to judge
         # other films' trailers by (menus.name_extras, when labelled: detected_for)
         if titles is not None:

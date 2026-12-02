@@ -3619,6 +3619,33 @@ def _ads_page(way, heading, buttons, line=None):
     return _ad_text(rest)
 
 
+def _section_name(heading):
+    """A section's heading as its words: its bullet or star left off ("*Sneak Peek " -> "Sneak Peek")."""
+    return " ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9'&:-]*", heading or ""))
+
+
+def _sections(buttons):
+    """A page's sections, when its buttons carry headings of their own (textblocks' grouping: the heading over the
+    first button of each): {button n: its section's heading}, a button its section's until the next heading; {}
+    for a page with fewer than two (its heading the page's). Kung Fu Panda Secrets Collection's EXTRAS: "The
+    Secrets Adventures" over buttons 1-3, "Sneak Peek" over 4 and on."""
+    names = [_section_name(b.get("heading")) for b in buttons]
+    if len({n for n in names if n}) < 2:
+        return {}
+    out, cur = {}, ""
+    for b, name in zip(buttons, names):
+        cur = name or cur
+        if cur:
+            out[b["n"]] = cur
+    return out
+
+
+def _less_words(heading, parts):
+    """A page's heading without its sections' headings' words: its own top line ("EXTRAS")."""
+    drop = {w.lower() for x in parts for w in re.findall(r"[A-Za-z]+", x or "")}
+    return " ".join(w for w in re.findall(r"[A-Za-z]+", heading or "") if w.lower() not in drop)
+
+
 def _skip_text(text):
     if not text or EXTRA_SCENES_RE.search(text):
         return False
@@ -6160,8 +6187,19 @@ def menu_titles(out):
         kind = page_type(p, way)
         singles = {b["plays"]["title"] for b in p["buttons"] if b.get("plays")}
         ads = _ads_page(way, p.get("heading"), p["buttons"], p.get("heading_line"))
+        section = _sections(p["buttons"])
+        if section:
+            # (a page of sections, each its own heading over its buttons: an ad heading makes its own buttons ads,
+            # not the page's -- Kung Fu Panda Secrets Collection's EXTRAS, "The Secrets Adventures" over its three
+            # shorts and "Sneak Peek" over Kung Fu Panda 3's. The page's words less its sections' still count)
+            top = _less_words(p.get("heading"), set(section.values()))
+            ads = _ads_page(way, top, p["buttons"], p.get("heading_line"))
         for b in p["buttons"]:
             if b.get("plays"):
+                if section:
+                    b_ads = ads or _ad_text(section.get(b["n"]) or "")
+                else:
+                    b_ads = ads
                 reel = bool(re.search(r"\btrailer", b["text"], re.I)) and \
                     chapters.get(b["plays"]["title"], 0) >= AD_REEL_CHAPTERS
                 run = b["plays"].get("after") or []
@@ -6170,7 +6208,7 @@ def menu_titles(out):
                 # its reels repeat the sneak peeks, copies the scan sets aside). Not a run from a
                 # page of other things (The Sorcerer's Apprentice's Sneak Peeks, by Play Movie)
                 whole = bool(run) and len(singles - {b["plays"]["title"]} - set(run)) >= 2
-                promo = ads or _ad_text(b["text"]) or reel
+                promo = b_ads or _ad_text(b["text"]) or reel
                 place = [r["button"] for r in p["route"]] + [b["n"]]
                 plays.append(dict(b["plays"], text=b["text"], promo=promo, kind=kind, via=via, play_all=whole, page=s,
                                   place=place, **({"heading": b["heading"]} if b.get("heading") else {}),

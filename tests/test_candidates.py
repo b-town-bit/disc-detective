@@ -388,6 +388,27 @@ def test_a_double_feature_from_the_scans_own_guesses():
     assert core.films_apart([dict(theatrical, duration=8000), extended]) == 2
 
 
+def test_a_title_named_as_an_extra_is_no_second_film():
+    """Spider-Man's Blu-ray: its 40-minute E! special "Spider-Mania" (a TV movie on IMDb, by its length) beside the
+    film made a double feature; its menu button names it an extra. A title named as something else -- or read with
+    no credits at all -- isn't one of a disc's films; one nothing's named still may be (In the Navy, Hold That Ghost)."""
+    labels = {"00303.mpls": {"type": "Extra", "title": "Spider-Mania"}, "00001.mpls": {"type": "MainMovie"},
+              "00002.mpls": {"type": "Short", "title": "A short"}, "00003.mpls": {"type": "Episode"}, "00004.mpls": {}}
+    assert core.not_films(labels) == {"00303.mpls"}
+    blank = {"seen": {"any": False}, "winner": None}
+    named = {"seen": {"any": True}, "winner": {"imdb_id": "tt1"}}
+    per = {"00051.mpls": blank, "00001.mpls": named, "00060.mpls": {"winner": None}}    # (seen not told: counts)
+    assert core.not_films({}, per) == {"00051.mpls"}
+    # and so the double feature the two made by their lengths isn't one
+    film = {"id": "00001.mpls", "role": "feature", "duration": 121 * 60, "segments": ((1, 0, 999),)}
+    special = {"id": "00303.mpls", "role": "extra", "duration": 40.5 * 60, "segments": ((2, 0, 999),)}
+    cands = [{"kind": "movie", "name": "Spider-Man", "year": 2002, "imdb_id": "tt0145487", "runtime": 121, "score": 60},
+             {"kind": "movie", "name": "Spider-Mania", "year": 2002, "imdb_id": "tt1821613", "runtime": 41, "score": 58}]
+    assert core.double_feature([film, special], cands)["kind"] == "collection"
+    films = [t for t in (film, special) if t["id"] not in core.not_films(labels)]
+    assert core.double_feature(films, cands) is None and core.films_apart(films) == 1
+
+
 def test_films_you_name_matched_to_titles_by_length():
     """Multi-film: the films you list, each matched to a title by length (an Abbott and Costello
     disc of three); a film with no length takes the longest title left; more films than titles
@@ -620,3 +641,61 @@ def test_a_shows_seasons_are_counted(tmp_path):
     assert core.show_seasons(str(tmp_path), "tt1199099") == 5
     assert core.show_seasons(str(tmp_path), "tt9999999") is None and core.show_seasons(str(tmp_path), None) is None
     assert core.show_seasons(str(tmp_path / "nowhere"), "tt0130414") is None
+
+
+def test_titles_as_long_as_two_of_the_films_are_settled_by_their_own_words():
+    """Wallace & Gromit: its shorts paired with the disc's titles in release order, The Wrong Trousers and A Close
+    Shave 30 minutes each, its titles 32 and 31: which is which unknown ("probable" is per title, the user's). Each
+    title's own words -- its menu button, its opening -- name it, the films moved round to match; two naming one
+    film are its two cuts. A title only one film fits stays as it is; words naming both, or neither, settle nothing."""
+    names = ["Wallace & Gromit: A Grand Day Out", "Wallace & Gromit: The Wrong Trousers", "Wallace & Gromit: A Close Shave"]
+    assert core._distinct_names(names) == ["granddayout", "wrongtrousers", "closeshave"]
+
+    def items():
+        return [{"title_id": "Title 2", "name": names[0], "runtime": 23, "disc_minutes": 24.5, "imdb_id": "tt1"},
+                {"title_id": "Title 3", "name": names[1], "runtime": 30, "disc_minutes": 32.0, "imdb_id": "tt2"},
+                {"title_id": "Title 6", "name": names[2], "runtime": 30, "disc_minutes": 31.0, "imdb_id": "tt3"}]
+    assert core.unsure_items(items()) == {"Title 3": [names[2]], "Title 6": [names[1]]}
+    cand = {"items": items()}
+    assert core.settle_items(cand, {"Title 3": ["A CLOSE SHAVE"], "Title 6": ["THE WRONG TROUSERS"]}) == ["Title 3", "Title 6"]
+    got = {it["title_id"]: (it["name"], it["imdb_id"], it["disc_minutes"], it.get("by")) for it in cand["items"]}
+    assert got["Title 3"] == (names[2], "tt3", 32.0, "its own words") and got["Title 6"] == (names[1], "tt2", 31.0, "its own words")
+    assert got["Title 2"][0] == names[0] and "by" not in cand["items"][0]
+    # (one title's words alone: it settled, the other given the film left over as a guess -- never settled by
+    # elimination, the user's: the two may be two cuts of one film, so each is read)
+    cand = {"items": items()}
+    assert core.settle_items(cand, {"Title 3": ["A CLOSE SHAVE"]}) == ["Title 3"]
+    assert [it["name"] for it in cand["items"]] == [names[0], names[2], names[1]]
+    assert core.unsure_items(cand["items"]).get("Title 6")                # (still unsure: read it too)
+    # (its own words agreeing with the pairing: settled as it was)
+    cand = {"items": items()}
+    assert core.settle_items(cand, {"Title 6": ["Wallace & Gromit in A Close Shave"]}) == ["Title 6"]
+    assert [it["name"] for it in cand["items"]] == names
+    # (both naming A Close Shave: its two cuts, the second a version of the first; The Wrong Trousers isn't shown)
+    cand = {"items": items()}
+    assert core.settle_items(cand, {"Title 3": ["A Close Shave"], "Title 6": ["A CLOSE SHAVE"]}) == ["Title 3"]
+    assert [(it["title_id"], it["name"]) for it in cand["items"]] == [("Title 2", names[0]), ("Title 3", names[2])]
+    assert cand["versions"][0]["title_id"] == "Title 6" and cand["versions"][0]["same_as"] == "Title 3"
+    assert cand["unmatched_films"] == [names[1]]
+    # (nothing read, or words for both: still unsure)
+    for words in ({}, {"Title 3": ["The Wrong Trousers / A Close Shave"]}, {"Title 2": ["A GRAND DAY OUT"]}):
+        cand = {"items": items()}
+        assert core.settle_items(cand, words) == [] and [it["name"] for it in cand["items"]] == names
+    # two films as long as each other: In the Navy and Hold That Ghost, 86 minutes each
+    navy = [{"title_id": "Title 1", "name": "In the Navy", "runtime": 86, "disc_minutes": 85.5},
+            {"title_id": "Title 2", "name": "Hold That Ghost", "runtime": 86, "disc_minutes": 85.9}]
+    assert core.unsure_items(navy) == {"Title 1": ["Hold That Ghost"], "Title 2": ["In the Navy"]}
+
+
+def test_a_play_all_of_titles_named_on_their_own_is_never_the_film():
+    """A feature is its own thing, not a group of smaller independent ones (the user's): Wallace & Gromit's title 1,
+    56 minutes, plays its shorts, each a button of its own -- never the film, however long. A Blu-ray film in
+    several clips, those not named on their own, is the film as ever."""
+    a = {"id": "Title 2", "role": "episode", "duration": 24.5 * 60, "segments": ((1, 0, 9),)}
+    b = {"id": "Title 3", "role": "episode", "duration": 32 * 60, "segments": ((2, 0, 9),)}
+    whole = {"id": "Title 1", "role": "play-all", "duration": 56.5 * 60, "segments": ((1, 0, 9), (2, 0, 9))}
+    titles = [dict(whole), dict(a), dict(b)]
+    assert core.as_movie(titles) and titles[0]["role"] == "feature"          # (nothing named: a film in two clips)
+    titles = [dict(whole), dict(a), dict(b)]
+    assert not core.as_movie(titles, {"Title 2", "Title 3"})                   # (its pieces named: a Play All)
+    assert titles[0]["role"] == "play-all"
