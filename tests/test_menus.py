@@ -1765,6 +1765,31 @@ def test_an_ad_buttons_words_read_into_the_heading_dont_make_its_page_all_ads():
     assert not menus._ads_page(["Bonus"], "Deleted Scenes", [{"text": "Hitch"}])
 
 
+def test_an_ad_section_makes_only_its_own_buttons_ads():
+    """A page of sections, each heading over its own buttons (Kung Fu Panda Secrets Collection's EXTRAS: "The
+    Secrets Adventures" over its three shorts, "Sneak Peek" over Kung Fu Panda 3): the ad section's buttons ads,
+    the others not -- the page's whole heading, every section's joined, says nothing for all of them."""
+    plays = lambda t, s: {"title": t, "chapter": 1, "seconds": s}
+    page = {"domain": 5, "page": 25, "program": 1, "route": [], "image": None,
+            "heading": "EXTRAS The Secrets Adventures Sneak Peek", "heading_line": "EXTRAS", "buttons": [
+                {"n": 1, "text": "Secrets of the Scroll", "heading": "*The Secrets Adventures", "plays": plays(53, 1393.1)},
+                {"n": 2, "text": "Secrets of the Masters", "plays": plays(54, 1378.4)},
+                {"n": 3, "text": "Secrets of the Furious Five", "plays": plays(55, 1472.2)},
+                {"n": 4, "text": "Kung Fu Panda 3", "heading": "*Sneak Peek ", "plays": plays(32, 176.9)},
+                {"n": 5, "text": "MORE>"}]}
+    got = menus.menu_titles({"pages": [page]})
+    assert got["promos"] == [32] and got["feature"] == 55
+    assert [(e["title"], e["name"]) for e in got["extras"]] == [(53, "Secrets of the Scroll"), (54, "Secrets of the Masters")]
+    assert menus._sections(page["buttons"]) == {1: "The Secrets Adventures", 2: "The Secrets Adventures",
+                                                3: "The Secrets Adventures", 4: "Sneak Peek", 5: "Sneak Peek"}
+    # (one heading over all: no sections, the page's heading as ever)
+    one = [{"n": 1, "text": "Hitch", "heading": "Sneak Peeks"}, {"n": 2, "text": "xXx"}]
+    assert menus._sections(one) == {}
+    # (a page whose own top line is an ad's: all its sections ads)
+    ads = dict(page, heading="SNEAK PEEKS The Secrets Adventures Sneak Peek", heading_line="SNEAK PEEKS")
+    assert sorted(menus.menu_titles({"pages": [ads]})["promos"]) == [32, 53, 54]
+
+
 def test_a_discs_menus_as_phrases(tmp_path, monkeypatch):
     """What a disc's menus show, to name it: a kept stakeout's page pictures read as cover art
     (no drive needed); the menus' own words left out ("PLAY", "WITH ENGLISH SUBTITLES": films

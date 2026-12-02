@@ -304,9 +304,19 @@ def test_credits_asked_only_when_nothing_is_sure():
     assert not wanted(dict(rep, personal_hit=True))
     assert wanted(dict(rep, kind="tv"))                        # (a show nothing named: its first episode's)
     assert not wanted(dict(rep, kind="tv", candidates=[_cand(1, "A", 80)]))
-    # (one film named for sure, another film's worth of video beside it: read for the other)
-    assert wanted(dict(rep, candidates=[_cand(1, "A", 80)], films_apart=2))
-    assert not wanted(dict(rep, candidates=[_cand(1, "A", 80)], films_apart=2, kind="tv"))
+    # (one film named for sure, another film's worth of video beside it, nothing naming it: read for the other)
+    other = {"id": "00801.mpls", "role": Role.EXTRA, "duration": 2500}
+    two = dict(rep, titles=[feature, other], candidates=[dict(_cand(1, "A", 80), runtime=120)], films_apart=2,
+               apart_ids=["00800.mpls", "00801.mpls"])
+    assert wanted(two)
+    assert not wanted(dict(two, kind="tv"))
+    # (the other named already -- by the menus, the disc's files, you: classified, nothing to read for)
+    assert not wanted(dict(two, detected={"00801.mpls": {"type": "Extra", "title": "THE MATRIX REVISITED"}}))
+    assert not wanted(dict(two, labels={"00801.mpls": {"type": "Extra", "title": "Making Of"}}))
+    # (a probable disc's titles known as films but not which is which: read for those -- "probable" is per title)
+    sure = dict(rep, candidates=[_cand(1, "A", 80)], titles=[feature, dict(other, role=Role.FEATURE)])
+    assert not wanted(sure)
+    assert wanted(dict(sure, unsure_titles={"00800.mpls": ["B"], "00801.mpls": ["A"]}))
     assert wanted(dict(rep, format="DVD"))                     # (a DVD's through VLC)
     assert not wanted(dict(rep, format="DVD"), vlc=None)
     assert not wanted(dict(rep, format="Ultra HD"))
@@ -427,11 +437,28 @@ def test_credits_read_for_the_other_film_and_a_shows_first_episode(monkeypatch):
     doc = {"id": "Title 3", "role": Role.EXTRA, "duration": 51 * 60}
     got = Scan.credits_titles(dict(rep, titles=[navy, doc], apart_ids=["Title 1", "Title 3"]))
     assert got == [doc]                                               # (In the Navy the only one its length fits)
+    # (the doc named already, by the menus or you: classified, nothing read -- The Matrix's, had they named it)
+    named = dict(rep, titles=[navy, doc], apart_ids=["Title 1", "Title 3"])
+    assert Scan.credits_titles(dict(named, detected={"Title 3": {"type": "Extra", "title": "The Making Of"}})) == []
+    assert Scan.credits_titles(dict(named, labels={"Title 3": {"type": "Extra", "title": "The Making Of"}})) == []
+    # (the menus naming both as films: nothing unknown either)
+    films = {"Title 1": {"type": "MainMovie", "title": "In the Navy"}, "Title 2": {"type": "MainMovie", "title": "Hold That Ghost"}}
+    assert Scan.credits_titles(dict(rep, detected=films)) == []
     # (the film's own titles read first, a title it may be after last: whatever their disc order)
     early = dict(doc, id="Title 0")
     got = Scan.credits_titles(dict(rep, titles=[early, navy], apart_ids=["Title 0", "Title 1"], films_apart=2,
                                       candidates=[_cand(1, "A", 50)]))
     assert got == [navy, early]
+    # (a disc's films known, not which title is which -- Wallace & Gromit's: those titles read, only those, the disc
+    # probable; one you've named, not)
+    trousers = {"id": "Title 3", "role": Role.FEATURE, "duration": 32 * 60}
+    shave = {"id": "Title 6", "role": Role.FEATURE, "duration": 31 * 60}
+    day = {"id": "Title 2", "role": Role.FEATURE, "duration": 24.5 * 60}
+    shorts = {"kind": "collection", "titles": [day, trousers, shave], "candidates": [_cand(1, "Wallace & Gromit", 90)],
+              "unsure_titles": {"Title 3": ["A Close Shave"], "Title 6": ["The Wrong Trousers"]}, "discdb": {"hit": None}}
+    assert Scan.credits_titles(shorts) == [trousers, shave]
+    assert Scan.credits_titles(dict(shorts, labels={"Title 3": {"type": "MainMovie", "title": "A Close Shave"}})) == [shave]
+    assert Scan.credits_titles(dict(shorts, unsure_titles=None)) == [day, trousers, shave]     # (asked for: all)
     e1 = {"id": "Title 2", "role": Role.EPISODE, "duration": 42 * 60}
     e2 = {"id": "Title 3", "role": Role.EPISODE, "duration": 41 * 60}
     assert Scan.credits_titles({"kind": "tv", "titles": [e1, e2], "discdb": {"hit": None}}) == [e1]
@@ -760,7 +787,11 @@ def test_credits_guesses():
     rep = {"kind": "movie", "candidates": [{"kind": "collection", "name": "x", "items": [navy, ghost]},
                                            dict(navy, kind="movie", score=80), {"kind": "tv", "imdb_id": "tt9", "name": "Show"}]}
     assert scan.credits_guesses(rep) == [navy, ghost]
-    assert scan.credits_guesses(dict(rep, kind="tv")) == [{"imdb_id": "tt9", "name": "Show", "year": None, "runtime": None}]
+    show = {"imdb_id": "tt9", "name": "Show", "year": None, "runtime": None}
+    tv = dict(rep, kind="tv", candidates=rep["candidates"][::-1])     # (a show its answer: the films left out)
+    assert scan.credits_guesses(tv) == [show]
+    # (the disc's answer kept whatever its kind: Rudolph, a film on a disc read as a show's)
+    assert scan.credits_guesses(dict(rep, kind="tv")) == [navy, ghost, show]
 
 
 def test_a_series_prefix_set_aside_when_the_disc_shows_it():
@@ -882,3 +913,58 @@ def test_a_title_the_disc_wont_read_stops_its_credits_and_says_so(monkeypatch):
     # (what a rip reads: the title's own video, its warning by it)
     rep = {"unreadable": [{"file": "00038.m2ts", "what": "video", "error": "slow", "titles": ["00034.mpls"]}]}
     assert core.unreadable_titles(rep)["00034.mpls"][0]["what"] == "video"
+
+
+def test_a_title_cards_lines_in_their_place_on_it():
+    """The Wrong Trousers' card, arched and tilted about 7 degrees, its lines as the reader blocked them: WRONG,
+    THE, TROUSERS, "THE" sitting over "WRONG" -- read in their place: THE WRONG TROUSERS. A level card's as it was."""
+    wrong = ("WRONG", (351, 107, 1563, 653), 0.502, 0.97, -5.6)
+    the = ("THE", (701, 57, 1153, 324), 0.196, 1.0, -11.3)
+    trousers = ("TROUSERS", (166, 321, 1830, 1078), 0.701, 0.98, -7.0)
+    assert [x[0] for x in credits.card_order([wrong, the, trousers])] == ["THE", "WRONG", "TROUSERS"]
+    assert credits.title_lines([[wrong, the, trousers]])[0] == "THE WRONG TROUSERS"
+    # (side by side on one line: left to right; a level card's lines top down, as they came)
+    fred, astaire = ("FRED", (390, 868, 870, 1113), 0.17, 0.99, 0.0), ("ASTAIRE", (900, 860, 1490, 1120), 0.2, 0.99, 0.0)
+    assert [x[0] for x in credits.card_order([astaire, fred])] == ["FRED", "ASTAIRE"]
+    rud = [("RUDOLPH", (0, 0, 900, 300), 0.175, 0.92, 0.0), ("THE", (300, 310, 600, 400), 0.06, 1.0, 0.0),
+           ("RED-NOSED", (0, 410, 900, 600), 0.117, 0.99, 0.0)]
+    assert credits.card_order(rud) == rud
+
+
+def test_a_series_name_alone_needs_its_films_own_words_on_screen():
+    """"WALLACE AND GROMIT" read alone is every one of its films' series: it names one only with that film's own
+    words read on the screen -- not the disc's (its menus list all three shorts). Its film's side, "CLOSE SHAVE", with
+    the series on the disc, as ever."""
+    names = credits.film_names("Wallace & Gromit: The Wrong Trousers")
+    series = [need for words, need in names if words == credits.norm("Wallace & Gromit")][0]
+    film = [need for words, need in names if words == credits.norm("The Wrong Trousers")][0]
+    assert series.series and not getattr(film, "series", False)
+    sc = credits.Scan.__new__(credits.Scan)
+    sc.frames, sc.titles, sc.disc_words = [], [["0.06", 38.0, "WALLACE AND GROMIT", 1]], {"wrong", "trousers", "close", "shave", "wallace", "gromit"}
+    sc._found = {"WALLACE AND GROMIT": [(1, 900, [(1.0, series)])], "CLOSE SHAVE": [(2, 900, [(1.0, film)])]}
+    sc._seen_key = None
+    assert sc.title_films("WALLACE AND GROMIT") == []                     # (its words only the disc's)
+    assert sc.title_films("CLOSE SHAVE") == [(1.0, 2)]                    # (the series on the disc: enough)
+    sc.frames = [{"rows": [{"text": "The Wrong Trousers"}]}]
+    sc._seen_key = None
+    assert sc.title_films("WALLACE AND GROMIT") == [(1.0, 1)]             # (its film's words on the screen)
+
+
+def test_a_strong_title_well_ahead_is_the_openings_answer():
+    """Wallace & Gromit's Title 3: "CLOSE SHAVE" names A Close Shave (3.0), one of the disc's guesses; the shorts'
+    shared names (Nick Park) back all three alike; the van's "SERVICE" names Service in LA (2.6), no names, no guess
+    -- a sign, no rival. A Close Shave is well ahead: the opening's answer, no end credits needed. Two guesses as
+    near, or the titled film backed by nothing, decide nothing."""
+    import collections
+    sc = credits.Scan.__new__(credits.Scan)
+    shave, trousers, day, service = 112691, 108598, 104361, 999
+    sc.candidates = [{"imdb_id": "tt%07d" % n} for n in (shave, trousers, day)]
+    sc.title_pts = {shave: 3.0, service: 2.6}
+    sc.cast = collections.Counter({shave: 3.0 + 1.0, trousers: 1.0, day: 1.0, service: 2.6})
+    score = collections.Counter({shave: 4.0, trousers: 1.0, day: 1.0, service: 2.6})
+    assert sc.title_lead(score) == shave
+    sc.cast[trousers], score[trousers] = 3.5, 3.5                     # (names putting another guess near: no lead)
+    assert sc.title_lead(score) is None
+    sc.cast[trousers], score[trousers] = 1.0, 1.0
+    sc.candidates, sc.cast[shave] = [], 3.0                           # (titled, but no guess and no names: a sign)
+    assert sc.title_lead(score) is None

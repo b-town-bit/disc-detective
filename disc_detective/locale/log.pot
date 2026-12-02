@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-01 07:11-0600\n"
+"POT-Creation-Date: 2026-12-01 16:08-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1200,6 +1200,13 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
+msgid ""
+"{titles}: each as long as {films}, which is which unknown: settled by "
+"their menus and credits"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
 msgid "the state handed in is another disc's ({disc}): not used"
 msgstr ""
 
@@ -1251,6 +1258,16 @@ msgstr ""
 msgid ""
 "the disc's menu project names {count} of its titles ({entries} entries; "
 "{waiting} waiting for you)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{titles} named as not a film: its films counted again"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the menus' words for {titles}: which film each is, worked out again"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1316,6 +1333,34 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
+msgid "the credits asked for: {titles} read"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{titles} could each be {films} (as long as each): their credits read to "
+"tell which"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"an unknown title as long as a film found: {titles}; its credits read "
+"(another film?)"
+msgid_plural ""
+"unknown titles as long as a film found: {titles}; their credits read "
+"(another film?)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "nothing named the disc for sure: the credits of {titles} read"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
 msgid "credits: {line}"
 msgstr ""
 
@@ -1340,6 +1385,15 @@ msgstr ""
 msgid ""
 "{title} shows no credits at all (no rating card, no end crawl, no names):"
 " most likely an extra, not the film"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{title}'s credits name {film}"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "nothing"
 msgstr ""
 
 #: disc_detective/scan.py

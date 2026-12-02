@@ -1743,11 +1743,19 @@ def dvd_decoys(features):
 # 4. disc metadata: label, provider, date, cover art
 # --------------------------------------------------------------------------
 
-def as_movie(titles):
+def as_movie(titles, own=()):
     """The disc turned out to be a film: reread the structure that way. Blu-ray features are
     often several clips played back to back, which on their own look exactly like a TV
-    disc's play-all of episodes. Returns False if nothing on the disc is film-length."""
-    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE) and t.get("segments")]
+    disc's play-all of episodes. But a Play All is never the film (the user's, 2026-12-01: a feature is its own
+    thing, not a group of smaller independent ones): a title made of two or more others each named on its own
+    (own: their ids -- yours, the menus' buttons) is a Play All of them, Wallace & Gromit's title 1 of its shorts.
+    Returns False if nothing on the disc is film-length."""
+    def play_all(t):
+        whole = set(t.get("segments") or ())
+        return sum(1 for o in titles if o is not t and o["id"] in own and o.get("segments")
+                   and set(o["segments"]) <= whole) >= 2
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE) and t.get("segments")
+                and not (own and play_all(t))]
     if not playable:
         return False
     main = max(playable, key=lambda t: t["duration"])
@@ -3223,6 +3231,94 @@ def collection_name(query):
     return name if re.search(r"\bcollection\b", name, re.I) else "%s Collection" % name
 
 
+UNSURE_FIT = 3          # minutes: a title's length this near another paired film's as its own: which it is, unknown
+
+
+def unsure_items(items):
+    """A pairing of titles and films by length (items: [{"title_id", "name", "runtime", "disc_minutes"}]): the
+    titles whose length fits another of the films about as well as their own (UNSURE_FIT) -- which is which,
+    unknown (the user's, 2026-12-01: "probable" is per title). Wallace & Gromit's Wrong Trousers and Close Shave,
+    30 minutes each, its titles 32 and 31; In the Navy and Hold That Ghost, 86 each. {title id: [the other films
+    it could be]}."""
+    out = {}
+    for a in items:
+        if not a.get("runtime") or a.get("disc_minutes") is None:
+            continue
+        own = abs(a["disc_minutes"] - a["runtime"])
+        could = [b["name"] for b in items if b is not a and b.get("runtime") and b["name"] != a["name"]
+                 and abs(a["disc_minutes"] - b["runtime"]) <= own + UNSURE_FIT]
+        if could:
+            out[a["title_id"]] = could
+    return out
+
+
+def _distinct_names(names):
+    """Each film's name less what all of them share in front ("Wallace & Gromit: "): what tells one from another,
+    as letters and digits."""
+    words = [re.findall(r"[a-z0-9]+", (n or "").lower().replace("&", " and ")) for n in names]
+    lead = 0
+    while len(words) > 1 and all(len(w) > lead + 1 for w in words) and len({w[lead] for w in words}) == 1:
+        lead += 1
+    out = []
+    for w in words:
+        rest = w[lead:]
+        if len(rest) > 1 and rest[0] in ("the", "a", "an"):     # ("A Close Shave": "close shave" on its button)
+            rest = rest[1:]
+        out.append("".join(rest))
+    return out
+
+
+def settle_items(cand, words):
+    """A collection's titles paired by length whose films are unknown apart (unsure_items), settled each by its own
+    words alone (words: {title id: [phrases]} -- its menu button's, its opening's title, its credits' film), never
+    by elimination, the user's: two titles that long may be two cuts of one film, so each is read. A title whose
+    words name just one of the films it could be is that film; the others' films moved round to match, a title
+    left with no words of its own keeping the film left over as a guess, still unsure. Two titles naming the same
+    film: its two cuts, the second a version of the first (cand's "versions"), the film nothing names dropped.
+    The titles settled, [title id]; each noted "by" its own words."""
+    items = cand.get("items") or []
+    unsure = unsure_items(items)
+    if not unsure:
+        return []
+    names = [it["name"] for it in items]
+    key = dict(zip(names, _distinct_names(names)))
+    byid = {it["title_id"]: it for it in items}
+    keep = ("title_id", "disc_minutes")
+    film = {it["name"]: {k: v for k, v in it.items() if k not in keep} for it in items}
+    order = lambda tids: sorted(tids, key=lambda x: _title_num({"id": x}))
+    named = {}                                   # {title id: the film its own words name}
+    for tid in order(unsure):
+        said = " ".join(re.sub(r"[^a-z0-9]", "", (w or "").lower().replace("&", "and")) for w in words.get(tid) or [])
+        options = [byid[tid]["name"]] + unsure[tid]
+        hits = [n for n in options if said and key.get(n) and key[n] in said]
+        if len(hits) == 1:
+            named[tid] = hits[0]
+    if not named:
+        return []
+    first = {}                                   # {film: the first title naming it}
+    for tid in order(named):
+        first.setdefault(named[tid], tid)
+    cuts = [tid for tid in order(named) if first[named[tid]] != tid]
+    for tid in cuts:                             # (a second cut of a film another title is: a version of it)
+        cand.setdefault("versions", []).append({"title_id": tid, "same_as": first[named[tid]],
+                                                "why": "names the same film as %s: another cut of it" % first[named[tid]]})
+        items.remove(byid[tid])
+    taken = set(first)
+    # (the films no title's words claim, for the titles none of whose words did: as before, in their order)
+    kept = {it["name"] for it in items if it["title_id"] not in first.values() and it["name"] not in taken}
+    spare = [n for n in names if n not in taken and n not in kept]
+    for it in items:
+        tid = it["title_id"]
+        if tid in first.values():
+            it.update(film[named[tid]], by="its own words")
+        elif it["name"] in taken:                # (its film named by another title: the film left over, a guess)
+            if spare:
+                it.update(film[spare.pop(0)])
+    if spare:                                    # (a film nothing on the disc is left showing: not on it)
+        cand["unmatched_films"] = spare
+    return order(first.values())
+
+
 def imdb_collection(con, queries, titles, facts):
     """A disc of separate short films (Wallace & Gromit, Pixar shorts, cartoon collections) looks
     like a TV disc: several 20-35 minute titles. When the label names a franchise with short
@@ -3310,7 +3406,7 @@ def imdb_collection(con, queries, titles, facts):
         best = {"kind": "collection", "imdb_id": None, "name": collection_name(query),
                 "year": min(it["year"] for it in items), "type": "collection", "score": round(score, 1),
                 "why": "; ".join(why), "source": "IMDb", "items": items, "versions": versions,
-                "unmatched": unmatched, "shorts": True}
+                "unmatched": unmatched, "shorts": True, "by_length": True}
     return best
 
 
@@ -3472,6 +3568,23 @@ def picture_copy(t):
     return t.get("role") == Role.VERSION and bool(t.get("edition")) and not str(t["edition"]).startswith("Alternate")
 
 
+MAIN_CONTENT = (Type.MAIN_MOVIE, Type.EPISODE, Type.SHORT)    # a disc's own content; any other type an extra's
+
+
+def not_films(labels, per_credits=None):
+    """The titles that can't be one of a disc's films (the user's, 2026-12-01: an extra doesn't count as a feature):
+    named as something else -- labels, yours, the menus' exact names saved with them (Spider-Man's 40-minute E!
+    special "Spider-Mania", a TV movie on IMDb by its length, its menu button an extra's) -- or read with no credits
+    at all (per_credits: scan.Scan.credits' answers by title; seen nothing: most likely an extra). A title nothing's
+    named still counts: it may be the second film (In the Navy, Hold That Ghost). {title id}."""
+    out = {tid for tid, lab in (labels or {}).items() if (lab or {}).get("type") and lab["type"] not in MAIN_CONTENT}
+    for tid, a in (per_credits or {}).items():
+        seen = (a or {}).get("seen")
+        if seen is not None and not seen.get("any") and not (a or {}).get("winner"):
+            out.add(tid)
+    return out
+
+
 def films_apart(titles):
     """How many feature-length titles of a disc are their own video (not cuts or copies of one
     another, which share most of it; nor its copies in another picture, picture_copy): two or
@@ -3580,8 +3693,8 @@ def double_feature(titles, cands):
     pairs = several_films([t for t in titles if not picture_copy(t)], named_apart)
     if len(pairs) >= 2 and not any(max(shared_video(a, b)[0], shared_video(b, a)[0]) >= SEVERAL_FILMS_SHARED
                                    for (a, _), (b, _) in itertools.combinations(pairs, 2)):
-        return films_on_disc(titles, pairs, "%d films, each as long as its own title on the disc" % len(pairs),
-                             min(95.0, max(c["score"] for _, c in pairs) + 10))
+        return dict(films_on_disc(titles, pairs, "%d films, each as long as its own title on the disc" % len(pairs),
+                                  min(95.0, max(c["score"] for _, c in pairs) + 10)), by_length=True)
     return None
 
 
@@ -6370,6 +6483,9 @@ def identify(root, args):
     step("prints")
     personal = personal_lookup(lib, fp["hash"]) if lib is not None and not sample else None
     rep["labels"] = get_labels(lib, fp["hash"]) if lib is not None else {}   # yours: they name the rips
+    # (the titles named each on its own -- yours, the menus' a scan hands in: a title made of two or more of them
+    # is their Play All, never the film -- as_movie)
+    named_ids = set(rep["labels"]) | set(getattr(args, "menu_named", None) or {})
     rep["personal_hit"] = personal
 
     index_errors = []
@@ -6420,7 +6536,11 @@ def identify(root, args):
     number_episodes(titles)
     rep["titles"] = [{k: v for k, v in t.items() if k not in ("segments", "in_play_all", "item_chapters", "play_order")}
                      for t in titles]
-    apart = apart_titles(titles)
+    # (the titles that may be one of its films: not one named as something else, nor read with no credits at all)
+    # (named: yours, and the menus' word a scan hands in -- menu_named, scan.menu_named -- yours first)
+    others = not_films(dict(getattr(args, "menu_named", None) or {}, **rep["labels"]), getattr(args, "credits_per_title", None))
+    film_like = [t for t in titles if t["id"] not in others]
+    apart = apart_titles(film_like)
     rep["films_apart"] = len(apart)
     rep["apart_ids"] = [t["id"] for t in apart]   # (which: the report's titles keep no segments to tell)
 
@@ -6526,7 +6646,7 @@ def identify(root, args):
             facts = {k: v for k, v in facts.items() if k not in ("feature_minutes", "episode_minutes", "episode_count")}
             rep["facts"] = facts
             eps = []
-        elif kind == "tv" and not pt["season"] and not pt["films"] and (hit_is_movie or personal) and as_movie(titles):
+        elif kind == "tv" and not pt["season"] and not pt["films"] and (hit_is_movie or personal) and as_movie(titles, named_ids):
             kind = "movie"                     # your answer / TheDiscDB say film: the "episodes" are reels
             facts = movie_facts(titles, facts)
             rep["facts"] = facts
@@ -6584,7 +6704,7 @@ def identify(root, args):
             facts["episode_count"] = len(eps)
             rep["facts"] = facts
             rep["kind_by"] = "credits"
-        elif settled not in IMDB_TV_TYPES and kind == "tv" and as_movie(titles):
+        elif settled not in IMDB_TV_TYPES and kind == "tv" and as_movie(titles, named_ids):
             kind = rep["kind"] = "movie"
             facts = movie_facts(titles, facts)
             rep["facts"] = facts
@@ -6669,7 +6789,7 @@ def identify(root, args):
                             # play-all of shorts is not the 82-minute Little Rascals (1994)
                             fits = mc and mc[0].get("runtime") and \
                                 abs(mc[0]["runtime"] - longest / 60) <= max(15, 0.2 * longest / 60)
-                            if is_probable(mc) and fits and mc[0]["score"] > tv_best and as_movie(titles):
+                            if is_probable(mc) and fits and mc[0]["score"] > tv_best and as_movie(titles, named_ids):
                                 kind = rep["kind"] = "movie"
                                 facts = movie_facts(titles, facts)
                                 rep["facts"] = facts
@@ -6738,7 +6858,7 @@ def identify(root, args):
                                 facts = {k: v for k, v in facts.items() if k not in ("feature_minutes", "episode_minutes", "episode_count")}
                                 rep["facts"] = facts
                                 eps = []
-                            elif kind == "tv" and as_movie(titles):
+                            elif kind == "tv" and as_movie(titles, named_ids):
                                 facts = movie_facts(titles, facts)
                                 rep["facts"] = facts
                                 eps = []
@@ -6889,7 +7009,19 @@ def identify(root, args):
             rep["ai_error"] = str(exc)
     answer = getattr(args, "credits_answer", None)        # (the film's own credits read: scan.Scan.credits)
     before_credits = list(rep["candidates"])              # (the scan's own guesses: credits_films' film it had)
-    if answer and not db["hit"] and not personal:
+    # (the credits read only for titles of films paired by length, to tell which is which: each title's answer
+    # settles that title (settle_items), never the disc as one film -- Wallace & Gromit's Title 3 naming A Close
+    # Shave is one of its shorts, not the disc's film)
+    top0 = (rep["candidates"] or [None])[0]
+    paired = set()
+    if top0 and top0.get("by_length"):
+        paired = {it["title_id"] for it in top0.get("items") or []}
+        for t in titles:                 # (a copy and its original one title: either way round)
+            m = re.match(r"same video as (.+?)\s*$", t.get("note") or "")
+            if m and (m.group(1) in paired or t["id"] in paired):
+                paired |= {t["id"], m.group(1)}
+    per_title_only = bool(paired) and set(getattr(args, "credits_per_title", None) or {}) <= paired
+    if answer and not db["hit"] and not personal and not per_title_only:
         try:
             ccon = imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
             if ccon is not None:
@@ -6903,7 +7035,7 @@ def identify(root, args):
         # each film's own menu read (Detect titles): each title searched for by its own words
         df = None
         per_title = getattr(args, "title_phrases", None) or {}
-        if len(per_title) >= 2 and films_apart(titles) >= 2:
+        if len(per_title) >= 2 and films_apart(film_like) >= 2:
             try:
                 tcon = imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
                 try:
@@ -6926,9 +7058,36 @@ def identify(root, args):
             cuts = credits_cuts(titles, per_credits)
             if cuts:
                 rep["credits_cuts"] = cuts
-        df = df or double_feature(titles, rep["candidates"])
+        df = df or double_feature(film_like, rep["candidates"])
         if df:
             rep["candidates"].insert(0, df)
+    top = (rep["candidates"] or [None])[0]
+    if top and top.get("by_length") and not db["hit"] and not personal:
+        # (films paired with titles by their lengths: a title as long as another of them too, which it is settled by
+        # its own words -- its menu button's name, its opening's title, its credits' film -- else left unsure, for the
+        # scan to read its menus and credits: "probable" is per title, the user's)
+        words = {}
+        for tid, phrases in (getattr(args, "title_phrases", None) or {}).items():
+            words.setdefault(tid, []).extend(phrases)
+        for tid, lab in dict(getattr(args, "menu_named", None) or {}, **rep["labels"]).items():
+            if (lab or {}).get("title"):
+                words.setdefault(tid, []).append(lab["title"])
+        for tid, a in (getattr(args, "credits_per_title", None) or {}).items():
+            words.setdefault(tid, []).extend((a or {}).get("phrases") or [])
+            if ((a or {}).get("winner") or {}).get("name"):
+                words[tid].append(a["winner"]["name"])
+        for t in titles:                 # (a copy's words its original's, and back: Wallace & Gromit's menu plays
+            m = re.match(r"same video as (.+?)\s*$", t.get("note") or "") if t.get("role") == Role.DUPLICATE else None
+            if m:                        #  Title 7, the very video of Title 6, the one paired)
+                both = list(words.get(t["id"]) or []) + list(words.get(m.group(1)) or [])
+                if both:
+                    words[t["id"]], words[m.group(1)] = both, both
+        settled = settle_items(top, words)
+        unsure = {tid: alts for tid, alts in unsure_items(top.get("items") or []).items() if tid not in settled}
+        if settled:
+            rep["settled_titles"] = settled
+        if unsure:
+            rep["unsure_titles"] = unsure
     if adopt_guess(rep["candidates"]) and rep["candidates"][0]["kind"] == "collection":
         rep["kind"] = "collection"
         rep["plex_names"] = apply_collection(rep["candidates"][0], titles)
@@ -7260,7 +7419,7 @@ def apply_collection(cand, titles):
         twin = lambda a, b: a.get("role") == Role.DUPLICATE and a.get("note") == "same video as %s" % b["id"]
         if v["same_as"] in byid and (twin(t, byid[v["same_as"]]) or twin(byid[v["same_as"]], t)):
             continue
-        t["role"], t["note"] = Role.VERSION, "same length as %s: likely a second version" % v["same_as"]
+        t["role"], t["note"] = Role.VERSION, v.get("why") or "same length as %s: likely a second version" % v["same_as"]
         t.pop("episode_index", None)
     for tid in cand.get("unmatched") or []:
         byid[tid]["role"], byid[tid]["note"] = Role.EXTRA, "episode-length, no matching short film"

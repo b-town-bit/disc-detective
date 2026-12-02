@@ -163,6 +163,8 @@ TITLE_SENTENCE_W = 0.3      # (a sentence -- mostly small-letter words, or ended
 TITLE_LOOKS = 3             # (big lettering read once: this many of the biggest looked at again, TITLE_AROUND s
 TITLE_AROUND = (-1.0, -0.5, 0.5, 1.0)   #  either side -- a title card up 3-5 s may fall between FRONT_STEPs:
 TITLE_LIKE = 0.6            #  A Charlie Brown Christmas' at 2:12 -- a re-read this like it counts as held)
+TITLE_MISREAD = 0.25        # (big lettering held this size, at least, of the frame's height, naming no film: looked at
+                            #  again all the same -- a title card misread where it was read, The Wrong Trousers' 68%)
 TITLE_FAR = 1.5             # (read once, but this many times bigger than any other lettering of the opening, in
                             #  its first half: a title still)
 TITLE_AMONG = 1.0           # (a title card sits among the credits, a sign or a headline in a scene doesn't: up to
@@ -212,7 +214,7 @@ def title_lines(blocks, others=False, frame=None):
     best = (None, 0.0)
     used, lines = 0, []
     for blk in blocks:
-        blk = [x for x in blk if x[3] >= TITLE_SURE]
+        blk = card_order([x for x in blk if x[3] >= TITLE_SURE])
         if not blk:
             continue
         k_top = max(range(len(blk)), key=lambda k: blk[k][2])
@@ -220,7 +222,9 @@ def title_lines(blocks, others=False, frame=None):
         if top < TITLE_MIN or top <= best[1] or len(re.sub(r"[^A-Za-z]", "", blk[k_top][0])) < TITLE_LETTERS:
             continue
         big = [k for k, x in enumerate(blk) if x[2] >= TITLE_NEAR * top]
-        keep = [x[0] for k, x in enumerate(blk) if k in big or big[0] < k < big[-1] and set(norm(x[0])) <= TITLE_SMALL]
+        # (and its small joining words between them, or just before the first: "THE" over "WRONG TROUSERS")
+        keep = [x[0] for k, x in enumerate(blk) if k in big or (big[0] < k < big[-1] or k == big[0] - 1)
+                and set(norm(x[0])) <= TITLE_SMALL]
         text = " ".join(keep)
         if TITLE_WORDS[0] <= len(norm(text)) <= TITLE_WORDS[1] and not copyright_row(text) and not company_row(text):
             best, used = (text, top), len(keep)
@@ -230,6 +234,27 @@ def title_lines(blocks, others=False, frame=None):
         return best + (sum(len(b) for b in blocks) - used if best[0] else 0,
                        title_place(lines, frame) if best[0] and frame else 1.0, max(rest, default=0.0))
     return best
+
+
+def card_order(lines):
+    """A card's lines in reading order by where they sit on it, its slant taken out (the lines' middle slant): rows
+    top down, each row's lines left to right. The reader's block order can put an arched title's small top line
+    after the big one under it -- The Wrong Trousers' "THE" over "WRONG", read "WRONG THE TROUSERS"."""
+    import math
+    if len(lines) < 2:
+        return list(lines)
+    slants = sorted(x[4] for x in lines if len(x) > 4)
+    tilt = math.tan(math.radians(slants[len(slants) // 2])) if slants else 0.0
+    mx = sum((x[1][0] + x[1][2]) / 2 for x in lines) / len(lines)
+    level = lambda x: (x[1][1] + x[1][3]) / 2 - ((x[1][0] + x[1][2]) / 2 - mx) * tilt
+    rows = []
+    for x in sorted(lines, key=level):
+        h = x[1][3] - x[1][1]
+        if rows and abs(level(x) - level(rows[-1][-1])) < 0.5 * min(h, rows[-1][-1][1][3] - rows[-1][-1][1][1]):
+            rows[-1].append(x)
+        else:
+            rows.append([x])
+    return [x for row in rows for x in sorted(row, key=lambda x: x[1][0])]
 
 
 def title_place(lines, frame):
@@ -377,6 +402,13 @@ def title_readings(text):
     return [w for w in out if w]
 
 
+class Need(tuple):
+    """The words a side of a name's colon needs read elsewhere; series: the side read is the one before the colon
+    (the series' -- "Wallace & Gromit"), whose film's own words must be read on the screen, not only be the disc's
+    own (a disc of the series' films has every film's name on its menus)."""
+    series = False
+
+
 def film_names(title, alt=None):
     """A film's names to match a reading to, each with the words the rest of its name needs read elsewhere: its
     whole name and its other titles (none needed); either side of a colon, the other side's words needed ("CLOSE
@@ -387,8 +419,9 @@ def film_names(title, alt=None):
     for n in whole:
         if ":" in n:
             a, b = n.split(":", 1)
-            out += [(norm(a), tuple(w for w in norm(b) if w not in TITLE_SMALL)),
-                    (norm(b), tuple(w for w in norm(a) if w not in TITLE_SMALL))]
+            series = Need(w for w in norm(b) if w not in TITLE_SMALL)
+            series.series = True
+            out += [(norm(a), series), (norm(b), Need(w for w in norm(a) if w not in TITLE_SMALL))]
     return [(w, need) for w, need in out if w]
 
 
@@ -970,6 +1003,9 @@ DIGITS = str.maketrans("OoIlLSsBZD", "0011155820")
 # the opening
 FRONT_STEP = 2            # (a small frame every this many s)
 FRONT_CAP = 360           # (the opening read this far at most)
+FRONT_AFTER_TITLE = 30    # (s with no credits read after a title naming a film strongly: the opening's done)
+TITLE_LEAD = 1.5          # (a strong title's film this many points ahead of every rival, at least: well ahead)
+TITLE_STRONG = 0.8        # (a title naming a film this much of TITLE_BOOST, at least: strongly)
 FRONT_QUIET = 5           # (picture frames in a row past chapter 2, names read: the cards are over)
 
 
@@ -1518,6 +1554,7 @@ class Scan:
         self.boosted = {}           # (films an opening's title named, boosted: when)
         self.title_pts = {}         # (films an opening's title named: the points it gave them)
         self._looked, self._found = set(), {}   # (readings looked at again; readings searched: the films named)
+        self._looked_misread = set()            # (big held lettering naming nothing, looked at again)
         self._weighed, self._not_title, self._seen_key = set(), {}, None
 
     def _cast(self, t):
@@ -2337,15 +2374,24 @@ class Scan:
         animating on and off). among: these readings only -- the opening's newest card, looked at on the spot, so a
         title's boost comes when it's read, not after the opening's end."""
         looked = self.__dict__.setdefault("_looked", set())
+        looked_misread = self.__dict__.setdefault("_looked_misread", set())
         held = self.held_titles()
-        once = sorted((x for x in (self.titles if among is None else among) if id(x) not in looked
-                       and held[x[2]] < TITLE_HELD and not self.not_titles(x[2]) and self.film_like(x[2])),
+        pool = [x for x in (self.titles if among is None else among)
+                if id(x) not in looked and id(x) not in looked_misread and not self.not_titles(x[2])]
+        once = sorted((x for x in pool if held[x[2]] < TITLE_HELD and self.film_like(x[2])),
                       key=lambda x: -x[0])[:max(0, TITLE_LOOKS - len(looked))]
+        # (and big lettering held on screen that names no film, a budget of its own: a title card misread on the
+        # frames it was read on -- The Wrong Trousers' arched, tilted card read "RONG THE T OUSERS" at 1:10)
+        misread = sorted((x for x in pool if x not in once and x[0] >= TITLE_MISREAD and held[x[2]] >= TITLE_HELD
+                          and not self.film_found(x[2])), key=lambda x: -x[0])[:max(0, TITLE_LOOKS - len(looked_misread))]
+        looked_misread.update(id(x) for x in misread)
+        once = once + misread
         keys = getattr(self.src, "keyframes", False)
         self.src.keyframes = False                                    # (exact frames: a card up a second or two)
         try:
             for x in once:
-                looked.add(id(x))
+                if id(x) not in looked_misread:
+                    looked.add(id(x))
                 for dt in TITLE_AROUND:
                     f = self.src.frame(x[1] + dt)
                     if f is None:
@@ -2353,7 +2399,10 @@ class Scan:
                     text, size = title_lines(card_blocks(f))
                     if text and alike(text, x[2]) >= TITLE_LIKE:
                         x[3] += 1
-                        if len(re.sub(r"[^A-Za-z]", "", text)) > len(re.sub(r"[^A-Za-z]", "", x[2])):
+                        # (the reading kept: one naming a film over one that doesn't, else the fuller)
+                        names, had = self.film_found(text), self.film_found(x[2])
+                        fuller = len(re.sub(r"[^A-Za-z]", "", text)) > len(re.sub(r"[^A-Za-z]", "", x[2]))
+                        if names and not had or names == had and fuller:
                             x[2], x[0] = text, max(x[0], size)
         finally:
             self.src.keyframes = keys
@@ -2367,7 +2416,19 @@ class Scan:
         card_t = None
         score, why = collections.Counter(), collections.defaultdict(set)
         stop = None
+        last_credit = 0.0                 # (when a card last showed credits: a person's name or a credit's heading)
         while t <= min(FRONT_CAP, src.dur * 0.5):
+            # (a title naming a film strongly, then FRONT_AFTER_TITLE s with no credits -- scenery, signs, a newspaper
+            # in a scene, none of it a name or a heading: the opening's done, the user's. Wallace & Gromit's "CLOSE
+            # SHAVE" at 1:00, its last credit before it at 0:44, then five minutes of its film's signs)
+            strong = [self.boosted[n] for n, p in self.title_pts.items() if p >= TITLE_STRONG * TITLE_BOOST
+                      and n in self.boosted]
+            if strong and t - max(last_credit, min(strong)) >= FRONT_AFTER_TITLE and t - min(strong) >= TITLE_SETTLE:
+                lead = self.title_lead(score)
+                if lead is not None:          # (its film well ahead: the opening's answer, as a number's is; not
+                    self.decided = lead       #  well ahead, read on -- the title may yet be read better)
+                    stop = "its title, then no credits for %d s, its film well ahead" % FRONT_AFTER_TITLE
+                    break
             f = src.frame(t, small=True)
             if f is None:
                 t += FRONT_STEP
@@ -2382,9 +2443,15 @@ class Scan:
                 continue
             quiet = 0
             if same_card(boxes, last_boxes):
+                grown = []
                 for x in self.titles:         # (the card still up: a title held, as a title card is)
                     if x[1] == card_t:
                         x[3] += 1
+                        if x[3] == TITLE_HELD:
+                            grown.append(x)
+                if grown:                     # (held now: a big one naming nothing looked at again on the spot)
+                    self.second_look(grown)
+                    self.title_evidence(score, why, t)
                 t += FRONT_STEP
                 continue
             last_boxes = boxes
@@ -2404,6 +2471,9 @@ class Scan:
                 if named:
                     self.decided, stop = named[0], "the number %s and its film's names" % self.cert[1]
                     break
+            if any(x.get("head") or any(not str(g).startswith("char ") for g in x.get("got") or ())
+                   for fr in self.frames[n0:] for x in fr["rows"]):
+                last_credit = t
             rows = [x["text"] for fr in self.frames[n0:] for x in fr["rows"]]
             for row in rows:
                 if copyright_row(row):
@@ -2432,6 +2502,10 @@ class Scan:
                 break
             t += FRONT_STEP
         self._front = (score, why)        # (for front_scan's titles read again)
+        if self.decided is None and stop is None or stop == "the cards are over":
+            lead = self.title_lead(score)     # (the opening over another way: a strong title well ahead decides it)
+            if lead is not None:
+                self.decided, stop = lead, (stop or ("the cap" if t > FRONT_CAP else "the opening's end")) +                     ", its title's film well ahead"
         r, win = self.close_window(score, why, src.dur)
         if self.decided is not None:
             title, year, typ, rt = self.ix.title(self.decided)
@@ -2456,6 +2530,23 @@ class Scan:
         for y in new:
             self.years[y] = 1.0
         self._roman_set = new
+
+    def title_lead(self, score):
+        """The film a strong title named (TITLE_STRONG of TITLE_BOOST, at least), when it's well ahead (TITLE_LEAD
+        points) of every rival: a film the disc's thought to be already (the scan's guesses) or one names read back
+        -- the opening's answer, the end credits not needed (the user's: a probable match ends the search, as a
+        rating card's number does). A film only a title names, no names, no guess -- a sign in a scene, Wallace &
+        Gromit's van's "SERVICE" naming Service in LA -- neither wins this way nor stands in the way. Else None."""
+        pts = getattr(self, "title_pts", None) or {}
+        guesses = {int(c["imdb_id"][2:]) for c in getattr(self, "candidates", None) or ()
+                   if str(c.get("imdb_id") or "").startswith("tt")}
+        named = lambda m: self.cast.get(m, 0.0) - pts.get(m, 0.0) > 0.01     # (names read for it, not its title only)
+        strong = [n for n, p in pts.items() if p >= TITLE_STRONG * TITLE_BOOST and (n in guesses or named(n))]
+        if not strong:
+            return None
+        n = max(strong, key=lambda m: score[m])
+        rivals = [score[m] for m in score if m != n and (m in guesses or named(m))]
+        return n if score[n] - max(rivals, default=0.0) >= TITLE_LEAD else None
 
     def backed(self, x):
         """A film alone in the opening's window has enough to win: a number decided it, names read back it, or its
@@ -2549,9 +2640,14 @@ class Scan:
                 cache[text] = []
         if not cache[text]:
             return []
-        seen = self.seen_words()
+        seen, screen = self.seen_words(), self.screen_words()
         out = []
         for n, votes, scores in cache[text]:
+            # (the series' side read alone -- "WALLACE AND GROMIT" -- names one of its films only with that film's own
+            # words on the screen: the disc's words name all of them. And then not by its whole name half read either:
+            # "Wallace and Gromit in: A Close Shave", its other title, the series in it)
+            if any(getattr(need, "series", False) and not words_read(need, screen) for s, need in scores):
+                continue
             best = max([0.0] + [s for s, need in scores if words_read(need, seen)])
             if best >= TITLE_FOUND:
                 out.append((round(best, 3), votes, n))
@@ -2578,6 +2674,11 @@ class Scan:
             self._seen = set(getattr(self, "disc_words", ())) | {w for x in titles for w in norm(x[2])} | \
                 {w for fr in frames for r in fr["rows"] for w in norm(r.get("text") or "")}
         return self._seen
+
+    def screen_words(self):
+        """The words read on the screen so far (seen_words less the disc's own): the opening's lettering and rows."""
+        frames, titles = getattr(self, "frames", ()), getattr(self, "titles", ())
+        return {w for x in titles for w in norm(x[2])} | {w for fr in frames for r in fr["rows"] for w in norm(r.get("text") or "")}
 
     def film_found(self, text):
         """A reading names a film (title_films): the scan's time spent on it, and the title counted as credits seen."""

@@ -1937,7 +1937,11 @@ class App:
         if ui is not None:
             ui.progress(label, done, total)
         elif total:                            # a scan fetching data on its own
-            self.show_progress(True)
+            if done >= total:                  # (fetched: the scan's own steps go on, their length unknown -- the
+                self.show_progress(True, indeterminate=True)     #  moving bar again, not 100% to the end)
+                return
+            if str(self.progress.cget("mode")) != "determinate":
+                self.show_progress(True)
             self.progress.config(value=1000 * done / total)
             self.set_status(_("Downloading {label}: {done} of {total} MB", label=label, done=done // 2**20, total=total // 2**20))
 

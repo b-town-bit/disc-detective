@@ -351,10 +351,180 @@ def test_a_film_the_disc_wont_read_is_marked_and_the_scan_goes_on(monkeypatch, t
     told = []
     s.events = lambda event, **d: told.append((event, d.get("stage"), d.get("title")))
     rep = {"content_hash": "F" * 32, "format": "Blu-ray", "path": "E:\\", "kind": "movie", "candidates": []}
-    got = s.credits("E:\\", s.args(), rep)
+    import logging
+    said = []                            # (the app's log, by a handler of its own: it doesn't pass records on)
+    hear = logging.Handler()
+    hear.emit = lambda record: said.append(record.getMessage())
+    core.logger.addHandler(hear)
+    level = core.logger.level
+    core.logger.setLevel(logging.INFO)
+    try:
+        got = s.credits("E:\\", s.args(), rep)
+        # (and why they're read: a disc named for sure, only for its titles nothing's named)
+        from test_credits import _cand
+        s.credits("E:\\", s.args(), dict(rep, candidates=[_cand(1, "A", 80)]))
+    finally:
+        core.logger.removeHandler(hear)
+        core.logger.setLevel(level)
+    assert "nothing named the disc for sure: the credits of 00034.mpls, 00010.mpls read" in said
+    assert "unknown titles as long as a film found: 00034.mpls, 00010.mpls; their credits read (another film?)" in said
+    read = read[:2]
     assert read == ["00034.mpls", "00010.mpls"]                          # (the next title still read)
     assert got["unreadable"] == [{"file": "00038.m2ts", "what": "video", "error": "a read took 140 s",
                                   "titles": ["00034.mpls"]}]
     assert core.unreadable_titles(got) == {"00034.mpls": [{"what": "video", "file": "00038.m2ts",
                                                            "error": "a read took 140 s"}]}
     assert ("progress", "credits", "00034.mpls") in told                # (its frames told as it goes)
+
+
+def test_a_title_named_as_not_a_film_has_the_disc_identified_again(monkeypatch, tmp_path):
+    """Spider-Man's 40-minute E! special counted beside the film as a second film's worth of video; its menu
+    project names it an extra: the disc identified again, its films counted without it (the menus' word handed in).
+    Nothing named otherwise: nothing done."""
+    s = scan.Scan(core.cli_args(["--offline", "--imdb-dir", str(tmp_path)]))
+    asked = []
+
+    def identify(drive, args):
+        asked.append(dict(args.menu_named or {}))
+        return {"films_apart": 1, "status": "probable: Spider-Man (2002)", "best_guess": "Spider-Man (2002)"}
+    monkeypatch.setattr(core, "identify", identify)
+    rep = {"films_apart": 2, "apart_ids": ["00001.mpls", "00303.mpls"], "best_guess": "Spider-Man & Spider-Mania",
+           "detected": {"00303.mpls": {"type": "Extra", "title": "Spider-Mania", "exact": True}}}
+    s.recount_films("E:\\", s.args(), dict(rep, detected={}))
+    assert asked == []                                                  # (nothing named it: still maybe a film)
+    s.recount_films("E:\\", s.args(), rep)
+    assert rep["best_guess"] == "Spider-Man (2002)" and rep["detected"]["00303.mpls"]["title"] == "Spider-Mania"
+    assert len(asked) == 1 and "00303.mpls" in asked[0]
+
+
+def test_a_film_length_title_with_no_credits_has_the_disc_identified_again(monkeypatch, tmp_path):
+    """The credits read on a title counted as maybe a second film, nothing seen at all (no card, crawl or names):
+    most likely an extra -- the disc identified again with that, its films counted without it."""
+    from disc_detective import credits
+    s = scan.Scan(core.cli_args(["--offline", "--imdb-dir", str(tmp_path)]))
+    s.credits_wanted = lambda rep: True
+    s.credits_titles = lambda rep: [{"id": "00051.mpls"}]
+    s.bd_disc = lambda rep, say: None
+    monkeypatch.setattr(core, "imdb_credits_info", lambda d: True)
+    monkeypatch.setattr(credits, "Index", lambda d: type("I", (), {"close": lambda self: None})())
+    monkeypatch.setattr(credits, "Casts", lambda key, path: None)
+    monkeypatch.setattr(credits, "mpa_load", lambda d: {})
+    monkeypatch.setattr(credits, "DiscSource", lambda root, title, disc=None, check=None: type(
+        "S", (), {"title": title, "trouble": [], "close": lambda self: None})())
+    monkeypatch.setattr(credits, "Scan", lambda *a, **k: type("R", (), {"scan": lambda self, src, **kw: {
+        "winner": None, "window": [], "grabs": 2, "seen": {"any": False}}})())
+    seen = []
+    monkeypatch.setattr(core, "identify", lambda drive, args: seen.append(dict(args.credits_per_title)) or
+                        {"films_apart": 1, "best_guess": "The Matrix (1999)"})
+    rep = {"content_hash": "F" * 32, "format": "Blu-ray", "path": "E:\\", "kind": "movie", "candidates": [],
+           "apart_ids": ["00000.mpls", "00051.mpls"], "films_apart": 2}
+    got = s.credits("E:\\", s.args(), rep)
+    assert got["best_guess"] == "The Matrix (1999)" and list(seen[0]) == ["00051.mpls"]
+    # (a title not counted as a film showing none: nothing to count again)
+    seen.clear()
+    assert s.credits("E:\\", s.args(), dict(rep, apart_ids=["00000.mpls"])).get("best_guess") is None and not seen
+
+
+def test_titles_whose_films_are_unknown_apart_are_identified_again_by_the_menus_words(monkeypatch, tmp_path):
+    """Wallace & Gromit: Title 3 and Title 6 each as long as The Wrong Trousers and A Close Shave; the menus read their
+    buttons ("Close S Have" on title 3, "The Wrong Trousers" on title 7, Title 6's very video): the disc identified
+    again with every name the menus read, labelled or not. A copy and its original are one title: the credits read
+    the original, never the copy."""
+    s = scan.Scan(core.cli_args(["--offline", "--imdb-dir", str(tmp_path)]))
+    asked = []
+    monkeypatch.setattr(core, "identify", lambda drive, args: asked.append(dict(args.menu_named or {})) or
+                        {"best_guess": "Wallace & Gromit Collection", "settled_titles": ["Title 3", "Title 6"]})
+    titles = [{"id": "Title 3", "role": "feature", "duration": 1920},
+              {"id": "Title 6", "role": "duplicate", "note": "same video as Title 7", "duration": 1860},
+              {"id": "Title 7", "role": "feature", "duration": 1860}]
+    found = {"extras": [{"title": 3, "name": "Close S Have", "kind": "Short"}, {"title": 7, "name": "The Wrong Trousers"}]}
+    rep = {"titles": titles, "unsure_titles": {"Title 3": ["A Close Shave"], "Title 6": ["The Wrong Trousers"]},
+           "menu_found": found}
+    s.recount_films("E:\\", s.args(), dict(rep, menu_found={}))
+    assert asked == []                                       # (no words for them: nothing to work out again)
+    s.recount_films("E:\\", s.args(), rep)
+    assert asked[0]["Title 3"]["title"] == "Close S Have" and asked[0]["Title 7"]["title"] == "The Wrong Trousers"
+    assert scan.with_copies(titles, {"Title 6"}) == {"Title 6", "Title 7"}
+    shorts = {"kind": "collection", "titles": titles, "candidates": [{"score": 90, "kind": "collection"}],
+              "unsure_titles": {"Title 6": ["A Close Shave"]}, "discdb": {"hit": None}}
+    assert [t["id"] for t in scan.Scan.credits_titles(shorts)] == ["Title 7"]
+    # (an unsure title the menus named something -- Kung Fu Panda's shorts once called ads -- read all the same, and
+    # never a settled title in its place)
+    ads = dict(shorts, detected={"Title 7": {"type": "Promo", "title": "Sneak Peeks - The Wrong Trousers"},
+                                 "Title 3": {"type": "MainMovie", "title": None}})
+    assert [t["id"] for t in scan.Scan.credits_titles(ads)] == ["Title 7"]
+
+
+def test_credits_read_to_tell_titles_apart_name_each_title_not_the_disc(monkeypatch, tmp_path):
+    """Wallace & Gromit's Title 3 and Title 7 (Title 6's very video) read to tell which short each is: each title's
+    answer logged as its own, and their openings' words kept to those titles -- not the disc's words, where "A Matter
+    of Loaf and Death" read off one brought other films near and the disc down to a guess."""
+    import logging
+    from disc_detective import credits
+    s = scan.Scan(core.cli_args(["--offline", "--imdb-dir", str(tmp_path)]))
+    titles = [{"id": "Title 3", "role": "feature", "duration": 1920}, {"id": "Title 7", "role": "feature", "duration": 1860},
+              {"id": "Title 6", "role": "duplicate", "note": "same video as Title 7", "duration": 1860}]
+    s.credits_wanted = lambda rep: True
+    s.credits_titles = lambda rep: titles[:2]
+    s.bd_disc = lambda rep, say: None
+    monkeypatch.setattr(core, "imdb_credits_info", lambda d: True)
+    monkeypatch.setattr(credits, "Index", lambda d: type("I", (), {"close": lambda self: None})())
+    monkeypatch.setattr(credits, "Casts", lambda key, path: None)
+    monkeypatch.setattr(credits, "mpa_load", lambda d: {})
+    monkeypatch.setattr(credits, "DiscSource", lambda root, title, disc=None, check=None: type(
+        "S", (), {"title": title, "trouble": [], "close": lambda self: None})())
+    films = {"Title 3": "A Close Shave", "Title 7": "The Wrong Trousers"}
+    monkeypatch.setattr(credits, "Scan", lambda *a, **k: type("R", (), {"scan": lambda self, src, **kw: {
+        "winner": {"imdb_id": src.title, "name": films[src.title]}, "window": [], "grabs": 2, "seen": {"any": True},
+        "by": "the end credits", "phrases": [films[src.title], "A Matter of Loaf and Death"]}})())
+    seen = []
+    monkeypatch.setattr(core, "identify", lambda drive, args: seen.append(list(args.menu_phrases or [])) or {"kind": "collection"})
+    said = []
+    hear = logging.Handler()
+    hear.emit = lambda record: said.append(record.getMessage())
+    core.logger.addHandler(hear)
+    level = core.logger.level
+    core.logger.setLevel(logging.INFO)
+    try:
+        s.credits("E:\\", s.args(), {"content_hash": "F" * 32, "format": "Blu-ray", "path": "E:\\", "kind": "collection",
+                                     "titles": titles, "candidates": [{"score": 90, "kind": "collection"}],
+                                     "unsure_titles": {"Title 3": ["The Wrong Trousers"], "Title 6": ["A Close Shave"]}})
+    finally:
+        core.logger.removeHandler(hear)
+        core.logger.setLevel(level)
+    assert "Title 3's credits name A Close Shave" in said and "Title 7's credits name The Wrong Trousers" in said
+    assert not any("name no one film" in line for line in said)
+    assert seen == [[]]                                     # (no words of theirs the disc's)
+
+
+def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
+    """A step asked for with no state handed in (credits E:\): the disc identified first, a run within the step's
+    session -- the case files still open after it, for the step's own identify again."""
+    rep0 = {"content_hash": "CD" * 16, "format": "DVD", "kind": "movie", "path": "E:\\", "status": "best guess: x",
+            "candidates": [], "discdb": {"hit": None}, "labels": {}, "titles": []}
+    monkeypatch.setattr(core, "identify", lambda drive, args: dict(rep0))
+    s = scan.Scan(core.cli_args(["--offline"]))
+    seen = []
+    s.credits = lambda drive, args, rep: seen.append(args.library.execute("SELECT 1").fetchone()[0]) or rep
+    s.command("credits", "E:\\")
+    assert seen[-1] == 1          # (the step itself, after the run within it)
+
+
+def test_a_lone_feature_s_name_counts_as_the_menus_naming_it():
+    """The menus' one feature button named (Kung Fu Panda's "Secrets of the Furious Five" on title 55): named as an
+    extra's or a features list's name is, so its title isn't read for credits to tell which film it is."""
+    rep = {"menu_found": {"feature": 55, "feature_name": "Secrets of the Furious Five",
+                          "extras": [{"title": 56, "name": "Mash-Up of Blunders"}, {"title": 57, "name": ""}]}}
+    assert scan.menu_named(rep) == {"Title 55": {"title": "Secrets of the Furious Five"},
+                                    "Title 56": {"title": "Mash-Up of Blunders"}}
+    assert scan.menu_named({"menu_found": {"feature": 3, "feature_name": ""}}) == {}
+
+
+def test_the_disc_s_answer_is_a_guess_whatever_its_kind():
+    """The credits' guesses keep the disc's own answer though its kind isn't the disc's (Rudolph's, a film, its
+    special and a 47-minute documentary read as two episodes): the others only of the disc's kind."""
+    rep = {"kind": "tv", "candidates": [
+        {"kind": "movie", "name": "Rudolph the Red-Nosed Reindeer", "imdb_id": "tt0058536", "year": 1964, "runtime": 47},
+        {"kind": "movie", "name": "Rudolph's Shiny New Year", "imdb_id": "tt0075154", "year": 1976, "runtime": 50},
+        {"kind": "tv", "name": "A Show", "imdb_id": "tt0000001", "year": 1990, "runtime": 25}]}
+    assert [g["name"] for g in scan.credits_guesses(rep)] == ["Rudolph the Red-Nosed Reindeer", "A Show"]
