@@ -58,9 +58,12 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashi
 def load_settings():
     try:
         with open(SETTINGS, encoding="utf-8") as fh:
-            return json.load(fh)
+            got = json.load(fh)
     except (OSError, ValueError):
         return {}
+    if isinstance(got, dict):              # (your keys never written in the log: core.hide_secrets)
+        di.hide_secrets(got.get("tmdb_key"), got.get("gemini_key"))
+    return got
 
 
 def relaunch_command():
@@ -73,6 +76,7 @@ def relaunch_command():
 
 
 def save_settings(d):
+    di.hide_secrets(d.get("tmdb_key"), d.get("gemini_key"))
     try:
         os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
         with open(SETTINGS, "w", encoding="utf-8") as fh:
@@ -458,7 +462,7 @@ class EngineError(Exception):
 
 ASK_WAIT = 30                # (s: a quick command, a case files' or a lookup, waited for this long at most)
 
-SECRET_FLAGS = ("--tmdb-key", "--gemini-key")
+SECRET_FLAGS = di.SECRET_FLAGS
 
 
 def settings_cli(settings):
@@ -500,13 +504,7 @@ def menus_without_vlc(rep):
     return rep.get("format") == "Blu-ray" and bool(rep.get("menus_without_vlc") or rep.get("bd_project"))
 
 
-def shown_cli(argv):
-    """A command line as the log may show it: its keys hidden."""
-    out = list(argv)
-    for i, w in enumerate(out[:-1]):
-        if w in SECRET_FLAGS:
-            out[i + 1] = "***"
-    return " ".join('"%s"' % w if " " in w else w for w in out)
+shown_cli = di.shown_cli
 
 
 # --------------------------------------------------------------------------

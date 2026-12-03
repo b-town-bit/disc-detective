@@ -2768,11 +2768,13 @@ def unlock(root, vlc_dir):
 
 
 def dvd_mrl(drive):
-    """VLC's address for a DVD drive or folder: dvd:///E:/ (the menus play, as on a player)."""
+    """VLC's address for a DVD drive or folder: dvd:///E:/ (the menus play, as on a player); a folder's path after
+    the three slashes too (with two, dvd://G:\\backups\\film, VLC drew nothing: a backup folder, 2026-12-03). An ISO
+    image opens the same way (not a source yet)."""
     d = drive.rstrip("\\/")
     if os.name == "nt" and re.fullmatch(r"[A-Za-z]:", d):
         return "dvd:///%s/" % d
-    return "dvd://" + os.path.abspath(drive)
+    return "dvd:///" + os.path.abspath(drive).lstrip("/")
 
 
 PROBE_RUNS = [                              # (name, keys pressed once the main menu is up)

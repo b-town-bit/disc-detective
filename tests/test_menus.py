@@ -571,9 +571,13 @@ def test_find_vlc(tmp_path):
 
 
 def test_mrl():
+    """A drive, and a folder (a backup): the path after three slashes -- with two, Windows' drive letter was taken
+    for a host and VLC drew nothing (Tom and Huck's backup, 2026-12-03)."""
     if os.name == "nt":
         assert menus.dvd_mrl("E:") == "dvd:///E:/"
-    assert menus.dvd_mrl("/x/disc").startswith("dvd://")
+        assert menus.dvd_mrl(r"G:\backups\TOM_AND_HUCK") == r"dvd:///G:\backups\TOM_AND_HUCK"
+    else:
+        assert menus.dvd_mrl("/x/disc") == "dvd:///x/disc"
 
 
 def test_crawls_are_the_sessions_unless_kept_as_test_data(monkeypatch, tmp_path):

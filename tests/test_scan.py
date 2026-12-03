@@ -31,7 +31,7 @@ def test_a_whole_scan_runs_with_no_window(tmp_path, imdb_dir, isolated):
     assert s.bd_open is None
 
 
-def test_the_app_s_settings_are_a_command_line():
+def test_the_app_s_settings_are_a_command_line(monkeypatch, tmp_path):
     """The scan reads no settings: the app's are put as the command line (app.settings_cli), parsed by the command
     line's own parser (core.cli_args) -- the same call either way. Its keys never shown in the log."""
     from disc_detective import app
@@ -42,6 +42,37 @@ def test_the_app_s_settings_are_a_command_line():
     assert core.scan_steps(args) == {"menus", "detect"} and args.detect_formats == ("DVD",)
     assert args.detect_when == "uncertain" and args.every_title
     assert "k" not in app.shown_cli(argv).split() and "***" in app.shown_cli(argv)
+    # (and whatever line would write a key -- a message, its arguments, a library's error in a traceback: *** in
+    # every handler's copy, the log files, the case notes, serve's notes alike)
+    import logging
+    monkeypatch.setattr(core, "_secrets", set())
+    core.cli_args(["--tmdb-key", "eyJtmdbSECRET", "--gemini-key", "AIzaGEMINI42"])
+    core.hide_secrets("short")                                            # (too short to be a key: left alone)
+    monkeypatch.setattr(app, "SETTINGS", str(tmp_path / "settings.json"))
+    app.save_settings({"tmdb_key": "fromSETTINGS1"})                      # (your Settings' keys, saved or loaded)
+    assert {"eyJtmdbSECRET", "AIzaGEMINI42", "fromSETTINGS1"} == core._secrets
+    heard = []
+    hear = logging.Handler()
+    hear.emit = lambda r: heard.append(logging.Formatter("%(message)s").format(r))
+    core.logger.addHandler(hear)
+    level = core.logger.level
+    core.logger.setLevel(logging.INFO)                  # (setLevel, not the attribute: Python caches the level)
+    try:
+        core.logger.info("GET https://api.themoviedb.org/3/x?api_key=%s", "eyJtmdbSECRET")
+        core.logger.info("asked Gemini with AIzaGEMINI42, a short answer")
+        try:
+            raise OSError("401 for key eyJtmdbSECRET")
+        except OSError:
+            core.logger.exception("TMDB failed")
+    finally:
+        core.logger.removeHandler(hear)
+        core.logger.setLevel(level)
+    said = "\n".join(heard)
+    assert "SECRET" not in said and "GEMINI42" not in said and said.count("***") >= 3 and "short answer" in said
+    assert "OSError: 401 for key ***" in said
+    # (the command line's own first log line too: a key typed after --tmdb-key, or with =, never written)
+    assert core.shown_cli(["scan", "E:", "--tmdb-key", "SECRET1", "--gemini-key=SECRET2"]) == \
+        "scan E: --tmdb-key *** --gemini-key=***"
     # (the app's defaults: no Detect titles in a scan, credits on; a look at a DVD's menus always)
     assert core.scan_steps(core.cli_args(app.settings_cli({}))) == {"menus", "credits"}
     both = core.cli_args(app.settings_cli({"menu_detect": True, "bluray_menus": True, "detect_in_scan": "unknown"}))
@@ -333,6 +364,47 @@ def test_a_rip_of_another_disc_is_refused(tmp_path, isolated, monkeypatch):
     job = jobs.Job("rip", lambda j: ripping.rip("E:", {"content_hash": "E" * 32}, str(tmp_path), "mkv.exe", j))
     assert job.run() is None and job.error["code"] == "other-disc"
     assert core.EXIT_CODES["other-disc"] == 6
+
+
+def test_a_backup_folder_is_searched_by_its_name_and_one_with_no_video_is_said_plainly(tmp_path):
+    """A folder has no volume label: its name searched as one (MakeMKV names its backups after the disc's), not a
+    drive's root nor a name saying nothing of its disc. A backup stopped before its video: said so, not the
+    fingerprint of nothing (D41D8CD9, every such folder's alike) and minutes spent unlocking video that isn't there."""
+    assert core.folder_label(str(tmp_path / "GLADIATOR_2000")) == "GLADIATOR_2000"
+    assert core.folder_label(str(tmp_path / "VIDEO_TS")) is None and core.folder_label(str(tmp_path / "backup")) is None
+    assert core.folder_label("E:\\") is None if os.name == "nt" else core.folder_label("/") is None
+    stream = tmp_path / "stopped" / "BDMV" / "STREAM"
+    stream.mkdir(parents=True)
+    with pytest.raises(SystemExit, match="no video in it"):
+        core.identify(str(tmp_path / "stopped"), core.cli_args(["--offline", "--no-record"]))
+    vts = tmp_path / "dvd" / "VIDEO_TS"
+    vts.mkdir(parents=True)
+    (vts / "VIDEO_TS.IFO").write_bytes(bytes(2048))         # (its menus' files only, no VOB of video)
+    with pytest.raises(SystemExit, match="no video in it"):
+        core.identify(str(tmp_path / "dvd"), core.cli_args(["--offline", "--no-record"]))
+
+
+def test_a_credits_read_the_disc_refuses_is_one_line_not_a_traceback(monkeypatch, tmp_path):
+    """The credits read failing for the disc, VLC or the decryption library (an OSError, a RuntimeError): a warning
+    of one line saying why, no traceback; the scan goes on."""
+    import logging
+    from disc_detective import credits
+    s = scan.Scan(core.cli_args(["--offline", "--imdb-dir", str(tmp_path)]))
+    s.credits_wanted = lambda rep: True
+    s.credits_titles = lambda rep: [{"id": "Title 1"}]
+    monkeypatch.setattr(core, "imdb_credits_info", lambda d: True)
+    monkeypatch.setattr(credits, "Index", lambda d: (_ for _ in ()).throw(OSError("VLC drew nothing of title 1")))
+    heard = []
+    hear = logging.Handler()
+    hear.emit = heard.append
+    core.logger.addHandler(hear)
+    try:
+        rep = {"content_hash": "F" * 32, "format": "DVD", "path": "E:\\", "kind": "movie", "candidates": []}
+        assert s.credits("E:\\", s.args(), rep) is rep
+    finally:
+        core.logger.removeHandler(hear)
+    failed = [r for r in heard if "credits failed" in r.getMessage()]
+    assert len(failed) == 1 and failed[0].exc_info is None and "VLC drew nothing" in failed[0].getMessage()
 
 
 def test_a_film_the_disc_wont_read_is_marked_and_the_scan_goes_on(monkeypatch, tmp_path):
