@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-29 20:10-0600\n"
+"POT-Creation-Date: 2026-12-03 07:19-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -293,11 +293,6 @@ msgid "Version {version} is out"
 msgstr ""
 
 #: disc_detective/app.py
-#, python-brace-format
-msgid "{percent}%"
-msgstr ""
-
-#: disc_detective/app.py
 msgid "That's right"
 msgstr ""
 
@@ -392,6 +387,16 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Case closed"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{percent}%"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{percent} · {time_left}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -608,10 +613,8 @@ msgstr ""
 #: disc_detective/app.py
 #, python-brace-format
 msgid ""
-"No disc found at {drive}.\n"
-"\n"
-"Insert a disc, or pick another drive or a folder from the Source menu "
-"(top right)."
+"No disc found at {drive}: insert a disc, or pick another drive or a "
+"folder from Source"
 msgstr ""
 
 #: disc_detective/app.py
@@ -620,6 +623,28 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Arriving at the scene…"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Reviewing the security footage: the rating card"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Reviewing the security footage: the end credits"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Reviewing the security footage: the opening credits"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{status} (title {number} of {total})…"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{status}…"
 msgstr ""
 
 #: disc_detective/app.py
@@ -824,6 +849,11 @@ msgid "The lab is examining the disc…"
 msgstr ""
 
 #: disc_detective/app.py
+#, python-brace-format
+msgid "The lab is examining the disc… {elapsed}"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "Lab report filed"
 msgstr ""
 
@@ -832,7 +862,7 @@ msgid "The lab couldn't read the disc"
 msgstr ""
 
 #: disc_detective/app.py
-msgid "Waiting for the lab to finish with the disc…"
+msgid "Waiting for the lab to finish examining the disc…"
 msgstr ""
 
 #: disc_detective/app.py
@@ -851,10 +881,6 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Sending the disc to the lab (MakeMKV)…"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "Waiting for the lab to finish examining the disc…"
 msgstr ""
 
 #: disc_detective/app.py
@@ -1569,6 +1595,11 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Press the numbered buttons in order: the last is this title's."
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{status} ({time_left})"
 msgstr ""
 
 #: disc_detective/app.py
