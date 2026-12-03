@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-11-29 20:10-0600\n"
+"POT-Creation-Date: 2026-12-03 08:43-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2937,6 +2937,11 @@ msgstr ""
 msgid ""
 "Answer with just the title and year as IMDb lists them, like: Title "
 "(Year). If you can't tell, say so."
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "{folder}: no video in it (a backup that didn't finish?)"
 msgstr ""
 
 #: disc_detective/core.py

@@ -121,6 +121,17 @@ def counting(names):
     return read
 
 
+def test_only_an_encrypted_blu_ray_is_opened_with_the_decryption_library(tmp_path, monkeypatch):
+    """A disc or an encrypted backup (its AACS folder): opened with your MakeMKV's library. MakeMKV's decrypted backup
+    has no AACS folder, and that library refused it ("couldn't open the disc": Chuck S2 D2's, its menus and credits
+    unread); opened without, it reads."""
+    monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd64.dll")
+    (tmp_path / "enc" / "AACS").mkdir(parents=True)
+    (tmp_path / "dec" / "BDMV").mkdir(parents=True)
+    assert bdhdmv.encrypted(str(tmp_path / "enc")) and bdhdmv.aacs_for(str(tmp_path / "enc")) == "libmmbd64.dll"
+    assert not bdhdmv.encrypted(str(tmp_path / "dec")) and bdhdmv.aacs_for(str(tmp_path / "dec")) is None
+
+
 def test_a_reads_steps_are_timed_in_the_log(library, tmp_path):
     """Where a slow scan's time went, the user's: the disc opened and unlocked, its menus worked out, its menus loaded
     -- each a line in the log with its seconds."""

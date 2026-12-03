@@ -25,7 +25,7 @@ MODULES = {
               "loaded_from", "still_running", "which", "winget"},     # (installers launched, with your consent)
 }
 # core's helpers: none reads the case files, the data, the disc or the network
-CORE = {"_dt", "_int", "_natural", "adopt_guess", "ai_question", "apply_collection", "apply_labels", "best_guess",
+CORE = {"_dt", "_int", "_natural", "hide_secrets", "shown_cli", "adopt_guess", "ai_question", "apply_collection", "apply_labels", "best_guess",
         "clean_asin", "clean_upc", "cli_args", "data_home", "default_args", "episode_numbers", "episode_value",
         "films_by_headings", "films_to_titles", "hms", "labels_over_guess", "log_dir", "logger", "makemkv_log_store",
         "now_iso", "parse_truth", "release_date", "setup_logging", "several_films", "status", "strip_tags",

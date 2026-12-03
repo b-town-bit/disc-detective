@@ -636,7 +636,7 @@ class DiscSource(FileSource):
         self.w, self.h = 1920, 1440 if aspect == "4:3" else 1080
         if disc is None:
             import hdmv_menus
-            disc = hdmv_menus.Disc(root, aacs=bdhdmv.aacs_library())
+            disc = hdmv_menus.Disc(root, aacs=bdhdmv.aacs_for(root))
         self.disc, self.check = disc, check      # (check: asked each frame; the disc taken out, it raises)
         self.grabs, self.grab_s, self.read_bytes = 0, 0.0, 0
         self.trouble = []           # (reads the disc refused, or gave only slowly: [{"file", "error", "slow"}])

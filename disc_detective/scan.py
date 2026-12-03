@@ -562,7 +562,7 @@ class Scan:
             say(i18n.log("the disc is already unlocked"))
             return kept[key]
         t0 = time.time()
-        disc = hdmv_menus.Disc(rep["path"], aacs=bdhdmv.aacs_library())
+        disc = hdmv_menus.Disc(rep["path"], aacs=bdhdmv.aacs_for(rep["path"]))
         say(i18n.log("the disc opened and unlocked in {seconds:.1f} s", seconds=time.time() - t0))
         if kept is not None:
             kept.clear()
@@ -844,7 +844,7 @@ class Scan:
         if rep.get("bd_project"):            # (its menus in its own files: Sony's menu project)
             return True
         from . import bdhdmv
-        return bdhdmv.available() and bdhdmv.aacs_library() is not None
+        return bdhdmv.available() and (bdhdmv.aacs_library() is not None or not bdhdmv.encrypted(rep["path"]))
 
     def menus_mode(self, rep):
         """When the scan runs Detect titles on a disc like this (--detect-when: "uncertain", "unknown"), or "never":
@@ -1075,6 +1075,11 @@ class Scan:
                 ix.close()
         except SystemExit:
             raise
+        except (OSError, RuntimeError) as exc:         # (the disc, VLC or the decryption library said no: not a bug)
+            di.logger.warning(i18n.log("reading the film's credits failed ({error}): the scan goes on without them",
+                                       error=exc))
+            if not answers:
+                return rep
         except Exception:
             di.logger.exception(i18n.log("reading the film's credits failed: the scan goes on without them"))
             if not answers:
@@ -1215,10 +1220,13 @@ class Scan:
                                   is_word=self.crawl_words(rep, self.args()), anchored=anchored_titles(rep))
             except (menus.Cancelled, menus.Unsupported):
                 raise                    # (called off; a Java menu after all)
-            except Exception:
+            except Exception as exc:
                 if self.disc_gone(root):         # (it failed for its disc taken out)
                     raise menus.Cancelled()
-                di.logger.exception(i18n.log("reading the HDMV menus failed"))
+                if isinstance(exc, (OSError, RuntimeError)):    # (the disc or its decryption said no: not a bug)
+                    di.logger.warning(i18n.log("reading the HDMV menus failed: {error}", error=exc))
+                else:
+                    di.logger.exception(i18n.log("reading the HDMV menus failed"))
                 raise menus.Lost("reading the HDMV menus failed")
             if got is None:
                 raise menus.Lost("no menu reached from the first play")

@@ -31,6 +31,19 @@ def aacs_library():
     return bdmenus.mmbd_library()
 
 
+def encrypted(root):
+    """Whether a Blu-ray (a drive, or a copy of its folders) is encrypted: not when its BDMV folder has no AACS one
+    beside it, as MakeMKV's decrypted backup hasn't -- the decryption library won't open that ("couldn't open the
+    disc": Chuck S2 D2's, 2026-12-03). Anything not seen so: encrypted, as a disc is."""
+    from . import core
+    return not (core.find_child(root, "BDMV") and core.find_child(root, "AACS") is None)
+
+
+def aacs_for(root):
+    """The decryption library to open this Blu-ray with (aacs_library), or None when it isn't encrypted."""
+    return aacs_library() if encrypted(root) else None
+
+
 CLEAR = (0, 0, 0, 0)            # a page drawn over nothing: laid over its video's still, the picture Edit titles shows
 PHOTO_AT = 3                    # seconds into the menu's video for its still: past a fade from black
 PHOTO_BYTES = 16 << 20          # of its clip read for it: about 4 seconds of HD video (Harry Potter 1's: 0.8 s a still)
@@ -482,7 +495,7 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
     from PIL import Image
     tell = progress or (lambda *a: None)
     os.makedirs(out_dir, exist_ok=True)
-    aacs = aacs or aacs_library()
+    aacs = aacs or aacs_for(root)
     menus.readings_begin()              # (how sure of each reading: this stakeout's, as a DVD's)
     tell("setup")                       # (opening it: its files read, an encrypted disc unlocked)
     # (each step timed in the log, the user's: where a slow scan's time went -- Order of the Phoenix's opening)

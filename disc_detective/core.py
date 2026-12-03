@@ -206,6 +206,21 @@ def detect_format(root):
     return None, None
 
 
+SECRET_FLAGS = ("--tmdb-key", "--gemini-key")
+
+
+def shown_cli(argv):
+    """A command line as the log may show it: its keys hidden (--tmdb-key KEY and --tmdb-key=KEY alike)."""
+    out = list(argv)
+    for i, w in enumerate(out):
+        flag = w.split("=", 1)[0]
+        if flag in SECRET_FLAGS and "=" in w:
+            out[i] = flag + "=***"
+        elif w in SECRET_FLAGS and i + 1 < len(out):
+            out[i + 1] = "***"
+    return " ".join('"%s"' % w if " " in w else w for w in out)
+
+
 def content_hash(sizes):
     """TheDiscDB ContentHash: MD5 over each file size as little-endian int64."""
     md5 = hashlib.md5()
@@ -1893,6 +1908,19 @@ def runtime_target(runtime, facts):
 
 
 LABEL_WAIT = 8.0       # seconds a scan waits for a disc just put in to say its name (Windows)
+
+
+FOLDER_NOT_LABEL = {"video_ts", "bdmv", "backup", "backups", "disc", "dvd", "bluray", "blu-ray", "rips", "movies", "tv"}
+
+
+def folder_label(root):
+    """A folder's name, searched by as a disc's volume label is (a backup's: MakeMKV names it after the disc's own,
+    GLADIATOR_2000); None for a drive's root, or a name that says nothing of its disc (VIDEO_TS, backup)."""
+    path = os.path.abspath(root).rstrip("\\/")
+    if os.path.splitdrive(path)[1] in ("", "\\", "/"):
+        return None
+    name = os.path.basename(path)
+    return name if name and name.lower() not in FOLDER_NOT_LABEL else None
 
 
 def volume_label(root, wait=0.0):
@@ -6551,6 +6579,10 @@ def identify(root, args):
         if not fmt:
             raise SystemExit("%s: no BDMV/STREAM or VIDEO_TS folder found" % root)
         fp = fingerprint(fmt, base)
+        if not any(size for name, size in fp["files"] if fmt == "Blu-ray" or name.upper().endswith(".VOB")):
+            # (a backup stopped before its video: the fingerprint of nothing, the same for every such folder, and
+            # minutes spent unlocking video that isn't there -- said plainly instead, 2026-12-03)
+            raise SystemExit(ui("{folder}: no video in it (a backup that didn't finish?)", folder=root))
     rep = {"path": root, "format": fmt, "tool_version": VERSION, "from_sample": bool(sample)}
     if sample and sample.get("truth"):
         rep["truth"] = sample["truth"]
@@ -6648,6 +6680,12 @@ def identify(root, args):
     # metadata
     step("clues")
     label = args.label or (sample.get("label") if sample else volume_label(root, wait=LABEL_WAIT))
+    if not label and not sample and folder_label(root):
+        # (a backup folder has no volume label: its name, MakeMKV naming its backups after the disc's -- GLADIATOR_2000;
+        # searched by like any label, never the answer by itself)
+        label = folder_label(root)
+        rep["label_from"] = "folder"
+        logger.info(i18n.log("no volume label: the folder's name read as one ({label})", label=label))
     rep["label"] = label
     rep["label_parsed"] = parse_label(label)
     cover = extract_cover(root, fmt, args.out or args.tmp_out, bd_meta) if not args.no_cover else None
@@ -6672,6 +6710,9 @@ def identify(root, args):
         bl = parse_label(bd_meta["names"][0])
         bl["maybe_truncated"] = False   # disc metadata titles are full names, not clipped labels
         queries.append((bl["query"], False))
+        if lp and rep.get("label_from") == "folder":     # (a folder's name: searched too, the disc's own name leads)
+            queries.append((lp["query"], True))
+            lp = None
         lp = lp or bl
         if lp is not bl:
             for k in ("season", "disc"):
@@ -7659,6 +7700,54 @@ def is_split_size(size):
 
 logger = logging.getLogger("disc_detective")
 status_hook = None   # front ends show progress messages here (the app's status line); default: stderr
+
+# ---- secrets never logged (the user, 2026-12-03: logs may one day leave the machine -- crash reports, a site, a
+# web version -- so no key in them, whatever line writes it: a message, a library's error, a traceback)
+SECRET_ENV = ("TMDB_API_KEY", "GEMINI_API_KEY")
+SECRET_MIN = 8                   # (a value shorter than this isn't a key: hiding it would garble ordinary words)
+_secrets = set()
+
+
+def hide_secrets(*values):
+    """Keys to keep out of the log (the command line's, your Settings', the environment's): each one written as ***
+    wherever it would appear."""
+    for v in values:
+        if v and len(str(v).strip()) >= SECRET_MIN:
+            _secrets.add(str(v).strip())
+
+
+def without_secrets(text):
+    """text with every known key written as ***."""
+    for s in sorted(_secrets, key=len, reverse=True):
+        text = text.replace(s, "***")
+    return text
+
+
+class SecretFilter(logging.Filter):
+    """On the app's logger: a record's message, its traceback and its stack, keys hidden (without_secrets) before
+    any handler writes it -- the log files, the case notes, serve's notes to the app alike."""
+
+    def filter(self, record):
+        if not _secrets:
+            return True
+        try:
+            said = record.getMessage()
+        except Exception:
+            return True
+        hidden = without_secrets(said)
+        if hidden != said:
+            record.msg, record.args = hidden, ()
+        if record.exc_info and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = without_secrets(record.exc_text)
+        if record.stack_info:
+            record.stack_info = without_secrets(record.stack_info)
+        return True
+
+
+logger.addFilter(SecretFilter())
+hide_secrets(*(os.environ.get(k) for k in SECRET_ENV))
 
 
 # The steps of an investigation. The log gets what is actually done; the app's status line gets
@@ -9960,6 +10049,7 @@ def cli_args(argv):
     in for every client)."""
     args = make_parser().parse_intermixed_args(list(argv))
     args.db = os.path.abspath(args.db)
+    hide_secrets(args.tmdb_key, args.gemini_key)
     return args
 
 
@@ -9991,6 +10081,7 @@ def main():
     if argv[:1] and argv[0] in COMMANDS:     # (disc-detective scan E: ..., the same as disc-detective E: ...)
         command, argv = argv[0], argv[1:]
     args = ap.parse_intermixed_args(argv)     # (a disc's words after options too: label E: --db x "Title 3")
+    hide_secrets(args.tmdb_key, args.gemini_key)
     args.command = command
     if command in DISC_COMMANDS and not args.paths:
         ap.error(ui("{command} needs a disc: disc-detective {command} E:", command=command))
@@ -10005,7 +10096,7 @@ def main():
         logs = setup_logging()
     except OSError:
         logs = None                           # read-only home: run without log files
-    logger.info(i18n.log("disc-detective {version}: {arguments}", version=VERSION, arguments=" ".join(sys.argv[1:])))
+    logger.info(i18n.log("disc-detective {version}: {arguments}", version=VERSION, arguments=shown_cli(sys.argv[1:])))
     try:
         _main(args, ap)
     except SystemExit:
