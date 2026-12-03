@@ -307,6 +307,26 @@ def test_a_rip_tells_its_time_left_once_it_s_run_a_while(monkeypatch):
     assert eta.left(0, 1 / 3) == 900
 
 
+
+def test_a_rips_time_left_counts_makemkvs_reading_before_each_title_still_to_come():
+    """MakeMKV reads the disc again before each title (a minute here) before it says it's begun: that wait, timed on
+    the titles so far, is added for each title still to come -- a rip of many short extras isn't nearly over when
+    its film is. Its done share is by length: the film counts for more than a trailer."""
+    from disc_detective import ripping
+    now = [0.0]
+    eta = ripping._Eta([{"seconds": 2000}] + [{"seconds": 100}] * 5, clock=lambda: now[0])
+    assert eta.left(0, 0.0) is None
+    now[0] = 60.0                        # (a minute's reading, then the film rips at 4 s of it a second)
+    assert eta.left(0, 0.0001) is None
+    now[0] = 560.0
+    assert abs(eta.done(0, 1.0) - 0.8) < 1e-9
+    # (500 s ripped 2000 s of film: the five extras' 500 s take 125 s, and five minutes' readings 300 s more)
+    assert eta.left(0, 1.0) == 125 + 300
+    assert eta.left(1, 0.0) == 125 + 5 * 60         # (the next title begun: its own reading to come too)
+    now[0] = 590.0                       # (its reading half done: half its wait left)
+    assert eta.left(1, 0.0) == 125 + 4 * 60 + 30
+
+
 def test_a_rip_of_another_disc_is_refused(tmp_path, isolated, monkeypatch):
     from disc_detective import jobs, ripping
     monkeypatch.setattr(core, "same_disc", lambda drive, h: False)

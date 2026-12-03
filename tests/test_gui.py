@@ -3194,7 +3194,7 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
     app.scan_done(None, "OSError: [WinError 21] The device is not ready", gone=True)
-    assert app.rep is None and app.status.cget("text") == "The disc was removed: scan aborted"
+    assert app.rep is None and app.standing_full == "The disc was removed: scan aborted"
     # the scan itself, a read failing for the disc taken out as its files are listed (Swan Princess, 2026-11-14):
     # in the log as that, not an error with its traceback for errors.log; a disc still in, an error as ever
     import logging
@@ -3212,9 +3212,9 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
             monkeypatch.setattr(app, "disc_gone", lambda drive, out=out: out)
             monkeypatch.setattr(jobs, "disc_gone", lambda drive, out=out: out)      # (serve's job asks too)
             del logged[:]
-            app.set_status("")
+            app.standing_full = ""
             app._scan_worker("E:\\")
-            assert pump(lambda: said in str(app.status.cget("text")), 5)
+            assert pump(lambda: said in app.standing_full, 5)
             levels = [lvl for lvl, msg in logged if "scan of E:\\" in msg]
             assert levels == (["INFO"] if out else ["ERROR"]), logged
     finally:
@@ -3229,14 +3229,14 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
     monkeypatch.setattr(dd_scan.Scan, "program_map", lambda self, drive, r: None)
     monkeypatch.setattr(dd_scan.Scan, "menus", lambda self, drive, args, r: r)
     monkeypatch.setattr(app, "disc_gone", lambda drive: True)
-    app.set_status("")
+    app.standing_full = ""
     app._scan_worker("Z:\\")
-    assert pump(lambda: app.status.cget("text") == "The disc was removed: scan aborted", 5) and app.rep is None
-    app.set_status("")
+    assert pump(lambda: app.standing_full == "The disc was removed: scan aborted", 5) and app.rep is None
+    app.standing_full = ""
     app._drives = ["Z:\\"]                                   # (a drive with no disc in it: Z: is nowhere)
     assert app.ejected("Z:\\") and not app.ejected("") and not app.ejected(os.getcwd())
     app.scan_done(dict(rep), None)
-    assert app.rep is None and app.status.cget("text") == "The disc was removed: scan aborted"
+    assert app.rep is None and app.standing_full == "The disc was removed: scan aborted"
     app._drives = []
     app.scan_done(None, "OSError: [WinError 21] The device is not ready", gone=True)
     errors = []
@@ -3322,6 +3322,56 @@ def test_a_long_stakeouts_time_left_shows_beside_its_busy_bar(gui, monkeypatch):
     d.show_outcome("The suspects named the film", "#0a0")
     assert d.news_pct.cget("text") == ""
     d.close(ask=False)
+
+
+def test_time_left_shows_for_rips_downloads_and_the_credits_and_the_labs_time_taken(gui, monkeypatch):
+    """Beside the status bar: a rip's percentage (by length) and its time left (the engine's); a download's, from
+    its rate; the credits' parts on the status line, the opening's time left beside the busy bar, gone once read.
+    The lab's light says how long it's been examining the disc."""
+    import time as _time
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    app.show_progress(True)
+    app.progress.configure(value=400)
+    app.show_left(190)
+    assert app.status_pct.cget("text") == "40% · about 3 min left"
+    app.show_left(None)
+    assert app.status_pct.cget("text") == "40%"
+    # a download: its rate since first seen
+    now = [1000.0]
+    app._pace = dd_app.Pace(clock=lambda: now[0])
+    app._on_progress("IMDb", 100 * 2**20, 1000 * 2**20)
+    assert app.status_pct.cget("text") == "10%"                     # (too soon to say)
+    now[0] += 20
+    app._on_progress("IMDb", 300 * 2**20, 1000 * 2**20)             # (200 MB in 20 s: 70 s to go)
+    assert app.status_pct.cget("text") == "30% · about 1 min left"
+    # the credits: a part told once a title, the opening's time left beside the busy bar
+    app.show_progress(True, indeterminate=True)
+    app.story_reset()
+    told = []
+    monkeypatch.setattr(app, "tell", lambda line, tone="info": told.append(line))
+    app._credits_part = None
+    app._credits_progress("card", 1, 2, None)
+    app._credits_progress("opening", 1, 2, None)
+    app._credits_progress("opening", 1, 2, 150)
+    assert told == ["Reviewing the security footage: the rating card (title 1 of 2)…",
+                    "Reviewing the security footage: the opening credits (title 1 of 2)…"]
+    assert app.status_pct.cget("text") == "about 2 min left"
+    app._credits_progress("done", 2, 2, None)
+    assert app.status_pct.cget("text") == ""
+    # the lab: how long it's been examining the disc, each second till its reading's over
+    import threading
+    job = {"stopped": False, "done": threading.Event()}
+    app.mkv_scan = job
+    app._lab_tick(job, _time.time() - 72)
+    assert app.bg_lbl.cget("text") == "The lab is examining the disc… 1:12"
+    app._lab_tick({"stopped": False, "done": threading.Event()}, _time.time() - 300)   # (another disc's: not shown)
+    assert app.bg_lbl.cget("text") == "The lab is examining the disc… 1:12"
+    job["done"].set()
+    app._lab_tick(job, _time.time() - 400)                          # (over: its report says so instead)
+    assert app.bg_lbl.cget("text") == "The lab is examining the disc… 1:12"
+    app.mkv_scan = None
 
 
 def test_closing_edit_titles_while_its_menus_are_read_asks_and_stops_the_reading(gui, tmp_path, monkeypatch):
