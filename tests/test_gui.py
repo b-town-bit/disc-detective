@@ -128,7 +128,10 @@ def test_scan_shows_the_answer_and_plan(gui, tmp_path, imdb_dir, monkeypatch):
     plan = dd_app.plan_rip(app.rep, dd_app.preview_titles(app.rep), False)
     assert [p["dest"].split("/")[-1] for p in plan][0].startswith("Justified (2010) - s01e01 - Fire in the Hole")
     if app.rep.get("art"):
-        assert pump(app.pic_col.winfo_ismapped, 5)          # (packed as the scan ends: drawn on the next update)
+        # (packed as the scan ends; drawn on the next update -- if the window itself is: on a CI runner's desktop it
+        # now and then isn't, and the column wasn't either, the same commit passing in another run, 2026-12-03)
+        assert pump(lambda: app.pic_col.winfo_manager() == "pack" and
+                    (app.pic_col.winfo_ismapped() or not root.winfo_ismapped()), 5)
 
 
 def test_choose_another_match_and_forget_it(gui, tmp_path, imdb_dir, monkeypatch):
