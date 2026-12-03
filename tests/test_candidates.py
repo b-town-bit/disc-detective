@@ -409,6 +409,42 @@ def test_a_title_named_as_an_extra_is_no_second_film():
     assert core.double_feature(films, cands) is None and core.films_apart(films) == 1
 
 
+def test_a_tv_special_beside_its_film_is_its_extra():
+    """Spider-Man's E! special "Spider-Mania" (tvMovie, 2002, 41 min) beside the film, no menu naming it: its extra,
+    by soft signs together (the film's year, under an hour, its name a little), never its kind alone. Disney's
+    two-film sets still pair a film with its TV remake (other years, feature length), and a disc of TV specials
+    alone has no theatrical film to be beside."""
+    film = {"id": "00001.mpls", "role": "feature", "duration": 121 * 60, "segments": ((1, 0, 999),)}
+    special = {"id": "00303.mpls", "role": "extra", "duration": 40.5 * 60, "segments": ((2, 0, 999),)}
+    spidey = {"kind": "movie", "type": "movie", "name": "Spider-Man", "year": 2002, "imdb_id": "tt0145487",
+              "runtime": 121, "score": 60}
+    mania = {"kind": "movie", "type": "tvMovie", "name": "Spider-Mania", "year": 2002, "imdb_id": "tt1821613",
+             "runtime": 41, "score": 58}
+    assert core.tv_extras([(film, spidey), (special, mania)])["tt1821613"][1] == [
+        "the film's year", "41 min", "the film's name in its own"]
+    assert core.double_feature([film, special], [spidey, mania]) is None
+    # (its kind alone, or its name alone, says nothing: a theatrical film beside it, a TV remake of feature length)
+    assert core.double_feature([film, special], [spidey, dict(mania, type="movie")])["kind"] == "collection"
+    old = {"id": "Title 1", "role": "feature", "duration": 98 * 60, "segments": ((1, 0, 999),)}
+    remake = {"id": "Title 2", "role": "extra", "duration": 86 * 60, "segments": ((2, 0, 999),)}
+    ff76 = {"kind": "movie", "type": "movie", "name": "Freaky Friday", "year": 1976, "imdb_id": "tt0074559",
+            "runtime": 98, "score": 70}
+    ff95 = {"kind": "movie", "type": "tvMovie", "name": "Freaky Friday", "year": 1995, "imdb_id": "tt0113118",
+            "runtime": 86, "score": 65}
+    assert not core.tv_extras([(old, ff76), (remake, ff95)])
+    # two signs without its name: a same-year special of under an hour; its name and under an hour: a later one
+    assert core.tv_extras([(film, spidey), (special, dict(mania, name="E! Behind the Scenes"))])
+    assert core.tv_extras([(film, spidey), (special, dict(mania, year=2012))])
+    assert not core.tv_extras([(film, spidey), (special, dict(mania, year=2012, name="E! Behind the Scenes"))])
+    # specials alone: Rudolph and Frosty, both TV, no theatrical film
+    rudolph = dict(mania, type="tvMovie", name="Rudolph the Red-Nosed Reindeer", year=1964, imdb_id="tt1", runtime=47)
+    frosty = dict(mania, type="tvSpecial", name="Frosty the Snowman", year=1969, imdb_id="tt2", runtime=25)
+    assert not core.tv_extras([(film, rudolph), (special, frosty)])
+    # each title's credits naming them: no second film either
+    named = lambda w: {"winner": w, "seen": {"any": True}}
+    assert core.credits_films([film, special], {"00001.mpls": named(spidey), "00303.mpls": named(mania)}, []) is None
+
+
 def test_films_you_name_matched_to_titles_by_length():
     """Multi-film: the films you list, each matched to a title by length (an Abbott and Costello
     disc of three); a film with no length takes the longest title left; more films than titles

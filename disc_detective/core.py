@@ -3510,6 +3510,9 @@ def label_double_feature(con, query, titles, facts):
                 continue                      # each film explains its own words of the label
             if len(frozenset().union(*spans)) < 0.6 * len(words):
                 continue                      # together they account for most of the label
+            as_film = lambda f: {"imdb_id": f[2][0], "type": f[2][1], "name": f[2][2], "year": f[2][3], "runtime": f[2][4]}
+            if tv_extras([({}, as_film(f)) for f in combo]):
+                continue                      # (a TV special beside its film: its extra, tv_extras)
             # each film its own disc title, closest runtimes
             for order in itertools.permutations(playable, k):
                 if all(fits(t, f[2][4]) for t, f in zip(order, combo)):
@@ -3603,6 +3606,52 @@ def not_films(labels, per_credits=None):
         if seen is not None and not seen.get("any") and not (a or {}).get("winner"):
             out.add(tid)
     return out
+
+
+TV_EXTRA_TYPES = ("tvMovie", "tvSpecial")   # IMDb's kinds of a TV special
+TV_EXTRA_YEARS = 1                           # the film's year, to this
+TV_EXTRA_MINUTES = 60                        # under about an hour
+TV_EXTRA_NEEDS = 1.5                         # the year 1, under an hour 1, the film's name in its own 0.5
+
+
+def tv_extras(pairs):
+    """The TV specials among a disc's films that are most likely a theatrical film's extra (agreed 2026-12-01):
+    Spider-Man's 40-minute E! special "Spider-Mania", a tvMovie on IMDb (2002, 41 min), paired by its length as the
+    disc's second film. Soft signs that add up, never its kind alone: beside a theatrical film (IMDb's "movie") on
+    the disc, of the film's year (TV_EXTRA_YEARS), under TV_EXTRA_MINUTES, the film's name in its own (a little
+    weight): TV_EXTRA_NEEDS of them. Disney's two-film sets pair a film with its TV remake (Freaky Friday, 1976 and
+    1995; The Love Bug, 1968 and 1997): other years and feature length, so they still pair; and a disc of TV
+    specials alone (Rudolph, Frosty) has no theatrical film. pairs: [(title, film)]. {imdb id: (film it's beside,
+    [signs])}."""
+    words = lambda name: {w for w in re.findall(r"[a-z0-9]+", (name or "").lower()) if w not in LABEL_STOP and len(w) >= 3}
+    films = [c for _, c in pairs if c.get("type") == "movie"]
+    out = {}
+    for t, c in pairs:
+        if c.get("type") not in TV_EXTRA_TYPES or c.get("imdb_id") in out:
+            continue
+        minutes = c.get("runtime") or (t.get("duration") or 0) / 60
+        for f in films:
+            signs = []
+            if c.get("year") and f.get("year") and abs(c["year"] - f["year"]) <= TV_EXTRA_YEARS:
+                signs.append(("the film's year", 1.0))
+            if 0 < minutes < TV_EXTRA_MINUTES:
+                signs.append(("%.0f min" % minutes, 1.0))
+            if words(c.get("name")) & words(f.get("name")):
+                signs.append(("the film's name in its own", 0.5))
+            if sum(w for _, w in signs) >= TV_EXTRA_NEEDS:
+                out[c["imdb_id"]] = (f, [s for s, _ in signs])
+                break
+    return out
+
+
+def without_tv_extras(pairs):
+    """pairs, [(title, film)], without the TV specials that are a film's extra (tv_extras), each logged."""
+    extras = tv_extras(pairs)
+    for iid, (f, signs) in extras.items():
+        c = next(c for _, c in pairs if c.get("imdb_id") == iid)
+        logger.info(i18n.log("{name} ({year}), a TV special beside {film}: most likely its extra, not a second film ({signs})",
+                             name=c.get("name"), year=c.get("year"), film=f.get("name"), signs=", ".join(signs)))
+    return [p for p in pairs if p[1].get("imdb_id") not in extras]
 
 
 def films_apart(titles):
@@ -3710,7 +3759,7 @@ def double_feature(titles, cands):
                (c.get("name_score", 0) >= SEVERAL_FILMS_SURE and c.get("score", 0) >= GUESS_MIN))]
     seen = set()
     named_apart = [c for c in strong if not (_plain_name(c["name"]) in seen or seen.add(_plain_name(c["name"])))]
-    pairs = several_films([t for t in titles if not picture_copy(t)], named_apart)
+    pairs = without_tv_extras(several_films([t for t in titles if not picture_copy(t)], named_apart))
     if len(pairs) >= 2 and not any(max(shared_video(a, b)[0], shared_video(b, a)[0]) >= SEVERAL_FILMS_SHARED
                                    for (a, _), (b, _) in itertools.combinations(pairs, 2)):
         return dict(films_on_disc(titles, pairs, "%d films, each as long as its own title on the disc" % len(pairs),
@@ -3875,6 +3924,7 @@ def films_by_title(con, titles, title_phrases, facts, cands=(), cast=None, leads
         if not fill:
             return None
         pairs.append((t, fill))
+    pairs = without_tv_extras(pairs)
     if len(pairs) < 2 or len({c["imdb_id"] for _, c in pairs}) < len(pairs):
         return None
     if missing:
@@ -7895,7 +7945,7 @@ def credits_films(titles, per_title, cands):
     films = {}
     for t, f in sorted(pairs, key=lambda p: p[0]["duration"], reverse=True):
         films.setdefault(f["imdb_id"], (t, f))
-    pairs = list(films.values())
+    pairs = without_tv_extras(list(films.values()))
     if len(pairs) < 2 or any(max(shared_video(a, b)[0], shared_video(b, a)[0]) >= SEVERAL_FILMS_SHARED
                              for (a, _), (b, _) in itertools.combinations(pairs, 2)):
         return None
