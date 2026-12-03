@@ -2160,6 +2160,7 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
     monkeypatch.setattr(core, "same_disc", lambda root, h: True)      # (a made-up disc: its fingerprint not asked)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
+    app._drives = ["E:"]                      # (a drive the app knows: its light never looks at the real E:)
     app.source.set("E:")
     store = lambda h: str(tmp_path / "makemkv_logs" / ("%s.txt" % h))
     monkeypatch.setattr(dd_app.di, "makemkv_log_store", store)

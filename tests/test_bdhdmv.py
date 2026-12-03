@@ -21,6 +21,9 @@ class Picture:
         return Image.new("RGBA", (self.width, self.height), self.colour)
 
 
+# (a disc's root that's no drive's: a disc left in E: had its playlists read by _playlist_marks)
+DISC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "no_disc_here") + os.sep
+
 def button(bid, x, y):
     return {"id": bid, "x": x, "y": y, "commands": []}
 
@@ -122,7 +125,7 @@ def test_a_reads_steps_are_timed_in_the_log(library, tmp_path):
     """Where a slow scan's time went, the user's: the disc opened and unlocked, its menus worked out, its menus loaded
     -- each a line in the log with its seconds."""
     said = []
-    bdhdmv.read("E:/", TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=counting([]))
+    bdhdmv.read(DISC, TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=counting([]))
     for start in ("hdmv-menus: the disc opened and unlocked in ", "hdmv-menus: its menus worked out in ",
                   "hdmv-menus: its menus loaded in "):
         line = next((m for m in said if m.startswith(start)), None)
@@ -131,7 +134,7 @@ def test_a_reads_steps_are_timed_in_the_log(library, tmp_path):
 
 def test_a_discs_hdmv_menus_named_by_their_buttons_and_what_they_play(library, tmp_path):
     seen, told = [], []
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen),
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen),
                       progress=lambda *a: told.append(a))
     assert library.plans == ["titles"]
     # how far along, as a DVD's crawl tells it: the titles sought settled, all by the end; then the search over
@@ -163,7 +166,7 @@ def test_a_discs_hdmv_menus_named_by_their_buttons_and_what_they_play(library, t
 
 def test_a_full_crawl_reads_every_title_button_and_the_way_to_each_page(library, tmp_path):
     seen = []
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen),
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen),
                       scope="language")
     assert library.plans == ["language"]
     # (2 on the bar leading to a page, 2 extras, the first scene: not Languages, its page not one of the
@@ -182,7 +185,7 @@ def test_a_title_whose_button_reads_nothing_is_read_off_its_next(library, tmp_pa
     NAMES[(9, 9)], WIDTHS[(9, 9)] = "", 999
     seen = []
     try:
-        got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
+        got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
     finally:
         del NAMES[(9, 9)], WIDTHS[(9, 9)]
     # (a Play All's words name nothing: its next button read too, as Chuck's first episode needed)
@@ -202,7 +205,7 @@ def test_a_menu_over_its_video_left_out(library, tmp_path):
     library.shown.append(("00135", Game(), game, ["y"]))
     NAMES[(0, 0)], WIDTHS[(0, 0)] = "", 999
     try:
-        got = bdhdmv.read("E:/", TITLES + [{"id": "00119.mpls", "duration": 10.0}], str(tmp_path), log=lambda m: None,
+        got = bdhdmv.read(DISC, TITLES + [{"id": "00119.mpls", "duration": 10.0}], str(tmp_path), log=lambda m: None,
                           aacs="libaacs.dll", read_words=read_name)
     finally:
         del NAMES[(0, 0)], WIDTHS[(0, 0)]
@@ -212,7 +215,7 @@ def test_a_menu_over_its_video_left_out(library, tmp_path):
 
 def test_reading_says_each_stage_and_counts_down_the_buttons(library, tmp_path):
     told = []
-    bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name,
+    bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name,
                 progress=lambda *a: told.append(a), scope="language")
     # (the stages a DVD's crawl tells too, menus.CRAWL_STAGES: the disc opened, the crawl begun, each page)
     assert told[:2] == [("setup",), ("start",)]
@@ -241,7 +244,7 @@ def test_a_buttons_name_is_what_its_highlight_recolours_else_its_tallest_letteri
 def test_no_library_no_reading(monkeypatch):
     monkeypatch.setitem(sys.modules, "hdmv_menus", None)
     assert not bdhdmv.available()
-    assert bdhdmv.read("E:/", TITLES, ".", log=lambda m: None) is None
+    assert bdhdmv.read(DISC, TITLES, ".", log=lambda m: None) is None
 
 
 def test_a_film_less_than_half_the_features_length_or_a_play_all_is_no_film_of_its_own():
@@ -297,7 +300,7 @@ def test_a_play_all_the_scan_knows_stays_one(library, tmp_path):
     seen = []
     clips = {"00060.mpls": "00060", "00083.mpls": "00083", "00089.mpls": "00083,00084,00085"}
     titles = [dict(t, role="play-all" if t["id"] == "00089.mpls" else t.get("role"), clip_list=clips[t["id"]]) for t in TITLES]
-    got = bdhdmv.read("E:/", titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
+    got = bdhdmv.read(DISC, titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
     assert "Play All" in seen
     assert got["found"]["play_alls"] == ["00089.mpls"] and [e["title"] for e in got["found"]["extras"]] == ["00083.mpls"]
 
@@ -350,7 +353,7 @@ def test_a_page_is_named_the_dvds_way_off_its_drawing(library, tmp_path, monkeyp
     monkeypatch.setattr(menus, "rapid_lines", lambda img, least=None, corners=None: page_lines if img.size == (1920, 1080) else [])
     monkeypatch.setattr(menus, "plate_words", lambda *a, **k: {})
     monkeypatch.setattr(menus, "button_text", lambda *a, **k: "")
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll")
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll")
     button = next(b for p in got["pages"] for b in p["buttons"] if b["n"] == 25)
     assert button["text"] == "The Explosion of Decrees"
     assert button["words"] == [round(745 * 720 / 1920), round(305 * 480 / 1080), round(925 * 720 / 1920), round(335 * 480 / 1080)]
@@ -365,7 +368,7 @@ def test_a_shows_play_all_order_is_what_its_buttons_play_in_a_row(library, tmp_p
     links = [dict(x) for x in LINKS]
     links[4] = dict(links[4], then=[83])                 # (the Play All: 00089, then 00083)
     library.shown = [("00072", Menu(), links, ["first play", "plays 00060"])]
-    got = bdhdmv.read("E:/", titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name, tv=True)
+    got = bdhdmv.read(DISC, titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name, tv=True)
     assert got["tv"]["play_order"]["order"] == ["00089.mpls", "00083.mpls"]
 
 
@@ -379,10 +382,10 @@ def test_a_first_play_gone_on_to_java_is_a_bd_j_disc(library, tmp_path):
                       {"kind": "bdj", "title": 1, "jar": "00000"}]
     logged = []
     with pytest.raises(menus.Unsupported):
-        bdhdmv.read("E:/", TITLES, str(tmp_path), log=logged.append, aacs="libaacs.dll", read_words=read_name)
+        bdhdmv.read(DISC, TITLES, str(tmp_path), log=logged.append, aacs="libaacs.dll", read_words=read_name)
     assert any("goes on to Java (title 1, JAR 00000)" in m for m in logged)
     library.traced = [{"kind": "play", "playlist": 100}, {"kind": "ended"}]
-    assert bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name) is None
+    assert bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name) is None
 
 
 
@@ -410,7 +413,7 @@ def test_a_button_read_is_pictured_selected(library, tmp_path):
              {"page": 2, "button": 25, "outcome": {"kind": "play", "playlist": 83, "mark": None, "title": 25}}]
     library.shown = [("00095", Grouped(), links, ["first play", "plays 00060"])]
     reader = lambda img: "RESUME MOVIE" if img.width == 400 else "The Explosion of Decrees"
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=reader)
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=reader)
     b69 = next(b for p in got["pages"] for b in p["buttons"] if b["n"] == 69)
     assert b69["picture"] == "hdmv_00095_p2_b69.png" and (tmp_path / b69["picture"]).exists() and 69 in drawn
     b25 = next(b for p in got["pages"] for b in p["buttons"] if b["n"] == 25)
@@ -454,9 +457,9 @@ def test_each_kept_page_is_photographed_over_its_menus_video(library, tmp_path, 
     monkeypatch.setattr(bdhdmv, "video_still", still)
     library.shown = [("00072", SeeThrough(), LINKS, ["first play", "plays 00060"])]
     told, said = [], []
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=read_name,
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=read_name,
                       progress=lambda *a: told.append(a), scope="language")
-    assert asked == [("E:/", "00072")] and ("photos",) in told
+    assert asked == [(DISC, "00072")] and ("photos",) in told
     # (the log: how many to take, then how many were, and how long it took)
     assert "hdmv-menus: capturing 1 still" in said
     assert any(re.fullmatch(r"hdmv-menus: captured 1 still in \d+\.\d s", m) for m in said)
@@ -472,7 +475,7 @@ def test_each_kept_page_is_photographed_over_its_menus_video(library, tmp_path, 
 
 def test_no_still_no_photo(library, tmp_path):
     """Nothing to decode (a library too old for read_clip, an encrypted disc): the pages as they were, no photos."""
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name)
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name)
     assert got["pages"] and not [f for f in os.listdir(tmp_path) if f.endswith("-photo.png")]
 
 
@@ -499,7 +502,7 @@ def test_a_still_is_a_frame_past_a_fade_from_black_off_the_open_disc(tmp_path):
             return data
     import tempfile
     before = set(os.listdir(tempfile.gettempdir()))
-    im = REAL_STILL(Open(), "E:/", "00098", log=lambda m: None)
+    im = REAL_STILL(Open(), DISC, "00098", log=lambda m: None)
     assert asked == [("00098", 0, bdhdmv.PHOTO_BYTES)]
     r, g, b = im.getpixel((10, 10))
     assert abs(r - 90) < 25 and abs(b - 160) < 25                        # (OpenCV's BGR, made RGB)
@@ -557,7 +560,7 @@ def test_a_playlist_that_brings_up_a_menu_is_a_menu_page_and_names_the_pages_aft
               {"id": "00083.mpls", "duration": 63.3, "chapters": 1, "clip_list": "00107"},
               {"id": "00085.mpls", "duration": 63.1, "chapters": 1, "clip_list": "00110"}]
     reader = lambda img: next(yb_names[k] for k, w in widths.items() if w == img.width)
-    got = bdhdmv.read("E:/", titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=reader)
+    got = bdhdmv.read(DISC, titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=reader)
     buttons = {(p["menu"], b["n"]): b for p in got["pages"] for b in p["buttons"]}
     assert "plays" not in buttons[("00031", 6)] and buttons[("00031", 6)]["goes_to"]["page"] == 0
     assert buttons[("00031", 6)]["text"] == "Yearbook Character Clips"          # (read: it names what's after it)
@@ -583,7 +586,7 @@ def test_a_longer_title_ending_in_a_menu_is_still_a_title(library, tmp_path, mon
     monkeypatch.setattr(sys.modules[__name__], "stream",
                         lambda clip, lang="eng": {"clip": clip, "pid": 0x1400, "lang": lang, "playlists": ["00089"]})
     library.shown = [("00072", Ending(), LINKS, ["first play", "plays 00060"])]
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name,
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name,
                       scope="language")
     assert any((b.get("plays") or {}).get("title") == "00089.mpls" for p in got["pages"] for b in p["buttons"])
 
@@ -598,12 +601,12 @@ def test_a_jump_into_the_playing_play_all_at_an_episodes_clip_plays_that_episode
     titles = [{"id": "00001.mpls", "clip_list": "00016,00007,00008"}, {"id": "00016.m2ts"}, {"id": "00007.m2ts"}]
     jumps = {(4, 13): {"kind": "link", "mark": 0}, (4, 14): {"kind": "link", "mark": 7},
              (4, 15): {"kind": "link", "mark": 14}, (4, 16): {"kind": "link", "mark": 3}}
-    got = bdhdmv.own_titles("E:/", jumps, titles, playing=1)
+    got = bdhdmv.own_titles(DISC, jumps, titles, playing=1)
     assert (got[(4, 13)]["kind"], got[(4, 13)]["clip_title"]) == ("play", "00016.m2ts")
     assert got[(4, 14)]["clip_title"] == "00007.m2ts" and got[(4, 14)]["from_mark"] == {"kind": "link", "mark": 7}
     assert got[(4, 15)] == {"kind": "link", "mark": 14}         # (00008: no title of its own)
     assert got[(4, 16)] == {"kind": "link", "mark": 3}          # (a scene inside the first episode)
-    assert bdhdmv.own_titles("E:/", jumps, titles) == jumps     # (nothing known to be playing: as they were)
+    assert bdhdmv.own_titles(DISC, jumps, titles) == jumps     # (nothing known to be playing: as they were)
 
 
 def test_a_pages_other_buttons_are_read_unless_their_title_has_been_already(library, tmp_path):
@@ -618,7 +621,7 @@ def test_a_pages_other_buttons_are_read_unless_their_title_has_been_already(libr
         links = LINKS + [{"page": 2, "button": 26, "outcome": {"kind": "play", "playlist": 83, "mark": None, "title": 25}}]
         library.shown = [("00072", Twice(), links, ["first play", "plays 00060"])]
         seen = []
-        bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
+        bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
         assert "The Explosion of Decrees" in seen and "The Explosion of Decrees, again" not in seen
     finally:
         del NAMES[(2, 26)], WIDTHS[(2, 26)]
@@ -642,7 +645,7 @@ def test_a_button_no_one_can_get_to_is_never_read_for_its_title(library, tmp_pat
                  {"page": 4, "button": 9, "outcome": {"kind": "play", "playlist": 89, "mark": None, "title": 34}}] + LINKS
         library.shown = [("00072", Tabbed(), links, ["first play", "plays 00060"])]
         seen = []
-        got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
+        got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=counting(seen))
         assert "The Explosion of Decrees, its tab" not in seen
         assert [(e["title"], e["name"]) for e in got["found"]["extras"]] == [("00083.mpls", "The Explosion of Decrees")]
     finally:
@@ -677,7 +680,7 @@ def test_a_menu_stream_the_disc_wouldnt_read_is_told_with_the_titles_whose_menu_
                           {"clip": "00040", "pid": 0x1400, "playlists": ["00083"], "kind": "read", "error": "not found", "os_error": 2},
                           {"clip": "00041", "pid": 0x1400, "playlists": ["00089"], "kind": "format", "error": "junk", "os_error": None}]
     said = []
-    got = bdhdmv.read("E:/", TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=counting([]))
+    got = bdhdmv.read(DISC, TITLES, str(tmp_path), log=said.append, aacs="libaacs.dll", read_words=counting([]))
     assert got["unreadable"] == [{"file": "00039.m2ts", "what": "menu", "error": "Data error", "titles": ["00060.mpls"]}]
     assert any("00039.m2ts" in m and "00060.mpls" in m for m in said)
     # a still the disc wouldn't give: the titles playing that clip

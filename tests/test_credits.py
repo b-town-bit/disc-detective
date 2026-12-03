@@ -531,6 +531,19 @@ def _titled(titles, people=()):
     return s
 
 
+
+def test_a_shaky_line_as_big_as_a_sure_title_line_is_its_title_too():
+    """Frosty the Snowman's card: FROSTy read sure, its hand-lettered SNOWMAN not ("STONMaN", 0.67) -- as big as
+    FROSTy in its block, it's the title's too, and the two name Frosty the Snowman alone (FROSTy alone names Frosty
+    Returns as well). A shaky line alone, or one much smaller or bigger than the sure line, still isn't."""
+    frosty = ("FROSTy", (500, 300, 1400, 700), 0.30, 0.86, 5.7)
+    snowman = ("STONMaN", (420, 700, 1600, 1000), 0.31, 0.67, 0.9)
+    year = ("MCMLXIX VideocRaFT InTeRNaTiONaL, LiMiTed", (300, 1150, 1700, 1220), 0.047, 0.86, 0.0)
+    assert credits.title_lines([[frosty, snowman, year]]) == ("FROSTy STONMaN", 0.31)
+    assert credits.title_lines([[snowman, year]]) == (None, 0.0)                          # (no sure line beside it)
+    assert credits.title_lines([[frosty, snowman[:3] + (0.4,) + snowman[4:]]])[0] == "FROSTy"   # (too unsure)
+    assert credits.title_lines([[frosty, snowman[:2] + (0.1,) + snowman[3:]]])[0] == "FROSTy"   # (a smaller line)
+
 def test_a_title_seen_once_looked_at_again(monkeypatch):
     """Big lettering read in one frame: its card read again either side; a re-read like it counts as held, and the
     fuller reading is kept (A Charlie Brown Christmas' title card, animating on and off)."""
@@ -722,10 +735,67 @@ def test_titles_give_the_films_they_name_evidence(monkeypatch):
     assert round(score[1], 2) == 3.0 and s.boosted[1] == 30.0        # (read better: only what's new added)
     assert s.title_phrases() == ["Wait Until Dark", "Dark"] and s.titled()
     s.titles[-1][4] = 6                                              # (the same in a busy scene: weighed down)
-    s.title_pts, s._weighed, score = {}, set(), collections.Counter()
+    s.title_pts, s.title_base, s.title_reads, s.title_bonus, s._weighed, score = {}, {}, {}, {}, set(), collections.Counter()
     s.title_evidence(score, why, 50.0)
     assert round(score[1], 2) == round(3 * 0.82, 2)
 
+
+
+def test_a_title_other_evidence_agrees_with_gets_a_bonus(monkeypatch):
+    """A film a title names that something else named already -- one of the scan's guesses, names read favouring it,
+    another card's title -- gets TITLE_AGREE more a source, TITLE_AGREE_MOST at most: the winner's gap wider. Never
+    as cast read, never in what the reading stops on (plain, title_own): In the Navy's flag gag "BUCK PRIVATES", a
+    guess, is boosted yet the opening reads on to IN THE NAVY. The same card read twice, or names two films share,
+    confirm nothing."""
+    found = {"SUCK PRIVATES": [(33436, 1000, [(1.0, ())])], "IN THE NAVY": [(2, 1000, [(1.0, ())])],
+             "NAVY BLUES": [(2, 1000, [(0.7, ())])], "NAVY AHOY": [(2, 1000, [(0.7, ())])]}
+    monkeypatch.setattr(credits, "name_scores", lambda con, text, m, types=None: found.get(text, []))
+    s = _titled([[0.2, 28.0, "SUCK PRIVATES", 5, 0, 1.0, 0.0]])
+    s.ix.ti = None
+    s.ix.votes = lambda n: 1000
+    s.src = type("Src", (), {"dur": 86 * 60})()
+    s.want, s.boosted, s.title_pts, s._found, s.disc_words = "film", {}, {}, {}, frozenset()
+    s.candidates = [{"imdb_id": "tt0033436", "name": "Buck Privates", "year": 1941, "runtime": 84}]
+    s.ix.title = lambda n: {33436: ("Buck Privates", 1941, "movie", 84), 2: ("In the Navy", 1941, "movie", 86)}[n]
+    s.cast, lines = collections.Counter(), []
+    s.log = lines.append
+    s.frames = [{"t": credits.fmt(t), "rows": [{"person": True, "text": "BUD ABBOTT"}]} for t in (28.0, 54.0, 80.0)]
+    score, why = collections.Counter(), collections.defaultdict(set)
+    why[33436] |= {"bud abbott", "lou costello"}       # (Abbott and Costello: both films' -- no confirmation)
+    why[2] |= {"bud abbott", "lou costello"}
+    s.title_evidence(score, why, 28.0)
+    assert score[33436] == 3.5 and s.title_bonus[33436] == 0.5 and "(3.0 + 0.5: a guess)" in lines[-1]
+    assert s.cast[33436] == 3.0 and s.title_own(33436) == 3.0 and s.plain(score)[33436] == 3.0
+    why[2].add("dick powell")                         # (a name only In the Navy has: favours it)
+    s.titles.append([0.2, 54.0, "IN THE NAVY", 4, 0, 1.0, 0.0])
+    s.title_evidence(score, why, 54.0)
+    assert s.title_bonus[2] == 0.5 and "(3.0 + 0.5: names)" in lines[-1] and s.plain(score)[2] == 3.0
+    s.titles.append([0.2, 56.0, "NAVY BLUES", 2, 0, 1.0, 0.0])       # (the same card, 2 s on: not another title)
+    s.title_evidence(score, why, 56.0)
+    assert s.title_bonus[2] == 0.5
+    s.titles.append([0.2, 80.0, "NAVY AHOY", 2, 0, 1.0, 0.0])        # (another card, 26 s on: another title)
+    s.title_evidence(score, why, 80.0)
+    assert s.title_bonus[2] == 1.0 and "now (3.0 + 1.0: another title, names)" in lines[-1]
+    assert s.title_agrees(2, "IN THE NAVY", why) == ["another title", "names"]
+    assert credits.TITLE_AGREE_MOST == 1.5 and min(credits.TITLE_AGREE_MOST, credits.TITLE_AGREE * 3) == 1.5
+
+
+def test_films_of_one_name_a_title_names_are_logged_once(monkeypatch):
+    """In the Navy's billing "ANDREWS SISTERS" names every film called Sisters alike: one line for them, with how
+    many, not a line each."""
+    found = {"ANDREWS SISTERS": [(n, 100, [(0.6, ())]) for n in (1, 2, 3)]}
+    monkeypatch.setattr(credits, "name_scores", lambda con, text, m, types=None: found.get(text, []))
+    s = _titled([[0.1, 40.0, "ANDREWS SISTERS", 2, 0, 1.0, 0.0]])
+    s.ix.ti = None
+    s.ix.title = lambda n: ("Sisters", 1990 + n, "movie", 86)
+    s.ix.votes = lambda n: 100
+    s.src = type("Src", (), {"dur": 86 * 60})()
+    s.want, s.candidates, s.boosted, s.title_pts, s._found, s.disc_words = "film", [], {}, {}, {}, frozenset()
+    s.cast, lines = collections.Counter(), []
+    s.log = lines.append
+    s.frames = [{"t": "0:00:40", "rows": [{"person": True, "text": "BUD ABBOTT"}]}]
+    s.title_evidence(collections.Counter(), collections.defaultdict(set), 40.0)
+    assert len(lines) == 1 and lines[0].startswith("the title ANDREWS SISTERS names Sisters (") and         lines[0].endswith(", 3 films of that name")
 
 def test_a_title_named_like_a_guess_boosts_its_film():
     """The opening's title held and named like one guess alone, whole name to whole name and as long as the title:
@@ -968,3 +1038,41 @@ def test_a_strong_title_well_ahead_is_the_openings_answer():
     sc.cast[trousers], score[trousers] = 1.0, 1.0
     sc.candidates, sc.cast[shave] = [], 3.0                           # (titled, but no guess and no names: a sign)
     assert sc.title_lead(score) is None
+
+
+def test_a_title_line_inside_a_persons_name_is_billing():
+    """Santa Claus Is Comin' to Town's billing: "FRED" stacked over "ASTAIRE", read as two lines, the row "FRED
+    AstaiRE" a person -- "FRED" alone no title, never matched to the guess Fred (1997)."""
+    s = _titled([[0.077, 154.0, "FRED", 7, 3, 1.0, 0.126]])
+    s.frames = [{"t": "0:02:34", "rows": [{"text": "FRED", "person": False}, {"text": "AstaiRE", "person": False},
+                                          {"text": "FRED AstaiRE", "person": True}]}]
+    s.candidates = [{"imdb_id": "tt0119150", "name": "Fred", "year": 1997, "runtime": 84}]
+    s.src, s.years = type("Src", (), {"dur": 48 * 60})(), {}
+    assert s.in_a_name(s.titles[0])
+    assert s.title_matches() == {}
+    s.frames[0]["t"] = "0:05:00"                       # (the name on another frame: says nothing of this one)
+    assert not s.in_a_name(s.titles[0])
+    s.frames = [{"t": "0:02:34", "rows": [{"text": "FRED", "person": True}]}]   # (the whole row the line: no more)
+    assert not s.in_a_name(s.titles[0])
+
+
+def test_the_words_only_one_guess_has_name_it():
+    """Kung Fu Panda Secrets Collection's shorts, all "Kung Fu Panda: Secrets of the ...": a held title reading
+    "SCROLL" names Secrets of the Scroll, as its whole name would -- once the disc shows the lead (its label); a
+    word two of them share, or a guess with no kin, nothing."""
+    guesses = [{"imdb_id": "tt5662106", "name": "Kung Fu Panda: Secrets of the Scroll", "runtime": 22},
+               {"imdb_id": "tt1980162", "name": "Kung Fu Panda: Secrets of the Masters", "runtime": 23},
+               {"imdb_id": "tt1287845", "name": "Kung Fu Panda: Secrets of the Furious Five", "runtime": 24}]
+    s = _titled([[0.2, 10.0, "SCROLL", 3]])
+    s.candidates, s.src, s.years, s.frames = guesses, type("Src", (), {"dur": 23 * 60})(), {}, []
+    s.disc_words = frozenset()
+    assert s.title_matches() == {}                                   # (the lead not on the disc: nothing)
+    s.disc_words = frozenset({"kung", "fu", "panda", "secrets", "collection"})
+    assert s.own_words() == {5662106: ["scroll"], 1980162: ["masters"], 1287845: ["furious", "five"]}
+    assert s.title_matches() == {5662106: "SCROLL"}
+    s.titles = [[0.2, 10.0, "FURIOUS", 3]]                           # (only part of its own words: not it)
+    assert s.title_matches() == {}
+    s.titles = [[0.2, 10.0, "SECRETS", 3]]                           # (the lead they share: none)
+    assert s.title_matches() == {}
+    s.candidates = guesses[:1]                                       # (no kin: no own words)
+    assert s.own_words() == {}
