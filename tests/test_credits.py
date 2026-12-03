@@ -849,6 +849,15 @@ def test_a_short_or_an_old_film_reads_its_opening_first(monkeypatch):
     assert calls == ["card", "end", "front"]
 
 
+def test_the_openings_time_left_is_told_from_how_far_into_the_film_it_has_read():
+    """The opening is read up to FRONT_CAP s into the film (film time, not the clock): its time left, at the rate
+    it has gone, once it has run a while; an upper bound, as it often stops early."""
+    assert credits.opening_left(60, credits.FRONT_CAP, 10) is None          # (too soon to say)
+    assert credits.opening_left(0, credits.FRONT_CAP, 30) is None
+    assert credits.opening_left(90, credits.FRONT_CAP, 60) == 180           # (a quarter of 6 min in a minute)
+    assert credits.opening_left(400, credits.FRONT_CAP, 60) == 0
+
+
 def test_credits_guesses():
     """The credits are handed the scan's likeliest films, a collection's own among them; a show's on a TV disc."""
     from disc_detective import scan

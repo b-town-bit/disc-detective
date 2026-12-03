@@ -1007,6 +1007,17 @@ DIGITS = str.maketrans("OoIlLSsBZD", "0011155820")
 # the opening
 FRONT_STEP = 2            # (a small frame every this many s)
 FRONT_CAP = 360           # (the opening read this far at most)
+OPENING_WARMUP = 20       # seconds of reading the opening before its time left is told
+OPENING_TELL = 2.0        # seconds between its time left told
+
+
+def opening_left(t, limit, spent):
+    """The opening's reading time left: t s of the film read of limit (FRONT_CAP, or half a short title) in spent s,
+    at that rate. An upper bound: the opening often stops early, its film's title well ahead. None until
+    OPENING_WARMUP s have gone."""
+    if spent < OPENING_WARMUP or t <= 0:
+        return None
+    return max(0.0, limit - t) * spent / t
 FRONT_AFTER_TITLE = 30    # (s with no credits read after a title naming a film strongly: the opening's done)
 TITLE_LEAD = 1.5          # (a strong title's film this many points ahead of every rival, at least: well ahead)
 TITLE_STRONG = 0.8        # (a title naming a film this much of TITLE_BOOST, at least: strongly)
@@ -1545,9 +1556,12 @@ class Scan:
     candidates = ()             # (what the disc's thought to be already, scan()'s: [{imdb_id, name, year, runtime}])
     disc_words = frozenset()    # (the disc's own words, scan()'s: its label's, its menus')
 
-    def __init__(self, index, certs, casts=None, log=None):
+    def __init__(self, index, certs, casts=None, log=None, progress=None):
+        """progress(part, seconds_left): each part begun ("card", "end", "opening"), and the opening's time left as
+        it goes (opening_left; None till it can be said), for the app's status line."""
         self.ix, self.certs, self.casts = index, certs or {}, casts
         self.log = log or (lambda m: None)
+        self.progress = progress or (lambda part, seconds_left=None: None)
 
     # (the film's state, fresh each scan)
     def _reset(self, src):
@@ -2023,6 +2037,7 @@ class Scan:
         read (the rating card skipped), the number voted over that frame and the ones a second or two either
         side; the copyright years from the card frame's full read and the frames nearest it (the © line sits
         below or near the card). (number or None, {year: 1.0}, numbers read, secs from the end)"""
+        self.progress("card")
         src = self.src
         order, k = [], 0
         while True:
@@ -2295,6 +2310,7 @@ class Scan:
     # -- the scans
     def end_scan(self):
         """The end credits, read: (ranking, window, why it stopped); a window of one is the winner."""
+        self.progress("end")
         src = self.src
         start, speed = self.find_start()
         self.crawl_at = start
@@ -2428,7 +2444,12 @@ class Scan:
         score, why = collections.Counter(), collections.defaultdict(set)
         stop = None
         last_credit = 0.0                 # (when a card last showed credits: a person's name or a credit's heading)
+        began, told = time.time(), 0.0
+        self.progress("opening")
         while t <= min(FRONT_CAP, src.dur * 0.5):
+            if time.time() - told >= OPENING_TELL:
+                told = time.time()
+                self.progress("opening", opening_left(t, min(FRONT_CAP, src.dur * 0.5), told - began))
             # (a title naming a film strongly, then FRONT_AFTER_TITLE s with no credits -- scenery, signs, a newspaper
             # in a scene, none of it a name or a heading: the opening's done, the user's. Wallace & Gromit's "CLOSE
             # SHAVE" at 1:00, its last credit before it at 0:44, then five minutes of its film's signs)

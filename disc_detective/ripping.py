@@ -58,19 +58,43 @@ PROGRESS_EVERY = 0.5                # (seconds between a rip's progress events, 
 
 class _Eta:
     """Time left for a rip: from how fast its titles have gone so far (each title's share of the whole by its
-    length), told once a title has run a while."""
+    length), told once it has ripped a while (WARMUP). MakeMKV reads the disc again before each title (minutes on a
+    protected one) before it says it's begun: that wait, timed on the titles so far, is added once for each title
+    still to come, so a rip of many short extras isn't told as nearly over. clock: time.time, unless a test's."""
 
-    def __init__(self, plan):
+    WARMUP = 20                         # seconds of ripping before a time left is told
+
+    def __init__(self, plan, clock=None):
+        self.clock = clock or time.time
         self.lengths = [max(1.0, float(p.get("seconds") or 0)) for p in plan]
         self.total = sum(self.lengths) or 1.0
-        self.t0 = time.time()
+        self.waits = {}                 # {title: seconds before its ripping began (MakeMKV reading the disc)}
+        self.ripped = {}                # {title: (its seconds ripped, seconds spent ripping them)}
+        self.now = None                 # [title, when it started, when its ripping began or None]
+
+    def done(self, i, fraction):
+        """How much of the whole rip is done (by length), title i that far along."""
+        return (sum(self.lengths[:i]) + self.lengths[i] * fraction) / self.total
 
     def left(self, i, fraction):
-        done = (sum(self.lengths[:i]) + self.lengths[i] * fraction) / self.total
-        spent = time.time() - self.t0
-        if done <= 0.01 or spent < 20:
+        """Seconds left, title i that far along (told from its start: fraction 0); None till it can be said."""
+        now = self.clock()
+        if self.now is None or self.now[0] != i:
+            self.now = [i, now, None]
+        if fraction > 0 and self.now[2] is None:
+            self.now[2] = now
+            self.waits[i] = now - self.now[1]
+        if self.now[2] is not None:
+            self.ripped[i] = (self.lengths[i] * fraction, now - self.now[2])
+        length = sum(x for x, _ in self.ripped.values())
+        spent = sum(x for _, x in self.ripped.values())
+        if spent < self.WARMUP or length <= 0.01 * self.total:
             return None
-        return int(spent / done * (1 - done))
+        wait = sum(self.waits.values()) / len(self.waits) if self.waits else 0.0
+        waits = wait * (len(self.lengths) - i - 1)
+        if self.now[2] is None:         # (this title's own wait still going)
+            waits += max(0.0, wait - (now - self.now[1]))
+        return int(self.total * (1 - self.done(i, fraction)) / (length / spent) + waits)
 
 
 def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=None, disc_gone=None):
@@ -160,7 +184,7 @@ def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=Non
                     return
                 told[0] = now
                 job.emit("progress", stage="rip", k=i + 1, n=len(plan), fraction=round(fraction, 3), file=name,
-                         seconds_left=eta.left(i, fraction))
+                         seconds_left=eta.left(i, fraction), done=round(eta.done(i, fraction), 4))
             progress(0.0)
             work = os.path.join(out, ".ripping_%s_%d" % ((rep.get("content_hash") or "")[:8], item["mk"]))
             shutil.rmtree(work, ignore_errors=True)

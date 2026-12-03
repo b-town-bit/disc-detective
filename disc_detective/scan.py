@@ -1050,7 +1050,11 @@ class Scan:
                 certs, disc = credits.mpa_load(args.imdb_dir), None
                 if rep.get("format") != "DVD":        # (unlocked once a scan: the menus' step may have already)
                     disc = self.bd_disc(rep, say)
-                for title in titles:
+                for k, title in enumerate(titles, 1):
+                    # (its parts and the opening's time left, for the status line: k of the titles read)
+                    told = lambda part, seconds_left=None, k=k: self.events(
+                        "progress", stage="credits", part=part, k=k, n=len(titles),
+                        seconds_left=None if seconds_left is None else round(seconds_left))
                     if rep.get("format") == "DVD":     # (VLC plays it: its own decryption)
                         src = credits.DvdSource(rep["path"], title["id"], self.credits_vlc(),
                                                 aspect=(title.get("video_info") or {}).get("aspect"),
@@ -1060,8 +1064,9 @@ class Scan:
                                                  check=self.credits_check(drive, title))
                     say(i18n.log("{title}:", title=title["id"]))
                     try:
-                        answers.append(credits.Scan(ix, certs, casts, log=say).scan(src, want=want, candidates=guesses,
-                                                                                    words=words, mastered=rep.get("mastered")))
+                        reader = credits.Scan(ix, certs, casts, log=say, progress=told)
+                        answers.append(reader.scan(src, want=want, candidates=guesses, words=words,
+                                                   mastered=rep.get("mastered")))
                     except credits.Unreadable as exc:
                         # (the drive stuck on a damaged stretch: this title's reading stops, the scan goes on, and
                         # the title's marked -- its own video, what a rip reads)
@@ -1073,6 +1078,7 @@ class Scan:
                         trouble(title, src)
             finally:
                 ix.close()
+                self.events("progress", stage="credits", part="done", k=len(titles), n=len(titles))
         except SystemExit:
             raise
         except (OSError, RuntimeError) as exc:         # (the disc, VLC or the decryption library said no: not a bug)

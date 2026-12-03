@@ -405,6 +405,27 @@ def suspect_line(doing, k, n):
     return _(last, k=k) if k >= n else _(of, k=k, n=n)
 
 
+class Pace:
+    """A download's time left, from its rate since it was first seen (WARMUP seconds of it first; a new label is a
+    new download, its rate begun again). clock: time.time, unless a test's."""
+
+    WARMUP = 5
+
+    def __init__(self, clock=None):
+        self.clock = clock or time.time
+        self.label, self.t0, self.done0 = None, 0.0, 0
+
+    def left(self, label, done, total):
+        """Seconds left of total, done so far; None till it can be said."""
+        now = self.clock()
+        if label != self.label or done < self.done0:
+            self.label, self.t0, self.done0 = label, now, done
+        spent = now - self.t0
+        if not total or spent < self.WARMUP or done <= self.done0:
+            return None
+        return max(0.0, total - done) * spent / (done - self.done0)
+
+
 def time_left(seconds):
     """A wait still to go, in words: "under a minute left", "about 3 min left"; "" when not known."""
     if seconds is None:
@@ -930,6 +951,7 @@ class App:
         self.busy = False
         self._readings = {}              # {fingerprint: serve's reading command's answer} (lab_reading)
         self.credits_asked = set()       # films whose credits were asked for this session (fetch_credits)
+        self._pace = Pace()              # (a download's time left: _on_progress)
         self.ripping = False
         self.last_out = None
         self.mkv_scan = None          # MakeMKV reading a confirmed disc in the background (see prescan)
@@ -1090,7 +1112,7 @@ class App:
         self.status = ttk.Label(top, text="", style="BarStatus.TLabel")
         self.status.pack(side="left", fill="x", expand=True)
         self.progress = th.Gauge(sin, th.VELLUM_200, maximum=1000,
-                                 follow=lambda f: self.status_pct.config(text="" if f is None else _("{percent}%", percent=round(100 * f))))
+                                 follow=self._show_pct)
         self.set_facts("", _(self.EMPTY_NOTE), "")
 
         # the details card: what the disc says, and whether that's the answer
@@ -1452,7 +1474,21 @@ class App:
             return
         self.notes_win = NotesWindow(self.root, self)
 
+    def _show_pct(self, f):
+        """Beside the status bar: how far along (f, None while it only moves) and, when known, the time left
+        (show_left)."""
+        left = getattr(self, "_left", "")
+        pct = "" if f is None else _("{percent}%", percent=round(100 * f))
+        self.status_pct.config(text=_("{percent} · {time_left}", percent=pct, time_left=left) if pct and left
+                               else pct or left)
+
+    def show_left(self, seconds):
+        """The time left of what the status bar shows (seconds, None: not known), beside its percentage."""
+        self._left = time_left(seconds)
+        self._show_pct(self.progress.fraction() if self.progress.winfo_manager() else None)
+
     def show_progress(self, on, indeterminate=False):
+        self._left = ""
         if on:
             self.progress.pack(fill="x", pady=(4, 5))
             self.set_status(self.status.cget("text"), getattr(self, "_status_tone", "info"))      # make sure the strip is showing
@@ -1928,7 +1964,8 @@ class App:
         self.set_busy(False)
         self.show_progress(False)
         ui.finished(res, err)
-        self.set_status(_("Disc data updated") if not err else _("Disc data update failed: {err}", err=err), "bad" if err else "good")
+        self.set_outcome(_("Disc data updated") if not err else _("Disc data update failed: {err}", err=err),
+                         th.WAX if err else th.GREEN_DOT)
 
     def _on_progress(self, label, done, total):
         ui = getattr(self, "data_ui", None)
@@ -1941,6 +1978,7 @@ class App:
             if str(self.progress.cget("mode")) != "determinate":
                 self.show_progress(True)
             self.progress.config(value=1000 * done / total)
+            self.show_left(self._pace.left(label, done, total))
             self.set_status(_("Downloading {label}: {done} of {total} MB", label=label, done=done // 2**20, total=total // 2**20))
 
     def data_info(self):
@@ -2230,7 +2268,7 @@ class App:
         m.delete(0, "end")
         if self.pic_path:
             m.add_command(label=_("Copy picture"), command=lambda: copy_image(self.pic_path) or
-                          self.set_status(_("Couldn't copy the picture here: use Save picture…"), "bad"))
+                          self.set_outcome(_("Couldn't copy the picture here: use Save picture…"), th.WAX))
             m.add_command(label=_("Save picture…"), command=self.save_picture)
         if (self.rep or {}).get("disc_images"):
             m.add_separator()
@@ -2351,8 +2389,8 @@ class App:
         # (a drive isn't asked here, on the Tk thread: a stuck one would freeze the window. No disc
         # in it: the scan says so)
         if drive not in self._drives and (not drive or not os.path.isdir(drive)):
-            messagebox.showwarning(APP, _("No disc found at {drive}.\n\nInsert a disc, or pick another drive or a "
-                                        "folder from the Source menu (top right).", drive=self.source_name()))
+            self.set_status(_("No disc found at {drive}: insert a disc, or pick another drive or a folder from "
+                              "Source", drive=self.source_name()), "warn")
             return
         self.remember()
         # the lab still reading this drive: it steps aside (one thing at a time on a drive); the
@@ -2369,6 +2407,7 @@ class App:
         self.set_busy(True)
         self.show_progress(True, indeterminate=True)
         self.story_reset()
+        self._credits_part = None
         if self.notes_win is None or not self.notes_win.top.winfo_exists():
             self._notes.clear()      # case notes closed: opening them later shows just this scan
         di.logger.info("%s %s ----", SCAN_DIVIDER, drive)
@@ -2381,11 +2420,31 @@ class App:
         progress = self._crawl_progress()
 
         def told(event, **data):
-            if event == "progress":
+            if event == "progress" and data.get("stage") == "credits":
+                self.post(self._credits_progress, data.get("part"), data.get("k", 0), data.get("n", 0),
+                          data.get("seconds_left"))
+            elif event == "progress":
                 progress(data.get("stage"), data.get("k", 0), data.get("n", 0))
             elif event == "notice":
                 self._scan_notice(data.get("what"))
         return told
+
+    CREDITS_PARTS = {"card": N_("Reviewing the security footage: the rating card"),
+                     "end": N_("Reviewing the security footage: the end credits"),
+                     "opening": N_("Reviewing the security footage: the opening credits")}
+
+    def _credits_progress(self, part, k, n, seconds_left):
+        """The credits step's part (credits.Scan's progress: the rating card, the end credits, the opening), title k
+        of the n read, on the status line once each; the opening's time left beside the bar as it goes."""
+        if part not in self.CREDITS_PARTS:    # ("done": the credits read, no time left told for the rest)
+            self.show_left(None)
+            return
+        if (part, k) != getattr(self, "_credits_part", None):
+            self._credits_part = (part, k)
+            line = _(self.CREDITS_PARTS[part])
+            self.tell(_("{status} (title {number} of {total})…", status=line, number=k, total=n) if n > 1 else
+                      _("{status}…", status=line))
+        self.show_left(seconds_left if part == "opening" else None)
 
     def _scan_notice(self, what):
         """A scan's word for the user (scan.Scan's notice), in the app's: posted, the scan runs off the Tk thread."""
@@ -2451,12 +2510,12 @@ class App:
             di.logger.info(i18n.log("the disc was removed: scan aborted"))
             self.clear_case(_(self.EMPTY_TITLE), _(self.EMPTY_NOTE))
             self.set_case("none")
-            self.set_status(_("The disc was removed: scan aborted"), "warn")
+            self.set_outcome(_("The disc was removed: scan aborted"), th.WAX)
             return
         if err:
             self.clear_case(_("Couldn't read this disc"), err)
             self.set_case("none")
-            self.set_status(_("Scan failed: details in the case notes"), "bad")
+            self.set_outcome(_("Scan failed: details in the case notes"), th.WAX)
             return
         old = self.rep or self._before   # (a scan clears the desk first: the case before it)
         self._before = None
@@ -2996,6 +3055,7 @@ class App:
         self.mkv_scan = job
         self.show_drive()
         self.set_background(_("The lab is examining the disc…"))
+        self.root.after(self.LAB_TICK_MS, self._lab_tick, job, time.time())   # (then how long it's been at it)
         self._build_rip_menu()           # (Open MakeMKV waits while the lab has the drive)
         di.logger.info(i18n.log("MakeMKV reads {disc} in the background (saved for rips and TheDiscDB packets)", disc=rep["content_hash"][:8]))
         self.run_bg(self._prescan_worker, exe, self.source.get(), job)
@@ -3060,6 +3120,19 @@ class App:
             job["done"].set()
             self.post(self._prescan_over, job)
 
+    LAB_TICK_MS = 1000
+
+    def _lab_tick(self, job, began):
+        """How long the lab has been examining the disc, on its light while it's this case's (each second, till
+        its reading's over). MakeMKV's own progress can't say how far it's got: its whole-job share stops at a
+        fifth to a quarter, its steps' shares start again each step (seen 2026-12-03 on a Blu-ray and a DVD)."""
+        if self.mkv_scan is not job or job["stopped"] or job["done"].is_set():
+            return
+        spent = int(time.time() - began)
+        self.set_background(_("The lab is examining the disc… {elapsed}",
+                              elapsed="%d:%02d" % (spent // 60, spent % 60)))
+        self.root.after(self.LAB_TICK_MS, self._lab_tick, job, began)
+
     def _prescan_over(self, job):
         if self.mkv_scan is job:
             self.mkv_scan = None
@@ -3090,7 +3163,7 @@ class App:
             time.sleep(self.DRIVE_SETTLE)
         elif not job["done"].is_set():
             di.logger.info(i18n.log("waiting for MakeMKV's background reading to finish with the drive"))
-            self.post(self.tell, _("Waiting for the lab to finish with the disc…"))
+            self.post(self.tell, _("Waiting for the lab to finish examining the disc…"))
             job["done"].wait()
 
     def stop_prescan(self, why=None):
@@ -3162,7 +3235,10 @@ class App:
                 if fraction == 0:
                     self.post(self.set_status, _("Bagging the evidence, {number} of {total}: {file}", number=k,
                                                  total=n, file=ev.get("file")))
-                self.post(self.progress.configure, {"value": int(1000 * (k - 1 + fraction) / max(1, n))})
+                done = ev.get("done")         # (by length: a film counts for more than a trailer; else by count)
+                self.post(self.progress.configure, {"value": int(1000 * (done if done is not None else
+                                                                         (k - 1 + fraction) / max(1, n)))})
+                self.post(self.show_left, ev.get("seconds_left"))
             elif kind == "notice" and ev.get("what") == "sting":
                 self.post(self.set_status, _("Setting up a sting…"))
             elif kind == "notice" and ev.get("what") == "renumbered":
@@ -4893,6 +4969,7 @@ class DataProgress:
                             maximum=1000, length=360)
         self.bar.pack(fill="x")
         self._spinning = False
+        self.pace = Pace()
 
     def progress(self, label, done, total):
         if self._spinning:
@@ -4901,7 +4978,9 @@ class DataProgress:
             self._spinning = False
         if total:
             self.bar.config(value=1000 * done / total)
-            self.text.config(text=_("Downloading {label}: {done} of {total} MB", label=label, done=done // 2**20, total=max(1, total // 2**20)))
+            line = _("Downloading {label}: {done} of {total} MB", label=label, done=done // 2**20, total=max(1, total // 2**20))
+            left = time_left(self.pace.left(label, done, total))
+            self.text.config(text=_("{status} ({time_left})", status=line, time_left=left) if left else line)
         else:
             self.text.config(text=_("Downloading {label}: {done} MB", label=label, done=done // 2**20))
 
