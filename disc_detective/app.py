@@ -4064,7 +4064,7 @@ class TitlesDialog:
         # session's pictures: gone when the app closes, unless kept as test data)
         pics = (((self.rep or {}).get("menu_found") or {}).get("pictures")) or {}
         # (and a Blu-ray's menu files' buttons, as read: scan.button_pictures)
-        pics = dict((self.rep or {}).get("menu_pictures") or {}, **pics)
+        pics = {**((self.rep or {}).get("menu_pictures") or {}), **pics}     # (a DVD's keyed by number)
         self.pictures = {menu_title_id(t): v for t, v in pics.items() if os.path.isfile(v.get("image") or "")}
         detected = (self.rep or {}).get("detected") or {}
         for t in self.rows:
