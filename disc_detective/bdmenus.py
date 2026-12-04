@@ -87,6 +87,106 @@ def menu_style(root):
     return {"menu": menu, "framework": framework}
 
 
+CONTENT_EXTS = (".prop", ".properties", ".xml", ".txt", ".json", ".csv", ".ini", ".cfg", ".bin")
+
+
+def content_files(root):
+    """The files under BDMV/JAR that may hold a menu's content -- its text, layout, what each button plays -- as
+    the menu's code reads them, not inside its .jar: Warner's menu_base.prop, Spider-Man's streams.xml, Sony's
+    bluray-project.bin. Their paths under JAR ("04518/menu_base.prop"), sorted; [] for none."""
+    jar = os.path.join(root, "BDMV", "JAR")
+    out = []
+    for at, dirs, files in os.walk(jar):
+        dirs.sort()
+        for f in sorted(files):
+            if f.lower().endswith(CONTENT_EXTS):
+                out.append(os.path.relpath(os.path.join(at, f), jar).replace(os.sep, "/"))
+    return out
+
+
+def files_read(root, label=None):
+    """What this program's readers get from a disc's menu files, nothing read off pictures (quick): (how many
+    titles they name, which reader named them), or (0, None) when none can -- a layout of files not read yet."""
+    tries = (("Sony's menu project", lambda: menu_project(root)),
+             ("Warner's menu files (TV)", lambda: _tv_titles(root, label)),
+             ("Warner's menu files", lambda: wb_film(root)[0]),
+             ("a menu template", lambda: template_film(root)[0]),
+             ("a menu template's notes", lambda: streams_film(root)[0]))
+    for name, read in tries:
+        try:
+            found = read() or []
+        except (OSError, ValueError, struct.error, IndexError):
+            found = []
+        if found:
+            return len(found), name
+    return 0, None
+
+
+def _tv_titles(root, label):
+    menu = wb_menu(root, label) if label else None
+    return (menu["episodes"] + menu["extras"]) if menu else []
+
+
+PLAYLIST_WORDS = ("playlist", "stream", "ids=", "playec", "mpls", "videostream")   # (a line that's about playlists)
+_NUMBER_RE = re.compile(r"(?<![\d.])(\d{1,5})(?![\d.])")
+
+
+def playlist_mentions(root, files=None):
+    """Which plain-text menu files (content_files, not .bin) name this disc's playlists, and how many each names:
+    [(path under JAR, {playlist numbers})], most first. A number counts as one where it's a playlist on the disc
+    and either written as a playlist's file is ("00201") or on a line about playlists ("playlistIds=100",
+    "playEC,ec,201", "videoStream=200,...") -- not every number that happens to match one."""
+    try:
+        have = {int(f[:5]) for f in os.listdir(os.path.join(root, "BDMV", "PLAYLIST"))
+                if f.lower().endswith(".mpls") and f[:5].isdigit()}
+    except OSError:
+        return []
+    out = []
+    for rel in files if files is not None else content_files(root):
+        if rel.lower().endswith(".bin"):
+            continue
+        try:
+            with open(os.path.join(root, "BDMV", "JAR", *rel.split("/")), encoding="latin1") as fh:
+                text = fh.read(4 << 20)
+        except OSError:
+            continue
+        named = set()
+        for line in text.splitlines():
+            about = any(w in line.lower() for w in PLAYLIST_WORDS)
+            for m in _NUMBER_RE.finditer(line):
+                n = int(m.group(1))
+                if n in have and (len(m.group(1)) == 5 or about):
+                    named.add(n)
+        if named:
+            out.append((rel, named))
+    return sorted(out, key=lambda x: (-len(x[1]), x[0]))
+
+
+def files_lines(root, label=None):
+    """The log's two lines on a Blu-ray's menu files, or [] when it has none: that it has some (the framework
+    when known, how many files) and which of them name its playlists (playlist_mentions: the file to study for a
+    layout not read yet); and what came of them -- the titles read, or none: a disc whose menus are in its files
+    in a layout not read yet, worth adding."""
+    files = content_files(root)
+    framework = _framework(root)
+    if not files and not framework:
+        return []
+    named = playlist_mentions(root, files)
+    every = set().union(*(n for _, n in named)) if named else set()
+    head = "possible menu content in its files: %s%d under BDMV/JAR" % (
+        framework + "'s framework, " if framework and framework != "menu template" else "", len(files))
+    if named:
+        lines = [head + "; %d of its playlists named in %s" % (len(every), ", ".join(
+            "%s (%d)" % (rel, len(n)) for rel, n in named[:4]) + (", ..." if len(named) > 4 else ""))]
+    else:
+        lines = [head + "; none names its playlists"]
+    n, reader = files_read(root, label)
+    lines.append("%d titles read from them (%s)" % (n, reader) if n else
+                 "no titles could be read from them: a layout not read yet" if named else
+                 "no titles in them to read: its menu's content likely inside its code")
+    return lines
+
+
 def crawlable(style):
     """Whether a crawl can work a disc of this style (menu_style): HDMV's. A Java menu no reader of ours
     knows is left alone: Arrow's sat on its first play for four minutes, to nothing."""
@@ -193,16 +293,71 @@ def _sheet_reader(folder, read):
     return words, picture
 
 
+def _own_image(o):
+    """A Warner menu button's image, as it looks selected, where it has one ("images=nor,sel,sel"; HP6's "image=")."""
+    names = (o.get("images") or o.get("image") or "").split(",")
+    return names[1] if len(names) > 1 else names[0]
+
+
+_PLAY_EC = re.compile(r"ecController\.playEC,(\w+),(\d+)$")     # (Enter plays a clip: its state, its playlist)
+
+
+def _wb_pressed(props, own, words, leave=lambda name: False):
+    """The buttons of Warner's newer form whose Enter plays a clip ("onEnterPressed=ecController.playEC,ec,201":
+    HP7 part 1's featurettes, Arrow's extras), each playlist once: [{"object", "playlist" ("00201.mpls"), "read":
+    its art's words, "under": the words of the button opening its page, "button": its image's name}]. own(state):
+    whether a clip of that state counts (a box set's discs share one menu: each its own); leave(object): not
+    listed."""
+    opens = {}                      # (the page each button opens: "menuController.activateMenu,focus_Menu")
+    for o in props.values():
+        m = re.match(r"menuController\.activateMenu,(\w+)$", o.get("onEnterPressed") or "")
+        if m:
+            opens[m.group(1)] = o
+    pages = {}                      # (each object's page: the nearest that lists it among its children)
+    for page, o in props.items():
+        pending, seen = [x for x in (o.get("children") or "").split(",") if x], set()
+        while pending:
+            child = pending.pop()
+            if child not in seen:
+                seen.add(child)
+                pages.setdefault(child, page)
+                pending.extend(x for x in (props.get(child, {}).get("children") or "").split(",") if x)
+
+    def opener(name):
+        at, hops = pages.get(name), 0
+        while at and hops < 8:
+            if at in opens:
+                return opens[at]
+            at, hops = pages.get(at), hops + 1
+        return None
+    out, listed = [], set()
+    for name, o in props.items():
+        m = _PLAY_EC.match(o.get("onEnterPressed") or "")
+        if not m or not own(m.group(1)) or leave(name) or int(m.group(2)) in listed:
+            continue
+        listed.add(int(m.group(2)))
+        by = opener(name)
+        out.append({"object": name, "playlist": "%05d.mpls" % int(m.group(2)), "read": words(_own_image(o)),
+                    "under": words(_own_image(by)) if by else "", "button": _own_image(o) or None})
+    return out
+
+
 WB_TICKS = 1e9          # a Warner menu file's running times, in these a second ("206000000000": 206 s)
 
 
 def wb_film(root, read=None):
-    """A film disc's titles as Warner's BD-J framework's plain text files have them (Harry Potter and the
-    Half-Blood Prince's): (entries, texts), the shape of menu_project() and menu_texts(), for project_labels.
-    The film is states.prop's main movie ("main_movie.streamIds=100": FPL_MainFeature); each special feature a
-    button that plays a clip ("millennium.videoStream=200,206000000000", its helper a SpecialFeatureClipButton),
-    named "SF_The_Millennium_Bridge" from its name there; texts: its button's art as read (a picture to its words)
-    reads it ("The Millennium Bridge"; none without read). ([], {}) for another kind of disc."""
+    """A film disc's titles as Warner's BD-J framework's plain text files have them: (entries, texts), the shape of
+    menu_project() and menu_texts(), for project_labels. The film is states.prop's main movie ("main_movie.
+    streamIds=100", Half-Blood Prince's; "playlistIds=100", Deathly Hallows part 1's: FPL_MainFeature). Each special
+    feature a button that plays a clip, in either of the framework's forms, as the file has it:
+    - its helper a SpecialFeatureClipButton, "millennium.videoStream=200,206000000000" (Half-Blood Prince's), named
+      "SF_The_Millennium_Bridge" from its name there;
+    - its Enter playing it, "button_lastdays.onEnterPressed=ecController.playEC,ec,201" (Deathly Hallows part 1's,
+      as Arrow's extras), named from its object ("SF_Lastdays"), with the words of the button opening its page
+      (under: "FOCUS POINTS").
+    texts: its button's art as read (a picture to its words) reads it ("The Millennium Bridge"; none without
+    read). ([], {}) for another kind of disc."""
+    from . import menus
     folder, shared = _wb_folders(root)
     if not folder:
         return [], {}
@@ -214,9 +369,13 @@ def wb_film(root, read=None):
     words = _sheet_reader(folder, read)[0]
     entries, texts, seen = [], {}, set()
     main = states.get("main_movie") or {}
-    m = re.match(r"(\d+)", main.get("streamIds") or "")
+    # (the film's playlists under whichever "...Ids" its file uses: Half-Blood Prince's streamIds, Deathly Hallows
+    # part 1's playlistIds; the main movie's own, never another state's -- warnings and the menu's loop have theirs)
+    ids = next((v for k, v in main.items() if k.endswith("Ids") and re.match(r"\d", v or "")), "")
+    m = re.match(r"(\d+)", ids)
     if m:
-        secs = float(main.get("duration") or 0) / WB_TICKS
+        # (no running time given -- Deathly Hallows part 1's has none -- none to doubt it by, not 0 s)
+        secs = float(main["duration"]) / WB_TICKS if (main.get("duration") or "").isdigit() else None
         entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % int(m.group(1)), "fps": None, "seconds": secs})
         seen.add(entries[-1]["playlist"])
     for o in props.values():
@@ -230,10 +389,20 @@ def wb_film(root, read=None):
         # ("DirectorDavidYatesReturns" -> SF_Director_David_Yates_Returns: nice() makes it words)
         parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", o.get("name") or "")
         entries.append({"name": "SF_" + "_".join(parts), "playlist": pl, "fps": None, "seconds": int(v.group(2)) / WB_TICKS})
-        images = (o.get("image") or "").split(",")
-        said = re.sub(r"\s+", " ", words(images[1] if len(images) > 1 else images[0])).strip()
+        said = menus.nice_name(re.sub(r"\s+", " ", words(_own_image(o))).strip())
         if said:
             texts[pl] = said
+    for b in _wb_pressed(props, lambda state: True, words):
+        if b["playlist"] in seen:
+            continue
+        seen.add(b["playlist"])
+        parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", re.sub(r"^button_?", "", b["object"], flags=re.I))
+        under = re.sub(r"\s+", " ", b["under"]).strip()
+        entries.append({"name": "SF_" + "_".join(p.capitalize() for p in parts), "playlist": b["playlist"], "fps": None,
+                        "seconds": None, **({"under": under} if under else {})})
+        said = menus.nice_name(re.sub(r"\s+", " ", b["read"]).strip())     # (as any menu's: "THE RETURN OF
+        if said:                                                            #  GRIPHOOK", The Return of Griphook)
+            texts[b["playlist"]] = said
     return (entries if len(entries) > 1 else []), texts
 
 
@@ -353,6 +522,60 @@ def template_film(root):
     return (entries if len(entries) > 1 else []), texts
 
 
+_STREAM_NAMED_RE = re.compile(r"<(\w+)>\s*(\d{5})\s*</\1>[ \t]*<!--(.*?)-->")
+
+
+def _streams_files(root):
+    """Each streams.xml under BDMV/JAR, its text with what's commented out left out but the authors' notes on a
+    line's end kept ("<DS_1>00008</DS_1><!-- Lock Hair -->"): [(its path under JAR, text)]."""
+    jar = os.path.join(root, "BDMV", "JAR")
+    out = []
+    for rel in content_files(root):
+        if rel.rsplit("/", 1)[-1].lower() != "streams.xml":
+            continue
+        try:
+            with open(os.path.join(jar, rel), "rb") as fh:
+                text = fh.read().decode("utf-8", "disc_detective_cp1252").lstrip("﻿")
+        except OSError:
+            continue
+        # (a comment holding a tag is something switched off -- "<!-- <start>00100</start> -->" -- not a note)
+        out.append((rel, re.sub(r"<!--(?:(?!-->).)*<(?:(?!-->).)*-->", "", text, flags=re.S)))
+    return out
+
+
+def streams_film(root):
+    """A film disc's titles as a menu template's streams.xml alone has them (Enchanted's Blu-ray: no template.xml
+    or dictionary.txt to give its buttons' words): (entries, texts), the shape of menu_project() and menu_texts(),
+    for project_labels. <feature> is the film; each video under <added-value> its playlist and, beside it, its
+    authors' note of what it is ("<DS_1>00008</DS_1><!-- Lock Hair -->"): not its button's words, but what the
+    disc's makers call it, its name here. A note "Play All" makes it the menus' Play All. Only videos with a note;
+    no running time (seconds None). ([], {}) for another kind of disc, or one whose notes say nothing."""
+    from . import menus
+    entries, texts, seen = [], {}, set()
+    feature = None
+    for _rel, text in _streams_files(root):
+        added = re.search(r"<added-value>(.*?)</added-value>", text, re.S)
+        named = _STREAM_NAMED_RE.findall(added.group(1)) if added else []
+        if not named:
+            continue
+        m = re.search(r"<feature>\s*(\d{5})\s*</feature>", text)
+        if m and not feature:
+            feature = "%05d.mpls" % int(m.group(1))
+        for code, num, note in named:
+            pl = "%05d.mpls" % int(num)
+            said = menus.nice_name(" ".join(note.split()))
+            if pl in seen or not said or pl == feature:
+                continue
+            seen.add(pl)
+            play_all = re.fullmatch(r"play\s*all", said, re.I)
+            entries.append({"name": ("SF_Play_All_" if play_all else "SF_") + code, "playlist": pl, "fps": None,
+                            "seconds": None, "named": said})
+            texts[pl] = said
+    if feature:
+        entries.insert(0, {"name": "FPL_MainFeature", "playlist": feature, "fps": None, "seconds": None})
+    return (entries if len(entries) > 1 and len(texts) else []), texts
+
+
 def wb_menu(root, label, read=None):
     """What Warner's BD-J framework's plain text files say of this disc (its menu covers the whole set):
     {"season", "disc", "episodes": [{"number", "playlist", "read"}], "extras": [{"playlist", "read", "under",
@@ -370,11 +593,7 @@ def wb_menu(root, label, read=None):
     except OSError:
         return None
     words, picture = _sheet_reader(folder, read)
-
-    def own_image(o):
-        """A button's image, as it looks selected, where it has one."""
-        names = (o.get("images") or "").split(",")
-        return names[1] if len(names) > 1 else names[0]
+    own_image = _own_image
     image_words = lambda o: words(own_image(o))
     episodes = []
     for name, o in props.items():
@@ -387,46 +606,17 @@ def wb_menu(root, label, read=None):
     if not episodes:
         return None
     own = {n for n, o in states.items() if o.get("discName") == label}
-    pressed = lambda o: re.match(r"ecController\.playEC,(\w+),(\d+)$", o.get("onEnterPressed") or "")
+    pressed = lambda o: _PLAY_EC.match(o.get("onEnterPressed") or "")
     scissors = {}
     for name, o in props.items():
         m, e = pressed(o), re.match(r"episode(\d+)scis$", name)
         if m and e and m.group(1) in own:
             scissors[int(m.group(2))] = int(e.group(1))
-    # the button that opens each page, for what it says of what's on it
-    opens = {}
-    for o in props.values():
-        m = re.match(r"menuController\.activateMenu,(\w+)$", o.get("onEnterPressed") or "")
-        if m:
-            opens[m.group(1)] = o
-    pages = {}
-    for page, o in props.items():
-        pending = [x for x in (o.get("children") or "").split(",") if x]
-        seen = set()
-        while pending:
-            child = pending.pop()
-            if child not in seen:
-                seen.add(child)
-                pages.setdefault(child, page)
-                pending.extend(x for x in (props.get(child, {}).get("children") or "").split(",") if x)
-    extras, listed = [], set()
-
-    def opener(name):
-        """The button that opens the nearest page holding this object, or None."""
-        at, hops = pages.get(name), 0
-        while at and hops < 8:
-            if at in opens:
-                return opens[at]
-            at, hops = pages.get(at), hops + 1
-        return None
-    for name, o in props.items():
-        m = pressed(o)
-        if not m or m.group(1) not in own or re.match(r"episode\d+scis$", name) or int(m.group(2)) in listed:
-            continue
-        listed.add(int(m.group(2)))
-        by = opener(name)
-        extras.append({"playlist": "%05d.mpls" % int(m.group(2)), "read": image_words(o), "under": image_words(by) if by else "",
-                       "of_episode": scissors.get(int(m.group(2))), "button": own_image(o) or None})
+    extras = [{"playlist": b["playlist"], "read": b["read"], "under": b["under"],
+               "of_episode": scissors.get(int(b["playlist"][:5])), "button": b["button"]}
+              for b in _wb_pressed(props, lambda state: state in own, words,
+                                   leave=lambda name: re.match(r"episode\d+scis$", name))]
+    listed = {int(e["playlist"][:5]) for e in extras}
     for pid, number in scissors.items():
         if pid not in listed:
             extras.append({"playlist": "%05d.mpls" % pid, "read": "", "under": "", "of_episode": number, "button": None})
@@ -693,7 +883,8 @@ def project_labels(titles, entries, film=None, known_film=None, texts=None):
         name, word = nice(e["name"]), "the menus' project names it \"%s\"" % e["name"]
         exact = bool((texts or {}).get(e["playlist"])) and not off    # (its button's words, its playlist: known)
         if exact:
-            name, word = texts[e["playlist"]], "its menu button reads \"%s\"" % texts[e["playlist"]]
+            name, word = texts[e["playlist"]], ("its menu files call it \"%s\"" if e.get("named") else
+                                                "its menu button reads \"%s\"") % texts[e["playlist"]]
         if off:
             word += " (%s s in the project, %s s on the disc: worth a look)" % (_secs(e["seconds"]), _secs(t.get("duration")))
         if e["name"].startswith("TMPL") or re.search(r"\bmenu\b|\bplay all\b|\bbackground|\bbckgrnd", name, re.I):
@@ -812,6 +1003,11 @@ def watch_vlc(folder, source, title):
     return True
 
 
+# A Blu-ray's main video is stream 0x1011, by the format's rules; ffplay's own pick can be the picture-in-picture one
+# (0x1B00): WALL-E's BURN-E clip carries its storyboards there, and its preview showed only them (2026-12-03).
+MAIN_VIDEO = "i:0x1011"
+
+
 def watch_playlist(source, playlist, ffplay, title=None, video=None):
     """Plays one playlist of a Blu-ray (a drive or a folder) in ffplay's window of its own, to see
     what it is: by its number ("00745.mpls": 745), its menus left alone, its subtitles off (the
@@ -830,7 +1026,7 @@ def watch_playlist(source, playlist, ffplay, title=None, video=None):
     flags = 0x08000000 if os.name == "nt" else 0           # (CREATE_NO_WINDOW: its picture, no console)
     size = watch_size(video)
     menus._watching = subprocess.Popen(
-        [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or playlist, "-sn"]
+        [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or playlist, "-sn", "-vst", MAIN_VIDEO]
         + (["-x", str(size[0]), "-y", str(size[1])] if size else [])
         + ["-playlist", str(num), "-i", "bluray:" + root], env=env, creationflags=flags, close_fds=True,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1006,7 +1202,7 @@ def watch_clip(source, clip, ffplay, title=None, video=None, on_fail=None):
     except OSError:
         return "file"
     size = watch_size(video)
-    head = [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or clip, "-sn"] + \
+    head = [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or clip, "-sn", "-vst", MAIN_VIDEO] + \
         (["-x", str(size[0]), "-y", str(size[1])] if size else [])
     flags = 0x08000000 if os.name == "nt" else 0
     if not locked:

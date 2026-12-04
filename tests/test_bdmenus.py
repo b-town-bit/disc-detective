@@ -227,6 +227,9 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
     cmd = ran[0].cmd
     assert cmd[0] == ffplay and cmd[cmd.index("-playlist") + 1] == "745" and cmd[-1] == "bluray:E:"
     assert "-sn" in cmd and "-x" not in cmd                       # (subtitles off; no picture known: its size)
+    # (the main video, 0x1011, never ffplay's own pick: WALL-E's BURN-E clip shows its storyboards' picture-in-
+    # picture stream, 0x1B00, otherwise)
+    assert cmd[cmd.index("-vst") + 1] == "i:0x1011"
     assert ran[0].env["PATH"].startswith(r"C:\Program Files (x86)\MakeMKV")
     # an SD title (480 lines) at least 720 tall, its own shape; an HD one its own size
     assert bdmenus.watch_playlist("E:\\", "00746.mpls", ffplay, video={"height": 480, "aspect": "4:3"})
@@ -440,6 +443,7 @@ def test_watch_clip_plays_a_decrypted_folders_clip_as_it_is_and_says_what_it_lac
     assert bdmenus.watch_clip(root, "00099.m2ts", "ffplay.exe") == "file"
     assert bdmenus.watch_clip(root, "00016.m2ts", "ffplay.exe", title="S02E02") == "playing"
     assert started[-1][-2:] == ["-i", bdmenus.clip_path(root, "00016.m2ts")] and "S02E02" in started[-1]
+    assert started[-1][started[-1].index("-vst") + 1] == "i:0x1011"          # (the main video, not a picture-in-picture)
     (tmp_path / "BDMV" / "STREAM" / "00016.m2ts").write_bytes(unit(0xC0, 1))
     monkeypatch.setattr(bdmenus, "mmbd_library", lambda: None)
     assert bdmenus.watch_clip(root, "00016.m2ts", "ffplay.exe") == "library"
@@ -531,3 +535,92 @@ def test_makemkvs_library_found_on_each_system(monkeypatch, tmp_path):
     assert bdmenus.mmbd_library("darwin") == str(app / "lib" / "libmmbd.dylib")
     monkeypatch.setattr(bdmenus, "mmbd_library", lambda: "found")
     assert bdhdmv.aacs_library() == "found"                         # (the unlock asks the same lookup)
+
+
+def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_path, monkeypatch):
+    """Deathly Hallows part 1's: the film under states.prop's playlistIds, each featurette a button whose Enter
+    plays its clip (playEC, as Arrow's extras), named from its object and kept with the words of the button that
+    opens its page (under). A button that opens a page, or starts a title, plays nothing listed."""
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "04518").mkdir(parents=True)
+    (jar / "15631").mkdir()
+    (jar / "04518" / "images.txt").write_text("sf_focus_sel_png,sheet.png,0,0,10,10\n")
+    (jar / "04518" / "menu_base.prop").write_text(
+        "sf_Menu.children=button_MMM,button_focusPt\n"
+        "button_MMM.onEnterPressed=featureController.jumpTitle,23\n"
+        "button_focusPt.images=sf_focus_nor_png,sf_focus_sel_png,sf_focus_sel_png\n"
+        "button_focusPt.onEnterPressed=menuController.activateMenu,focus_Menu\n"
+        "focus_Menu.children=focus_carousel\n"
+        "focus_carousel.children=button_playall,button_lastdays\n"
+        "button_playall.onEnterPressed=ecController.playEC,ec,207\n"
+        "button_lastdays.images=sf_focus_lastdays_nor_png,sf_focus_lastdays_sel_png,sf_focus_lastdays_sel_png\n"
+        "button_lastdays.onEnterPressed=ecController.playEC,ec,201\n"
+        "button_again.onEnterPressed=ecController.playEC,ec,201\n")
+    (jar / "15631" / "states.prop").write_text("main_movie.playlistIds=100\n")
+    entries, texts = bdmenus.wb_film(str(tmp_path))
+    assert [(e["name"], e["playlist"], e["seconds"]) for e in entries] == [
+        ("FPL_MainFeature", "00100.mpls", None), ("SF_Playall", "00207.mpls", None), ("SF_Lastdays", "00201.mpls", None)]
+    titles = [{"id": "00100.mpls", "role": "feature", "duration": 8765}]
+    assert bdmenus.project_labels(titles, entries)["00100.mpls"]["type"] == "MainMovie"    # (no time: none doubted)
+    assert texts == {} and not any("under" in e for e in entries)     # (nothing to read the art with)
+    said = {"sf_focus_sel_png": "FOCUS POINTS", "sf_focus_lastdays_sel_png": "THE LAST DAYS OF PRIVET DRIVE"}
+    monkeypatch.setattr(bdmenus, "_sheet_reader", lambda folder, read: (lambda name: said.get(name, ""), lambda name: None))
+    entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
+    assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
+    assert [e.get("under") for e in entries] == [None, "FOCUS POINTS", "FOCUS POINTS"]
+
+
+def test_a_discs_menu_files_are_logged_with_the_playlists_they_name(tmp_path):
+    """Files under BDMV/JAR that may hold a menu's content, surveyed for the disc's playlists: which name how many
+    (a number as a playlist's file is written, or on a line about playlists; not any number) -- the file to study
+    for a layout not read yet -- then the titles read, or why none: a layout not read yet, or nothing in them."""
+    (tmp_path / "BDMV" / "PLAYLIST").mkdir(parents=True)
+    for n in (100, 201, 202, 900):
+        (tmp_path / "BDMV" / "PLAYLIST" / ("%05d.mpls" % n)).write_bytes(b"MPLS")
+    jar = tmp_path / "BDMV" / "JAR" / "00000"
+    jar.mkdir(parents=True)
+    (jar / "a.bin").write_bytes(b"00201")
+    (jar / "fonts.txt").write_text("glyph 100 201 width 202\n")          # (numbers, nothing about playlists)
+    lines = bdmenus.files_lines(str(tmp_path))
+    assert lines == ["possible menu content in its files: 2 under BDMV/JAR; none names its playlists",
+                     "no titles in them to read: its menu's content likely inside its code"]
+    (jar / "streams.xml").write_text("<added-value><B_0>00201</B_0><!-- Bloopers --><X>00333</X></added-value>\n"
+                                     "<feature-playlist>100</feature-playlist>\n")
+    lines = bdmenus.files_lines(str(tmp_path))
+    assert lines == ["possible menu content in its files: 3 under BDMV/JAR; 2 of its playlists named in 00000/streams.xml (2)",
+                     "no titles could be read from them: a layout not read yet"]
+    (jar / "menu_base.prop").write_text("button_x.onEnterPressed=ecController.playEC,ec,202\n")
+    (tmp_path / "BDMV" / "JAR" / "15631").mkdir()
+    (tmp_path / "BDMV" / "JAR" / "15631" / "states.prop").write_text("main_movie.playlistIds=100\n")
+    lines = bdmenus.files_lines(str(tmp_path))
+    assert "Warner's framework" in lines[0] and "menu_base.prop (1)" in lines[0]
+    assert lines[1] == "2 titles read from them (Warner's menu files)"
+    assert bdmenus.files_lines(str(tmp_path / "none")) == []
+
+
+def test_a_templates_streams_file_alone_names_its_titles_by_its_authors_notes(tmp_path):
+    """A menu template's streams.xml without its other files (Enchanted's): each video under <added-value> named by
+    the note beside it -- what the disc's makers call it, not a button's words -- a note "Play All" the menus' Play
+    All; switched-off lines and videos without a note left out; the film its <feature>."""
+    jar = tmp_path / "BDMV" / "JAR" / "00000" / "menus"
+    jar.mkdir(parents=True)
+    (jar / "streams.xml").write_text(
+        "<!-- header -->\n<?xml version=\"1.0\"?>\n<streams><playlist>\n"
+        "<!--\n<start>00100</start>\n-->\n<feature>00001</feature>\n<added-value>\n"
+        "<F_0>00005</F_0><!-- Happy Working Song -->\n<B_0>00002</B_0><!-- BLOOPERS -->\n"
+        "<DS_0>00014</DS_0><!-- Play ALL-->\n<X_0>00030</X_0>\n<!-- <Y_0>00031</Y_0><!-- Gone --> -->\n"
+        "</added-value></playlist></streams>\n")
+    entries, texts = bdmenus.streams_film(str(tmp_path))
+    assert [(e["name"], e["playlist"]) for e in entries] == [
+        ("FPL_MainFeature", "00001.mpls"), ("SF_F_0", "00005.mpls"), ("SF_B_0", "00002.mpls"), ("SF_Play_All_DS_0", "00014.mpls")]
+    assert texts == {"00005.mpls": "Happy Working Song", "00002.mpls": "Bloopers", "00014.mpls": "Play ALL"}
+    titles = [{"id": "00001.mpls", "duration": 7000}, {"id": "00005.mpls", "duration": 200},
+              {"id": "00002.mpls", "duration": 300}, {"id": "00014.mpls", "duration": 900}]
+    labels = bdmenus.project_labels(titles, entries, "Enchanted", None, texts)
+    from disc_detective.core import Type
+    assert labels["00001.mpls"]["type"] == Type.MAIN_MOVIE
+    assert labels["00005.mpls"]["title"] == "Happy Working Song" and "menu files call it" in labels["00005.mpls"]["note"]
+    assert "00014.mpls" not in labels and bdmenus.project_play_alls(titles, entries) == ["00014.mpls"]
+    # (notes about nothing: not this reader's disc)
+    (jar / "streams.xml").write_text("<streams><feature>00001</feature><added-value><F_0>00005</F_0></added-value></streams>")
+    assert bdmenus.streams_film(str(tmp_path)) == ([], {})

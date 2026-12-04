@@ -611,6 +611,8 @@ class Scan:
                     t for t, _x, _x in (menus.rapid_lines(image) or [])))
             if not entries:               # (a menu template in plain text files: Spider-Man's)
                 entries, texts = bdmenus.template_film(drive)
+            if not entries:               # (a template's streams.xml alone, its authors' notes: Enchanted's)
+                entries, texts = bdmenus.streams_film(drive)
             if not entries:
                 return
             film = naming_film(rep)
@@ -780,6 +782,13 @@ class Scan:
             return
         from . import bdmenus
         di.logger.info(i18n.log("menus: {style}  [{disc} {label}]", style=bdmenus.style_line(bdmenus.menu_style(rep["path"])), disc=(rep.get("content_hash") or "")[:8], label=rep.get("label") or i18n.log("no label")))
+        # (whether its menus keep their content in files, and whether we read them: a disc that has them, in a
+        # layout not read yet, is one to add support for)
+        try:
+            for line in bdmenus.files_lines(rep["path"], rep.get("label")):
+                di.logger.info(i18n.log("menus: {line}", line=line))
+        except Exception as exc:        # (a nicety: never fail a scan over it)
+            di.logger.info(i18n.log("menus: the disc's menu files couldn't be looked at ({name}: {error})", name=type(exc).__name__, error=exc))
 
     @staticmethod
     def menu_files(rep):
