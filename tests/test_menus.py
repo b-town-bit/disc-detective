@@ -304,6 +304,11 @@ def test_button_words():
     assert menus.nice_name("_just between friends-") == "Just Between Friends"
     assert menus.nice_name("production) story") == "Production Story"
     assert menus.nice_name("AN INVITATION (10:35)") == "An Invitation (10:35)"     # paired: kept
+    # Blu-ray's trademark sign dropped wherever it's read, as letters run into the next word too (The Sorcerer's
+    # Apprentice); a word after it starting with T kept
+    assert menus.nice_name("Discover Blu-rayTM3D With Timon & Pumbaa") == "Discover Blu-ray 3D With Timon & Pumbaa"
+    assert menus.nice_name("On Blu-ray™ Disc") == "On Blu-ray Disc"
+    assert menus.nice_name("Blu-ray Trailer") == "Blu-ray Trailer"
     # a list's number goes, a name's number stays; symbols at either end go, not "!" ending it,
     # a bracket closing one in it, or a name all in brackets (out of them)
     assert menus.nice_name("4. Jonah Jameson") == "Jonah Jameson"

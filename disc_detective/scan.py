@@ -69,6 +69,27 @@ def menu_data(root, content_hash, vlc, log, t0=None, oldest=None):
     return structure
 
 
+def button_pictures(crops, texts, content_hash):
+    """A Blu-ray's menu files' button pictures, as read ({"00251.mpls": a picture}), saved with the disc's menu
+    pictures (menus.menu_dir) for Edit titles, as the menus' crawl's are: {title id: {"image", "rect", "button",
+    "text", "alone"}}. {} where none could be saved."""
+    from . import menus
+    if not crops or not content_hash:
+        return {}
+    out_dir, out = menus.menu_dir(content_hash), {}
+    for tid, image in sorted(crops.items()):
+        name = "button_%s.png" % tid.replace(".", "_")
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            image.save(os.path.join(out_dir, name))
+        except (OSError, ValueError):
+            continue
+        box = [0, 0, image.width, image.height]
+        out[tid] = {"image": os.path.join(out_dir, name), "rect": box, "button": box, "text": texts.get(tid) or "",
+                    "alone": True}
+    return out
+
+
 def menu_title_id(n):
     """A title as the menus' answer has it, as a scan's id: a DVD's number, a Blu-ray's id as it is."""
     return n if isinstance(n, str) and not n.isdigit() else "Title %d" % int(n)
@@ -603,14 +624,25 @@ class Scan:
         if not rep or rep.get("format") != "Blu-ray" or rep.get("kind") == "tv":
             return
         self.step("disc-menus")
+        crops = {}                        # (each title's button picture, as read: to look at in Edit titles)
         try:
             entries, texts = bdmenus.menu_project(drive), None
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
                 from . import menus
                 entries, texts = bdmenus.wb_film(drive, lambda image: " ".join(
-                    t for t, _x, _x in (menus.rapid_lines(image) or [])))
+                    t for t, _x, _x in (menus.rapid_lines(image) or [])), crops)
             if not entries:               # (a menu template in plain text files: Spider-Man's)
                 entries, texts = bdmenus.template_film(drive)
+            if not entries:               # (a template's streams.xml alone, its authors' notes: Enchanted's)
+                entries, texts = bdmenus.streams_film(drive)
+            if not entries:               # (a table of its playlists by name and role, its buttons' art read: Toy Story 3's)
+                from . import menus
+                entries, texts = bdmenus.table_film(drive, lambda image: "\n".join(
+                    t for t, _x, _x in (menus.rapid_lines(image) or [])), crops)
+            if not entries:               # (that table compiled into its code, its pages' button art read: Toy Story 2's)
+                from . import menus
+                entries, texts = bdmenus.code_table_film(drive, lambda image: "\n".join(
+                    t for t, _x, _x in (menus.rapid_lines(image) or [])), crops)
             if not entries:
                 return
             film = naming_film(rep)
@@ -625,6 +657,9 @@ class Scan:
         except Exception as exc:          # (a nicety: never fail a scan over it)
             di.logger.info(i18n.log("the disc's menu project couldn't be read ({name}: {error})", name=type(exc).__name__, error=exc))
             return
+        pictures = button_pictures(crops, texts or {}, rep.get("content_hash"))
+        if pictures:
+            rep["menu_pictures"] = pictures
         by = {t["id"]: t for t in rep.get("titles") or []}
         before = {tid: (t.get("role"), t.get("note")) for tid, t in by.items()}
         pieces = bdmenus.project_pieces(rep.get("titles") or [], labels)
@@ -695,7 +730,7 @@ class Scan:
             again = di.identify(drive, args)
         finally:
             args.menu_named = None
-        kept = {k: rep[k] for k in ("detected", "bd_project", "staked_out", "menu_raw", "menu_found", "unreadable")
+        kept = {k: rep[k] for k in ("detected", "bd_project", "menu_pictures", "staked_out", "menu_raw", "menu_found", "unreadable")
                 if k in rep and k not in again}
         rep.clear()
         rep.update(again, **kept)
@@ -780,6 +815,13 @@ class Scan:
             return
         from . import bdmenus
         di.logger.info(i18n.log("menus: {style}  [{disc} {label}]", style=bdmenus.style_line(bdmenus.menu_style(rep["path"])), disc=(rep.get("content_hash") or "")[:8], label=rep.get("label") or i18n.log("no label")))
+        # (whether its menus keep their content in files, and whether we read them: a disc that has them, in a
+        # layout not read yet, is one to add support for)
+        try:
+            for line in bdmenus.files_lines(rep["path"], rep.get("label")):
+                di.logger.info(i18n.log("menus: {line}", line=line))
+        except Exception as exc:        # (a nicety: never fail a scan over it)
+            di.logger.info(i18n.log("menus: the disc's menu files couldn't be looked at ({name}: {error})", name=type(exc).__name__, error=exc))
 
     @staticmethod
     def menu_files(rep):
@@ -1147,8 +1189,8 @@ class Scan:
         if cuts:
             di.logger.info(i18n.log("the credits name {film} on {titles}: its cuts", film=cuts["name"],
                                     titles=", ".join(cuts["titles"])))
-        for k in ("menu_raw", "menu_found", "staked_out", "detected", "bd_project", "more_films", "credits_read",
-                  "unreadable"):
+        for k in ("menu_raw", "menu_found", "staked_out", "detected", "bd_project", "menu_pictures", "more_films",
+                  "credits_read", "unreadable"):
             if k in rep and k not in again:
                 again[k] = rep[k]
         if again.get("more_films") and not self.more_films(again):      # (the other film named now: a
