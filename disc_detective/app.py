@@ -2817,7 +2817,7 @@ class App:
             self.post(self.tell, lambda: self.detect_done(rep, None, msg))
             return
         if named and named[-1].get("files"):  # (its menus in its own files, read again: no stakeout)
-            for k in ("titles", "labels", "detected", "bd_project", "staked_out"):
+            for k in ("titles", "labels", "detected", "bd_project", "menu_pictures", "staked_out"):
                 if k in got:
                     rep[k] = got[k]
             self.post(self.tell, lambda: self.files_done(rep))
@@ -4063,6 +4063,8 @@ class TitlesDialog:
         # the menu pages Detect titles saw: for each title a button plays, that button (this
         # session's pictures: gone when the app closes, unless kept as test data)
         pics = (((self.rep or {}).get("menu_found") or {}).get("pictures")) or {}
+        # (and a Blu-ray's menu files' buttons, as read: scan.button_pictures)
+        pics = dict((self.rep or {}).get("menu_pictures") or {}, **pics)
         self.pictures = {menu_title_id(t): v for t, v in pics.items() if os.path.isfile(v.get("image") or "")}
         detected = (self.rep or {}).get("detected") or {}
         for t in self.rows:

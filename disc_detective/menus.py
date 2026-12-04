@@ -5961,6 +5961,9 @@ def nice_name(text):
     """A button's words as a name: menus shout in capitals (or whisper in lower case), names
     don't; and OCR's specks from the lettering's backdrop (an underscore, a lone bracket) go."""
     text = re.sub(r"[_|]+", " ", text)
+    # a word sold with a trademark sign after it, the sign dropped where it's read in the name too, as letters
+    # run into the next word ("Discover Blu-rayTM3D With Timon & Pumbaa"; TRADEMARK_RE takes one at the end)
+    text = TRADEMARK_WORDS_RE.sub(lambda m: m.group(1) + " ", text)
     # a list's number before the name ("4. J. Jonah Jameson", "2) Leaving...", "1.A Lock Of...":
     # no space read after it); not a number that's part of it ("3 Blind Mice", "Stuart Little 2").
     # A "1" then, alone before a word, is the name's "I" in a flourished capital ("3.1 Am Not
@@ -6865,6 +6868,8 @@ def known_films(found, known_film, film=None, title_fix=None):
 
 # a ™ or ® read into a name's last word: a capital T after small letters ("Spider-ManT"), a TM ("DISCTM")
 TRADEMARK_RE = re.compile(r"(?:(?<=[a-z]{2})T|(?<=[A-Za-z]{3})TM|\u2122|\u00ae)(?=\W*$)")
+# (the words menus print with a trademark sign after them, the sign as read: \u2122 / \u00ae, or "TM" / "T" run into the word)
+TRADEMARK_WORDS_RE = re.compile(r"(?i)\b(blu-?\s?ray)(?:\s*[\u2122\u00ae]|(?-i:TM?)|\s+(?-i:TM))(?![a-z])")
 
 
 def plain_names(found, is_word):

@@ -87,7 +87,7 @@ def menu_style(root):
     return {"menu": menu, "framework": framework}
 
 
-CONTENT_EXTS = (".prop", ".properties", ".xml", ".txt", ".json", ".csv", ".ini", ".cfg", ".bin")
+CONTENT_EXTS = (".prop", ".prp", ".properties", ".xml", ".txt", ".json", ".csv", ".ini", ".cfg", ".bin")
 
 
 def content_files(root):
@@ -111,7 +111,9 @@ def files_read(root, label=None):
              ("Warner's menu files (TV)", lambda: _tv_titles(root, label)),
              ("Warner's menu files", lambda: wb_film(root)[0]),
              ("a menu template", lambda: template_film(root)[0]),
-             ("a menu template's notes", lambda: streams_film(root)[0]))
+             ("a menu template's notes", lambda: streams_film(root)[0]),
+             ("a table of its playlists", lambda: table_film(root)[0]),
+             ("its code's table of its playlists", lambda: code_table_film(root)[0]))
     for name, read in tries:
         try:
             found = read() or []
@@ -170,7 +172,17 @@ def files_lines(root, label=None):
     files = content_files(root)
     framework = _framework(root)
     if not files and not framework:
-        return []
+        # (a Java menu all in its code -- The Sorcerer's Apprentice's: two .jar, picture sheets -- said so, not
+        # silence, which is a disc with no Java menu at all)
+        try:
+            jars = [f for f in os.listdir(os.path.join(root, "BDMV", "JAR")) if f.lower().endswith(".jar")]
+        except OSError:
+            jars = []
+        if not jars:
+            return []
+        n, reader = files_read(root, label)
+        return ["no plain text menu files (%d .jar under BDMV/JAR): its menu's content likely inside its code" % len(jars) +
+                ("; %d titles read from it (%s)" % (n, reader) if n else "")]
     named = playlist_mentions(root, files)
     every = set().union(*(n for _, n in named)) if named else set()
     head = "possible menu content in its files: %s%d under BDMV/JAR" % (
@@ -345,7 +357,7 @@ def _wb_pressed(props, own, words, leave=lambda name: False):
 WB_TICKS = 1e9          # a Warner menu file's running times, in these a second ("206000000000": 206 s)
 
 
-def wb_film(root, read=None):
+def wb_film(root, read=None, crops=None):
     """A film disc's titles as Warner's BD-J framework's plain text files have them: (entries, texts), the shape of
     menu_project() and menu_texts(), for project_labels. The film is states.prop's main movie ("main_movie.
     streamIds=100", Half-Blood Prince's; "playlistIds=100", Deathly Hallows part 1's: FPL_MainFeature). Each special
@@ -356,7 +368,8 @@ def wb_film(root, read=None):
       as Arrow's extras), named from its object ("SF_Lastdays"), with the words of the button opening its page
       (under: "FOCUS POINTS").
     texts: its button's art as read (a picture to its words) reads it ("The Millennium Bridge"; none without
-    read). ([], {}) for another kind of disc."""
+    read). ([], {}) for another kind of disc. crops: a dict given, each named extra's button picture put in it
+    ({"00201.mpls": the picture})."""
     from . import menus
     folder, shared = _wb_folders(root)
     if not folder:
@@ -366,8 +379,14 @@ def wb_film(root, read=None):
         states = _props(os.path.join(shared, "states.prop")) if shared else {}
     except OSError:
         return [], {}
-    words = _sheet_reader(folder, read)[0]
+    words, picture = _sheet_reader(folder, read)
     entries, texts, seen = [], {}, set()
+
+    def keep(pl, image_name):
+        if crops is not None and image_name:
+            image = picture(image_name)
+            if image is not None:
+                crops[pl] = image
     main = states.get("main_movie") or {}
     # (the film's playlists under whichever "...Ids" its file uses: Half-Blood Prince's streamIds, Deathly Hallows
     # part 1's playlistIds; the main movie's own, never another state's -- warnings and the menu's loop have theirs)
@@ -392,6 +411,7 @@ def wb_film(root, read=None):
         said = menus.nice_name(re.sub(r"\s+", " ", words(_own_image(o))).strip())
         if said:
             texts[pl] = said
+            keep(pl, _own_image(o))
     for b in _wb_pressed(props, lambda state: True, words):
         if b["playlist"] in seen:
             continue
@@ -403,6 +423,7 @@ def wb_film(root, read=None):
         said = menus.nice_name(re.sub(r"\s+", " ", b["read"]).strip())     # (as any menu's: "THE RETURN OF
         if said:                                                            #  GRIPHOOK", The Return of Griphook)
             texts[b["playlist"]] = said
+            keep(b["playlist"], b["button"])
     return (entries if len(entries) > 1 else []), texts
 
 
@@ -574,6 +595,730 @@ def streams_film(root):
     if feature:
         entries.insert(0, {"name": "FPL_MainFeature", "playlist": feature, "fps": None, "seconds": None})
     return (entries if len(entries) > 1 and len(texts) else []), texts
+
+
+# ---- a table of the disc's playlists, each by name and role, in plain text (Toy Story 3's Blu-ray: Playlist.prp,
+# "Playlist.7 = FEATURE_ENG 800 feature true 0 0 0"), with its menus' pages listing their buttons' pictures
+# (Menus.prp) and where each sits on the picture sheets (Regions.prp), a folder per menu language ----
+
+_TABLE_ROW_RE = re.compile(r"^\s*Playlist\.\d+\s*=\s*(\S+)\s+(\d{1,5})\s+(\w+)\s+(?:true|false)\s+(-?\d+)", re.M | re.I)
+_RUNTIME_RE = re.compile(r"\b(\d{1,2}):([0-5]\d)\s*$")
+TABLE_FIT = 5.0          # seconds: a runtime on a button this near its playlist's length is its (or 2% of it)
+_NAME_NOISE = {"text", "pos", "title", "the", "and", "of", "pu", "bpu", "eng", "en", "n", "s", "a"}
+
+
+def _prp(path):
+    """A .prp file's "key = value" lines: {key: value} ("#" a comment)."""
+    out = {}
+    for line in _plain_text(path).splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _table_file(root):
+    """The file under BDMV/JAR whose lines list the disc's playlists by name, number and role ("Playlist.7 =
+    FEATURE_ENG 800 feature ..."): one naming a feature among at least three; or None."""
+    jar = os.path.join(root, "BDMV", "JAR")
+    for rel in content_files(root):
+        path = os.path.join(jar, rel)
+        try:
+            rows = _TABLE_ROW_RE.findall(_plain_text(path))
+        except OSError:
+            continue
+        if len(rows) >= 3 and any(r[2].lower() == CODE_FILM_ROLE for r in rows):
+            return path
+    return None
+
+
+def _words_of(name):
+    """A name's words, lower case: "BuzzMission" -> {"buzz", "mission"}; "buzz_logs_text" -> {"buzz", "logs"}."""
+    parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", name or "")
+    return {p.lower() for p in parts} - _NAME_NOISE
+
+
+def _table_pictures(folder, lang, read, crops=None):
+    """The menu's button pictures in its language's folder (folder/<lang>/: Menus.prp's "button 4 bonus_text",
+    "Recc0 = day_and_night_text"; Regions.prp's "region16=day_and_night_text,1,739,138,303,54" on its sheet
+    "image1=EnglishComposite1.png"), each as read: {picture name: its words ("" without read)}. crops: a dict given,
+    each picture read put in it too ({picture name: the picture, over black})."""
+    place = os.path.join(folder, str(lang))
+    try:
+        menus_prp = _plain_text(os.path.join(place, "Menus.prp"))
+        regions = _prp(os.path.join(place, "Regions.prp"))
+    except OSError:
+        return {}
+    names = []
+    for m in re.finditer(r"=\s*(?:button|buttonPart)\s+\d+\s+(\w+)|^\s*Recc\d+\s*=\s*(\w+)", menus_prp, re.M):
+        n = m.group(1) or m.group(2)
+        if n not in names and n != "empty":
+            names.append(n)
+    boxes = {}
+    for k, v in regions.items():
+        parts = v.split(",")
+        if k.startswith("region") and len(parts) == 6 and all(p.strip().lstrip("-").isdigit() for p in parts[1:]):
+            boxes[parts[0].strip()] = [int(p) for p in parts[1:]]
+    out, sheets = {}, {}
+    for n in names:
+        said = ""
+        if read and n in boxes:
+            sheet, x, y, w, h = boxes[n]
+            if sheet not in sheets:
+                try:
+                    from PIL import Image
+                    sheets[sheet] = Image.open(os.path.join(place, regions.get("image%d" % sheet, ""))).convert("RGBA")
+                except (OSError, ValueError):
+                    sheets[sheet] = None
+            if sheets[sheet] is not None:
+                from PIL import Image
+                piece = sheets[sheet].crop((x, y, x + w, y + h))
+                back = Image.new("RGBA", piece.size, (0, 0, 0, 255))
+                back.alpha_composite(piece)
+                if crops is not None:
+                    crops[n] = back.convert("RGB")
+                said = read(back.convert("RGB").resize((w * 2, h * 2))) or ""
+        out[n] = said
+    return out
+
+
+def table_film(root, read=None, crops=None):
+    """A film disc's titles as a table of its playlists has them (Toy Story 3's Blu-ray: Playlist.prp): (entries,
+    texts), the shape of menu_project() and menu_texts(), for project_labels. Each row a playlist's name, number,
+    role and language: the film the "feature" in the menus' first language (Disc.prp's Menu.default; the others its
+    dubs, the scan's); each "vam" (value-added material) of that language an extra, by its name, and the
+    "SneakPeeks" line's ads; a name in a "BonusPlayAll" line whose playlist is only other extras' clips a Play
+    All's piece. A button's
+    picture (read: a picture to its words, its art read) names its extra: its runtime ("Toys! 6:37") as its
+    playlist's long (TABLE_FIT), else a word of its picture's name in the playlist's ("buzz_logs_text",
+    BuzzMission). No running time kept (seconds None): a button's can be off. ([], {}) for another kind of disc.
+    crops: a dict given, each named extra's button picture put in it ({"00251.mpls": the picture})."""
+    from . import core, menus
+    path = _table_file(root)
+    if not path:
+        return [], {}
+    folder = os.path.dirname(path)
+    try:
+        prp = _prp(path)
+        text = _plain_text(path)
+        disc = _prp(os.path.join(folder, "Disc.prp")) if os.path.isfile(os.path.join(folder, "Disc.prp")) else {}
+    except (OSError, UnicodeError):
+        return [], {}
+    lang = int(disc["Menu.default"]) if (disc.get("Menu.default") or "").lstrip("-").isdigit() else 0
+    rows = [(name, int(num), role.lower(), int(lg)) for name, num, role, lg in _TABLE_ROW_RE.findall(text)]
+    ads = set((prp.get("SneakPeeks") or "").split())
+    in_play_all = {n for k, v in prp.items() if re.match(r"\w*PlayAll\b", k, re.I) for n in v.split()}
+    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
+
+    def playlist(num):
+        try:
+            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
+                return core.parse_mpls(fh.read())
+        except (OSError, ValueError, KeyError, IndexError, struct.error):
+            return None
+    entries, texts, seen = [], {}, set()
+    feature = (next((r for r in rows if r[2] == CODE_FILM_ROLE and r[3] == lang), None) or
+               next((r for r in rows if r[2] == CODE_FILM_ROLE), None))
+    if feature:
+        entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature[1], "fps": None, "seconds": None})
+        seen.add(feature[1])
+    extras = [r for r in rows if r[2] in CODE_EXTRA_ROLES + CODE_AD_ROLES and r[3] == lang and r[1] not in seen]
+    cut = {}
+    pictures = _table_pictures(folder, lang, read, cut)
+    # (each picture's words and runtime; a picture to the playlist its runtime is nearest, uniquely)
+    timed, used = {}, set()
+    for pic, said in pictures.items():
+        lines = [ln.strip() for ln in said.splitlines() if ln.strip()] if "\n" in said else [said.strip()]
+        m = _RUNTIME_RE.search(lines[-1]) if lines and lines[-1] else None
+        if m:
+            words = " ".join([*lines[:-1], lines[-1][:m.start()].strip()]).strip()
+            timed[pic] = (int(m.group(1)) * 60 + int(m.group(2)), words)
+    read_pl = {r[1]: playlist(r[1]) for r in extras}
+    lengths = {n: (p or {}).get("duration") for n, p in read_pl.items()}
+    clips = {n: [c for c, *_ in (p or {}).get("items") or []] for n, p in read_pl.items()}
+    # (a Play All's piece: a name on a "...PlayAll" line whose playlist is only other extras' clips -- Toy Story 3's
+    # AllBonusVPC, Buzz's and Toys!' back to back; DayNight0 beside it there its own)
+    pieces = {r[1] for r in extras if r[0] in in_play_all and len(clips[r[1]]) > 1 and
+              set(clips[r[1]]) <= {c for o in extras if o[1] != r[1] for c in clips[o[1]]}}
+    named = {}
+    for pic, (secs, words) in timed.items():
+        near = [r for r in extras if lengths[r[1]] and r[1] not in pieces and abs(lengths[r[1]] - secs) <= max(TABLE_FIT, 0.02 * secs) and r[0] not in ads]
+        near.sort(key=lambda r: abs(lengths[r[1]] - secs))
+        if near and near[0][1] not in used and words:
+            named[near[0][1]] = (words, pic)
+            used.add(near[0][1])
+    for r in extras:
+        # (a Play All's piece named only by its runtime: a word alone, "bonus", is any heading's)
+        if r[1] in named or r[0] in ads or r[1] in pieces:
+            continue
+        pic = next((p for p in pictures if p not in {v[1] for v in named.values()} and _words_of(p) & _words_of(r[0])), None)
+        if pic:
+            words = timed.get(pic, (None, pictures[pic].strip()))[1]
+            named[r[1]] = (words or "", pic)
+    for name, num, role, _lg in extras:
+        pl = "%05d.mpls" % num
+        if num in seen:
+            continue
+        seen.add(num)
+        words = menus.nice_name(re.sub(r"\s+", " ", (named.get(num) or ("", None))[0]).strip())
+        if name in ads:
+            key = "SF_Sneak_Peeks_" + name
+        elif num in pieces:
+            key = "SF_Play_All_" + name
+        else:
+            key = "SF_" + name
+        entries.append({"name": key, "playlist": pl, "fps": None, "seconds": None})
+        if words and name not in ads:
+            texts[pl] = words
+            if crops is not None and cut.get(named[num][1]) is not None:
+                crops[pl] = cut[named[num][1]]
+    return (entries if len(entries) > 1 else []), texts
+
+
+# ---- the same table of playlists by role, compiled into the menu's code (The Sorcerer's Apprentice's and Toy
+# Story 2's Blu-rays: "15 250 'vam'" in a class's static setup, no names), read from its class files (bdjclass) ----
+
+CODE_FILM_ROLE = "feature"        # (the disc's own word for its film, in its table: not our Role)
+CODE_EXTRA_ROLES = ("vam",)         # (value-added material: the extras)
+CODE_AD_ROLES = ("trailer",)        # (what its Sneak Peeks button plays: The Sorcerer's Apprentice's 275, 300)
+
+
+def code_table(root):
+    """The table of the disc's playlists by role in its menu's code, or []: [(playlist, role)] in the code's order,
+    from the method with the most rows naming a "feature" among them -- each row its index, a playlist the disc
+    has and a one-word role ("0 23 'topMenu'", "1 800 'feature'")."""
+    from . import bdjclass
+    jar = os.path.join(root, "BDMV", "JAR")
+    try:
+        jars = sorted(f for f in os.listdir(jar) if f.lower().endswith(".jar"))
+        have = {int(f[:5]) for f in os.listdir(os.path.join(root, "BDMV", "PLAYLIST"))
+                if f.lower().endswith(".mpls") and f[:5].isdigit()}
+    except OSError:
+        return []
+    best = []
+    for f in jars:
+        for _cls, _name, seq in bdjclass.jar_methods(os.path.join(jar, f)):
+            rows = [(seq[k - 1][1], seq[k][1]) for k in range(2, len(seq))
+                    if seq[k][0] == "str" and seq[k - 1][0] == "int" and seq[k - 2][0] == "int"
+                    and seq[k - 1][1] in have and re.fullmatch(r"[a-z][A-Za-z0-9]{1,30}", seq[k][1])]
+            if len(rows) >= 3 and any(kind == CODE_FILM_ROLE for _, kind in rows) and len(rows) > len(best):
+                best = rows
+    return best
+
+
+CODE_TIME_FIT = 0.12       # of a runtime (or 3 s): a button's runtime this near its playlist's length is its
+
+
+def _code_sheets(methods):
+    """The menu's button pictures where the code places them on its picture sheets, its English ones (a class
+    naming "GBR_ENComposite1.png" ... and, in its biggest method, each picture's name and box, then the field it is
+    kept in: "'tb_outtakes_n' 1161 670 186 24 -> hk.bz", the sheets one after another, each starting again at 0 0):
+    ({name: (sheet file, x, y, w, h)}, {field: name})."""
+    sets = {}
+    for cls, _name, seq in methods:
+        files = [v for k, v in seq if k == "str" and re.search(r"Composite\d*\.png$", v, re.I)]
+        if len(files) >= 1:
+            sets.setdefault(cls, [])
+            sets[cls] += [f for f in files if f not in sets[cls]]
+    english = [c for c, fs in sets.items() if any(re.search(r"(?i)(^|_)(en|eng|english)(_|composite)", f) for f in fs)]
+    if not english:
+        return {}, {}
+    cls = english[0]
+    files = sets[cls]
+    best = []
+    for c, _name, seq in methods:
+        if c != cls:
+            continue
+        groups = [(seq[i][1], [seq[i + j][1] for j in range(1, 5)],
+                   seq[i + 5][1] if i + 5 < len(seq) and seq[i + 5][0] == "put" else None)
+                  for i in range(len(seq) - 4)
+                  if seq[i][0] == "str" and all(seq[i + j][0] == "int" for j in range(1, 5)) and re.fullmatch(r"\w+", seq[i][1])]
+        if len(groups) > len(best):
+            best = groups
+    out, fields, sheet, placed = {}, {}, 0, False
+    for name, (x, y, w, h), field in best:
+        if (x, y) == (0, 0) and placed and w > 0:
+            sheet += 1
+        if w <= 0 or h <= 0:
+            continue
+        placed = True
+        if sheet < len(files):
+            out.setdefault(name, (files[sheet], x, y, w, h))
+            if field:
+                fields.setdefault(field, name)
+    for c, _name, seq in methods:                       # (a picture kept in a second field too: "hk.eI = hk.dZ")
+        if c == cls:
+            for (k0, a), (k1, b) in zip(seq, seq[1:]):
+                if k0 == "get" and k1 == "put" and a in fields:
+                    fields.setdefault(b, fields[a])
+    return out, fields
+
+
+def _code_pages(methods, fields):
+    """Each menu page's buttons, top to bottom as its class sets them up, by the picture field each shows: "9 0 0
+    hk.bJ 893 253 1" (nine buttons, the first hk.bJ's), "1 0 hk.df 846 334 1", ... (on a page of columns each
+    button's column second: The Sorcerer's Apprentice's "2 1 gp.O 476 737 2") -> [(its class, [picture name,
+    ...], {button: its panel's picture})], pages of two buttons or more, some of whose pictures are known (fields:
+    _code_sheets'); one not, None (Toy Story 2's Design page, one of its 34 another class's). A button's panel: a
+    picture the page shows beside it, set up after them by its place ("0 gn.a gp.X 945 606 6": The Sorcerer's
+    Apprentice's, "Runtime: 12:51" and what it is)."""
+    pages = []
+    for cls, _name, seq in methods:
+        seq = [x for x in seq if x[0] != "str"]
+        for start in range(len(seq) - 6):
+            if seq[start][0] != "int" or not 2 <= seq[start][1] <= 99 or seq[start + 1:start + 3] != [("int", 0), ("int", 0)]:
+                continue
+            n, rows, j = seq[start][1], [], start + 3
+            for k in range(n):
+                # (each after the first its place and its column: "1 0", or on a page of columns "2 1", "3 1")
+                head = [] if k == 0 else [("int", k), seq[j + 1] if j + 1 < len(seq) and seq[j + 1][0] == "int"
+                                          and 0 <= seq[j + 1][1] < n else None]
+                at = seq[j:j + len(head) + 4]
+                if len(at) < len(head) + 4 or at[:len(head)] != head or at[len(head)][0] != "get" or \
+                        at[len(head) + 1][0] != "int" or at[len(head) + 2][0] != "int":
+                    break
+                rows.append(fields.get(at[len(head)][1]))
+                j += len(head) + 4
+            if len(rows) == n and any(rows):
+                panels, shown = {}, {f for f, name in fields.items() if name in rows}
+                for t in range(j, len(seq) - 3):
+                    if seq[t][0] == "get" and seq[t][1] in fields and seq[t][1] not in shown and \
+                            seq[t + 1][0] == seq[t + 2][0] == "int":
+                        before = [x for x in seq[max(j, t - 2):t] if x[0] == "int"]
+                        if before and 0 <= before[-1][1] < n:
+                            panels.setdefault(before[-1][1], fields[seq[t][1]])
+                pages.append((_class_name(cls), rows, panels))
+                break
+    return pages
+
+
+def _class_name(entry):
+    """A .jar entry's class, dotted as the code names it: "disneyFramework/startup/X.class" -> "...startup.X"."""
+    return entry[:-len(".class")].replace("/", ".") if entry.endswith(".class") else entry
+
+
+def _code_controllers(methods, parents, pages):
+    """What drives each menu page, as the code says: ({class: the page it's made with}, {field: the class kept
+    in it}). A class made (new jn) with a page got from a method (gj.d) whose own class, or one extending it (dj),
+    makes nothing but that page (dj.d: new ir) is that page's -- Toy Story 2's "ex.d = new jn(..., gj.d(), 2)", its
+    Bonus Features page; or made by such a method given the page ("ex.p = gj.c(..., gj.i(), 5)", gn.c making its
+    Sneak Peeks list, a name the main menu's maker shares). Each kept in the field it's put in next."""
+    makes, made_by = {}, {}                             # (class, method) -> the page, or the other class, it makes
+    init = lambda v, cls: v.startswith(cls + ".<init>(")
+    for cls, name, seq in methods:
+        if len(seq) == 2 and seq[0][0] == "new" and seq[1][0] == "call" and init(seq[1][1], seq[0][1]):
+            (makes if seq[0][1] in pages else made_by)[(_class_name(cls), name)] = seq[0][1]
+
+    def chain(c):
+        out = []
+        while c and c not in out:
+            out.append(c)
+            c = parents.get(c)
+        return out
+    under, made_under = {}, {}                          # (class, method) -> made by it or an extension's
+    for src, dst in ((makes, under), (made_by, made_under)):
+        for (cls, name), made in src.items():
+            for c in chain(cls):
+                dst.setdefault((c, name), set()).add(made)
+    links, fields = {}, {}
+    for _cls, _name, seq in methods:
+        making = []                                     # (class being made, the pages its making got)
+        got_here = set()                                # (the pages got since the last value kept)
+        last = None                                     # (the class just made, to be kept)
+        for kind, v in seq:
+            if kind == "put":
+                if last:
+                    fields.setdefault(v, last)
+                got_here, last = set(), None
+            elif kind == "new":
+                making.append((v, set()))
+            elif kind == "call" and making and init(v, making[-1][0]):
+                cls, got = making.pop()
+                if len(got) == 1:
+                    links.setdefault(cls, set()).update(got)
+                last = cls
+            elif kind == "call" and "." in v.split("(")[0]:
+                key = (v.split("(")[0].rsplit(".", 1)[0], v[len(v.split("(")[0].rsplit(".", 1)[0]) + 1:])
+                if len(got_here) == 1:
+                    for made in made_under.get(key, ()):
+                        links.setdefault(made, set()).update(got_here)
+                if len(made_under.get(key, ())) == 1:
+                    last = next(iter(made_under[key]))
+                pages_got = under.get(key, set())
+                got_here |= pages_got
+                if making:
+                    making[-1][1].update(pages_got)
+    return {cls: next(iter(got)) for cls, got in links.items() if len(got) == 1}, fields
+
+
+def _code_openers(methods, controllers, fields):
+    """Which button opens which page, as the code says: each case of a page's class's button switch that hands on
+    one other page's class (Toy Story 2's main menu: "case 5: ... ex.p", its Sneak Peeks) -> {page class: (its
+    opener's page class, the button's place on that page)}."""
+    out = {}
+    for cls, _name, seq in methods:
+        own = _class_name(cls)
+        if own not in controllers:
+            continue
+        case, got = None, {}
+        for kind, v in seq + [("case", None)]:
+            if kind == "case":
+                if case is not None and len(set(got.get(case, ()))) == 1:
+                    child = got[case][0]
+                    if controllers.get(child) and child != own:
+                        out.setdefault(controllers[child], (controllers[own], case))
+                case = v
+            elif kind == "get" and case is not None and v in fields and fields[v] in controllers:
+                got.setdefault(case, []).append(fields[v])
+    return out
+
+
+def _runtime_words(said):
+    """A button's words and the runtime it shows: "Toys! (6:37)" -> ("Toys!", 397); no runtime: (words, None). The
+    word saying it's a runtime left out too ("A Model Student Runtime: 1:13")."""
+    flat = re.sub(r"\s*\bRun\s*time\b\s*:?", " ", " ".join(said.split()), flags=re.I).strip()
+    m = re.search(r"\(?\s*(\d{0,2}):([0-5]\d)\s*\)?", flat)
+    if not m:                                           # (a runtime misread, "(3:": left out too)
+        return re.sub(r"\s*\(\s*[\d:.]*\s*\)?\s*$", "", flat), None
+    return (flat[:m.start()] + flat[m.end():]).strip(" -"), int(m.group(1) or 0) * 60 + int(m.group(2))
+
+
+def _fits(button, playlist, lengths):
+    """A button's runtime near its playlist's length (CODE_TIME_FIT, or 3 s)."""
+    return (button[1] is not None and lengths.get(playlist) is not None and
+            abs(lengths[playlist] - button[1]) <= max(3.0, CODE_TIME_FIT * button[1]))
+
+
+def _fit_chain(buttons, playlists, lengths):
+    """The most buttons whose runtime fits a playlist's length, both in order: [(button, playlist)]."""
+    n, m = len(buttons), len(playlists)
+    best = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(n - 1, -1, -1):
+        for j in range(m - 1, -1, -1):
+            best[i][j] = max(best[i + 1][j], best[i][j + 1],
+                             best[i + 1][j + 1] + _fits(buttons[i], playlists[j], lengths))
+    pairs, i, j = [], 0, 0
+    while i < n and j < m:
+        if _fits(buttons[i], playlists[j], lengths) and best[i][j] == best[i + 1][j + 1] + 1:
+            pairs.append((i, j))
+            i, j = i + 1, j + 1
+        elif best[i + 1][j] >= best[i][j + 1]:
+            i += 1
+        else:
+            j += 1
+    return pairs
+
+
+def _by_code(buttons, playlists, lengths):
+    """A page the code ties to its order list, its buttons ([(words, runtime)]) paired with the list's playlists by
+    place, both in the code's order: [(button, playlist)], or None where the page's runtimes don't bear it out. The
+    runtimes check it: _align's runs (fits a steady distance apart, not a runtime alike by chance) at least half the
+    buttons showing one, and the anchors the rest is paired between. Between two anchors (or before the first,
+    after the last) the buttons and playlists left pair in order; more buttons than playlists, the ones showing no
+    runtime and not a Play All if that evens them, else the ones nearest the anchor at the page's start or end (The
+    Sorcerer's Apprentice's Timon & Pumbaa, no runtime, before its Info button), else left unpaired. A button so
+    paired whose runtime is off its playlist's kept (the menu's slip: Toy Story 2's "Sneak Peek: The Characters"
+    shows 4:00, its 309 runs 3:13, as the user timed it), unless it fits another of the list's playlists no button
+    of its own bears out (two titles' places switched, the code's order in doubt): left unpaired. A playlist with no
+    button left: None. No runtimes on the page at all: _in_order's, None if it pairs none."""
+    n, m = len(buttons), len(playlists)
+    timed = sum(1 for b in buttons if b[1] is not None)
+    if not timed:
+        return _in_order(buttons, playlists) or None
+    chain, sure = _align(buttons, playlists, lengths)
+    if not chain or 2 * sure < timed:
+        return None
+    pairs, marks = [], [(-1, -1)] + chain + [(n, m)]
+    for (i0, j0), (i1, j1) in zip(marks, marks[1:]):
+        if i1 < n:
+            pairs.append((i1, j1))
+        left = list(range(j0 + 1, j1))
+        if not left:
+            continue
+        rows = list(range(i0 + 1, i1))
+        if len(rows) > len(left):
+            bare = [r for r in rows if buttons[r][1] is None and not re.fullmatch(r"(?i)play\s*all", buttons[r][0])]
+            if len(bare) == len(left):
+                rows = bare
+            elif i0 < 0:
+                rows = rows[-len(left):]
+            elif i1 == n:
+                rows = rows[:len(left)]
+            else:
+                continue                                # (which buttons are its playlists' unclear: unnamed)
+        if len(rows) < len(left):
+            return None
+        pairs.extend(zip(rows, left))
+    borne = {j for i, j in pairs if _fits(buttons[i], playlists[j], lengths)}
+    return sorted((i, j) for i, j in pairs if buttons[i][1] is None or j in borne or
+                  not any(_fits(buttons[i], playlists[o], lengths) for o in range(m) if o != j and o not in borne))
+
+
+def _align(buttons, playlists, lengths):
+    """A page's buttons ([(words, runtime)]) to its order list's playlists, in order: ([(button, playlist)], how
+    sure). The buttons whose runtime fits a playlist's length (CODE_TIME_FIT), the most such in order; of those, runs
+    of two or more a button's place and its playlist's place keep the same distance apart (a page starting with a
+    Play All its list leaves out: Toy Story 2's Publicity; a section's heading moving the rest down one: its Design
+    page's Galleries, 3-D Visualization and Colour), each with every button between its first and last (a runtime
+    misread or off: Pinocchio's "(2:5)", Jessie's Gag's 1:00 for 1:10), the last run to the end where one button
+    and one playlist are left (Baseball Woody's 0:19 for 22 s). How sure: the fits in those runs."""
+    n, m = len(buttons), len(playlists)
+    pairs = _fit_chain(buttons, playlists, lengths)
+    runs = []                                           # (fits a place apart the same: [gap, first row, last row, fits])
+    for i, j in pairs:
+        if runs and runs[-1][0] == i - j:
+            runs[-1][2], runs[-1][3] = i, runs[-1][3] + 1
+        else:
+            runs.append([i - j, i, i, 1])
+    kept = []
+    for run in runs:
+        if run[3] < 2:
+            continue                                    # (one fit alone: a runtime alike by chance)
+        if kept and kept[-1][0] == run[0]:
+            kept[-1][2], kept[-1][3] = run[2], kept[-1][3] + run[3]
+        else:
+            kept.append(run)
+    if kept and kept[-1][2] + 1 == n - 1 and kept[-1][2] + 1 - kept[-1][0] == m - 1:
+        kept[-1][2] += 1                                # (the last button the last playlist, the one left on both)
+    return [(i, i - gap) for gap, first, last, _n in kept for i in range(first, last + 1) if 0 <= i - gap < m], \
+        sum(run[3] for run in kept)
+
+
+def code_names(root, extras, read, crops=None):
+    """Names for the extras of a menu whose table is in its code (code_table_film's): each page's button pictures
+    (_code_pages: Toy Story 2's Toy Box page, Outtakes to Autographed Pictures) read (read: a picture to its words),
+    lined up with the code's order lists -- a method listing only extras' playlists, in the page's order ("350 351
+    352 353 354") -- by their runtimes (_align). Each list's page the one the code drives it with
+    (_code_controllers), else the one its runtimes fit surest. ({playlist number: its button's words}, {playlist
+    number: the words of the button opening its page}: _code_openers', "Sneak Peeks", "Deleted Scenes"). crops: a dict
+    given, each paired playlist's button picture put in it, as read ({playlist number: the picture, over black})."""
+    from . import bdjclass, core
+    jar = os.path.join(root, "BDMV", "JAR")
+    try:
+        jars = sorted(f for f in os.listdir(jar) if f.lower().endswith(".jar"))
+    except OSError:
+        return {}, {}
+    methods = [m for f in jars for m in bdjclass.jar_methods(os.path.join(jar, f))]
+    calls = [m for f in jars for m in bdjclass.jar_methods(os.path.join(jar, f), calls=True)]
+    parents = {}
+    for f in jars:
+        parents.update(bdjclass.jar_parents(os.path.join(jar, f)))
+    pictures, fields = _code_sheets(methods)
+    if not pictures:
+        return {}, {}
+    vams = set(extras)
+    lists, owners = [], []                              # (each list, and the class it's in)
+    for cls, _name, seq in methods:
+        seq = [x for x in seq if x[0] not in ("get", "put")]
+        if len(seq) >= 2 and all(k == "int" for k, _ in seq):
+            nums = list(dict.fromkeys(v for _, v in seq if v in vams))
+            if len(nums) >= 2 and len(nums) >= len(seq) - 2 and nums not in lists:
+                lists.append(nums)
+                owners.append(_class_name(cls))
+    lengths = {}
+    for num in vams:
+        try:
+            with open(os.path.join(root, "BDMV", "PLAYLIST", "%05d.mpls" % num), "rb") as fh:
+                lengths[num] = core.parse_mpls(fh.read())["duration"]
+        except (OSError, ValueError, KeyError, IndexError, struct.error):
+            pass
+    sheets, said, cut = {}, {}, {}
+
+    def words(name):
+        if name is None:
+            return "", None
+        if name not in said:
+            sheet, x, y, w, h = pictures[name]
+            if sheet not in sheets:
+                try:
+                    from PIL import Image
+                    sheets[sheet] = Image.open(os.path.join(jar, *_sheet_folder(jar, sheet))).convert("RGBA")
+                except (OSError, ValueError):
+                    sheets[sheet] = None
+            text = ""
+            if sheets[sheet] is not None:
+                from PIL import Image
+                piece = sheets[sheet].crop((x, y, x + w, y + h))
+                back = Image.new("RGBA", piece.size, (0, 0, 0, 255))
+                back.alpha_composite(piece)
+                cut[name] = back.convert("RGB")
+                text = read(cut[name].resize((w * 2, h * 2))) or ""
+            said[name] = _runtime_words(text)
+        return said[name]
+    found = _code_pages(methods, fields)
+    pages = [rows for _cls, rows, _panels in found]
+
+    def shown(k):
+        """Page k's buttons as read, [(words, runtime)]: a runtime its panel's where the button shows none."""
+        out = []
+        for i, name in enumerate(pages[k]):
+            said_here = words(name)
+            if said_here[1] is None and i in found[k][2]:
+                said_here = (said_here[0], words(found[k][2][i])[1])
+            out.append(said_here)
+        return out
+    controllers, kept = _code_controllers(calls, parents, {cls for cls, _rows, _panels in found})
+    linked = {cls: page for cls, page in controllers.items() if cls in owners}
+    at = {cls: k for k, (cls, _rows, _panels) in enumerate(found)}
+    openers = _code_openers(calls, controllers, kept)
+
+    def opened_by(k):
+        """The words of the button opening page k (its runtime off: none have one), or ""."""
+        page, button = openers.get(found[k][0], (None, None))
+        rows = pages[at[page]] if page in at else []
+        return words(rows[button])[0] if button is not None and 0 <= button < len(rows) else ""
+    def fit(k, nums, by_code=False):
+        """Page k's buttons paired with a list's playlists (_align's, or _by_code's: None where its runtimes say the
+        page isn't the list's), less the buttons opening other pages (never a playlist: The Sorcerer's Apprentice's
+        "Deleted Scenes" among its extras)."""
+        keep = [i for i in range(len(pages[k])) if (found[k][0], i) not in set(openers.values())]
+        said_here = [shown(k)[i] for i in keep]
+        if by_code:
+            pairs = _by_code(said_here, nums, lengths)
+            return None if pairs is None else [(keep[i], j) for i, j in pairs]
+        pairs, sure = _align(said_here, nums, lengths)
+        return [(keep[i], j) for i, j in pairs], sure
+    # (a list the code ties to its page: paired by place, the page's runtimes the check; a page they don't bear
+    # out left unnamed, its list not tried elsewhere either)
+    chosen, dropped = [], set()                         # (list, page, its buttons paired with the list's playlists)
+    for li, nums in enumerate(lists):
+        k = at.get(linked.get(owners[li]))
+        if k is None:
+            continue
+        pairs = fit(k, nums, by_code=True)
+        if pairs is None:
+            dropped.add(li)
+            continue
+        chosen.append((li, k, pairs))
+    # (a list the code doesn't tie to a page: every page tried, the surest pairs first -- a list fits its own page
+    # best, a page another's only by chance: Toy Story 2's Production list, six runtimes, over its Sneak Peeks
+    # list's three)
+    lists_done, pages_done = {li for li, _k, _p in chosen} | dropped, {k for _li, k, _p in chosen}
+    tried = []
+    for li, nums in enumerate(lists):
+        for k, page in enumerate(pages):
+            if li in lists_done or k in pages_done:
+                continue
+            pairs, sure = fit(k, nums)
+            if sure >= min(2, len(nums)):
+                tried.append((sure, li, k, pairs))
+    tried.sort(key=lambda t: -t[0])
+    for score, li, k, pairs in tried:
+        if li in lists_done or k in pages_done:
+            continue
+        if any(s2 == score and (l2 == li) != (k2 == k) and l2 not in lists_done and k2 not in pages_done
+               for s2, l2, k2, _p in tried):
+            continue                                    # (as sure as another pairing of the same list or page)
+        lists_done.add(li)
+        pages_done.add(k)
+        chosen.append((li, k, pairs))
+    out, under = {}, {}
+    for li, k, pairs in chosen:
+        heading = opened_by(k)
+        # (a page of sections, each under a heading -- a button of words, no runtime, none of the list's, above
+        # them: its Design page's "GALLERIES", "3-D VISUALIZATION" -- names them by it, the sections' own names
+        # alike: Woody in both)
+        played = {i for i, _j in pairs}
+        heads = [i for i in range(len(pages[k])) if i not in played and shown(k)[i][0] and
+                 shown(k)[i][1] is None and any(r > i for r in played)]
+        heads = [i for i in heads if any(i < r < min([h for h in heads if h > i] or [len(pages[k])]) for r in played)]
+        for i, j in pairs:
+            text = words(pages[k][i])[0]
+            above = [h for h in heads if h < i]
+            if text and above and len(heads) >= 2:
+                head = words(pages[k][above[-1]])[0]
+                text = "%s: %s" % (head.title() if head.isupper() else head, text)
+            if text and lists[li][j] not in out:
+                out[lists[li][j]] = text
+            if heading:
+                under.setdefault(lists[li][j], heading)
+            if crops is not None and cut.get(pages[k][i]) is not None:
+                crops.setdefault(lists[li][j], cut[pages[k][i]])
+    return out, under
+
+
+def _in_order(buttons, playlists):
+    """A page whose buttons show no runtimes, its list's playlists in order: [(button, playlist)], when the two are
+    as many, or the page one more, a Play All first (Toy Story 2's Sneak Peeks); else []."""
+    if any(b[1] is not None for b in buttons):
+        return []
+    lead = len(buttons) - len(playlists)
+    if lead == 1 and re.fullmatch(r"(?i)play\s*all", buttons[0][0]) or lead == 0:
+        return [(i + lead, i) for i in range(len(playlists))]
+    return []
+
+
+def _sheet_folder(jar, sheet):
+    """Where under BDMV/JAR a picture sheet the code names lies ("GBR_ENComposite1.png": 00001/...)."""
+    for at, _dirs, files in os.walk(jar):
+        if sheet in files:
+            return os.path.relpath(os.path.join(at, sheet), jar).split(os.sep)
+    return [sheet]
+
+
+def code_table_film(root, read=None, crops=None):
+    """A film disc's titles as the table of playlists in its menu's code has them (code_table): (entries, texts),
+    the shape of menu_project() and menu_texts(), for project_labels. The first "feature" the film (the rest its
+    dubs, the scan's); each "vam" an extra; each "trailer" an ad; a vam whose playlist is only other extras' clips
+    the menus' Play All (Toy Story 2's 378: 375, 376 and 377 back to back). Intros, warnings, cards, the menu: the
+    scan's. Each extra named by its button (code_names: read, a picture to its words, reads them), or unnamed,
+    yours to name. ([], {}) for another kind of disc."""
+    from . import core
+    rows = code_table(root)
+    if not rows:
+        return [], {}
+    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
+
+    def clips(num):
+        try:
+            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
+                return [c for c, *_ in core.parse_mpls(fh.read())["items"]]
+        except (OSError, ValueError, KeyError, IndexError, struct.error):
+            return []
+    entries, seen = [], set()
+    feature = next(num for num, kind in rows if kind == CODE_FILM_ROLE)
+    entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature, "fps": None, "seconds": None})
+    seen.add(feature)
+    extras = []
+    for num, role in rows:
+        if num not in seen and (role in CODE_EXTRA_ROLES or role in CODE_AD_ROLES):
+            seen.add(num)
+            extras.append((num, role))
+    of = {num: clips(num) for num, role in extras if role in CODE_EXTRA_ROLES}
+    named, unders, texts, cut = {}, {}, {}, {}
+    if read:
+        try:
+            named, unders = code_names(root, list(of), read, cut)
+        except (OSError, ValueError, struct.error, IndexError):
+            named, unders, cut = {}, {}, {}
+    if crops is not None:                               # (each title's button picture: "00251.mpls")
+        crops.update(("%05d.mpls" % num, image) for num, image in cut.items())
+    for num, role in extras:
+        if role in CODE_AD_ROLES:
+            entries.append({"name": "SF_Sneak_Peeks_%05d" % num, "playlist": "%05d.mpls" % num, "fps": None, "seconds": None})
+            continue
+        own = of[num]
+        # (a Play All: all its clips other extras', two or more of them whole in it -- 3-D Visualization's, some
+        # of its pieces two clips; or its button says so)
+        others = [cs for o, cs in of.items() if o != num and cs]
+        whole = len(own) > 1 and set(own) <= {c for cs in others for c in cs} and \
+            sum(1 for cs in others if set(cs) <= set(own)) >= 2
+        name = menus_nice(named.get(num))
+        whole = whole or bool(re.fullmatch(r"(?i)play\s*all", name or ""))
+        if name and not whole:
+            texts["%05d.mpls" % num] = name
+        heading = menus_nice(unders.get(num))
+        entries.append({"name": ("SF_Play_All_%05d" if whole else "SF_Extra_%05d") % num, "playlist": "%05d.mpls" % num,
+                        "fps": None, "seconds": None, **({} if whole or name else {"unnamed": True}),
+                        # (the button opening its page: "Sneak Peeks" its ads, "Deleted Scenes" its kind)
+                        **({"under": heading} if heading and not whole else {})})
+    return (entries if len(entries) > 1 else []), texts
+
+
+def menus_nice(text):
+    """A button's words as a name (menus.nice_name), "" for none."""
+    from . import menus
+    return menus.nice_name(" ".join((text or "").split())) if text else ""
 
 
 def wb_menu(root, label, read=None):
@@ -892,6 +1637,15 @@ def project_labels(titles, entries, film=None, known_film=None, texts=None):
         if e["name"].startswith("FPL_"):
             if t.get("role") not in (Role.DUPLICATE, Role.LOOP):
                 out[t["id"]] = {"type": Type.MAIN_MOVIE, "title": None, "note": word, "exact": True}
+            continue
+        if e.get("unnamed"):
+            # (an extra by the menu's own table, its name not known: yours to name, as an extra)
+            out[t["id"]] = {"type": Type.EXTRA, "title": None, "note": "its menu's code lists it among the extras"}
+            continue
+        if e.get("under") and menus._ad_text(e["under"]):
+            # (on a page its menus open as ads -- "Sneak Peeks": "Sneak Peeks - Toy Story 3")
+            out[t["id"]] = {"type": Type.PROMO, "title": menus.ad_name({"said": e["under"], "own": name}),
+                            "note": "%s, under \"%s\"" % (word, e["under"])}
             continue
         if AD_RE.search(name) or re.fullmatch(r"SPHE|Sony.*", name):
             # (named as any disc's ads are: menus.ad_name)

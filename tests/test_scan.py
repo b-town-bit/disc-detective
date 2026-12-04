@@ -634,3 +634,17 @@ def test_the_disc_s_answer_is_a_guess_whatever_its_kind():
         {"kind": "movie", "name": "Rudolph's Shiny New Year", "imdb_id": "tt0075154", "year": 1976, "runtime": 50},
         {"kind": "tv", "name": "A Show", "imdb_id": "tt0000001", "year": 1990, "runtime": 25}]}
     assert [g["name"] for g in scan.credits_guesses(rep)] == ["Rudolph the Red-Nosed Reindeer", "A Show"]
+
+
+def test_a_blu_rays_menu_file_buttons_are_saved_to_look_at(tmp_path, monkeypatch):
+    """The button pictures a Blu-ray's menu files were read by (code_table_film's crops) saved with the disc's menu
+    pictures, each title's as a crawl's are for Edit titles: the whole picture its button, its words beside it."""
+    from PIL import Image
+    from disc_detective import menus
+    monkeypatch.setattr(menus, "menu_dir", lambda h: str(tmp_path / h))
+    crops = {"00260.mpls": Image.new("RGB", (321, 64)), "00378.mpls": Image.new("RGB", (100, 30))}
+    got = scan.button_pictures(crops, {"00260.mpls": "Discover Blu-ray 3D With Timon & Pumbaa"}, "ABC")
+    assert got["00260.mpls"] == {"image": str(tmp_path / "ABC" / "button_00260_mpls.png"), "rect": [0, 0, 321, 64],
+                                 "button": [0, 0, 321, 64], "text": "Discover Blu-ray 3D With Timon & Pumbaa", "alone": True}
+    assert got["00378.mpls"]["text"] == "" and os.path.isfile(got["00378.mpls"]["image"])
+    assert scan.button_pictures(crops, {}, None) == {} and scan.button_pictures({}, {}, "ABC") == {}
