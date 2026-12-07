@@ -6,7 +6,7 @@ import os
 import re
 
 from . import core as di
-from .kinds import Role, Type
+from .kinds import Role, Type, pip_of
 from .scan import menu_title_id
 
 RIP_ROLES = (Role.FEATURE, Role.EPISODE)
@@ -114,15 +114,19 @@ def linked_dest(episode_file, name, kind):
     return "%s - %s-%s.mkv" % (stem, words, EXTRA_SUFFIXES.get(kind, "other"))
 
 
-def plan_rip(rep, mk_titles, include_extras, selected=None):
+def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
     """Which MakeMKV titles to rip and what to call them (Plex layout). Of the film's copies in
     other pictures, the best by default (higher resolution, then HDR, then widescreen: a
-    fullscreen copy is left out); the others are yours to tick."""
+    fullscreen copy is left out); the others are yours to tick. One language by default (core.rip_language:
+    this computer's, or with original the film's own): the film's version in it ticked (the rest there to tick).
+    The rips as MakeMKV makes them, every audio track and subtitle in them: which plays is the player's choice."""
     ours = [{"title_id": t["id"], "role": t["role"], "duration": t["duration"],
              "clips": t.get("clip_list"), "episode_index": t.get("episode_index"), "edition": t.get("edition"),
+             "note": t.get("note"),
              "interactive": t.get("interactive"), "special_name": t.get("special_name"),
-             "video_info": t.get("video_info")}
+             "video_info": t.get("video_info"), "spoken": t.get("spoken"), "audio": t.get("audio")}
             for t in rep.get("titles") or []]
+    lang = di.rip_language(rep, original)
     pairs = di.map_makemkv(mk_titles, ours, rep["format"])
     names = {}
     for n in rep.get("plex_names") or []:
@@ -175,7 +179,9 @@ def plan_rip(rep, mk_titles, include_extras, selected=None):
         if selected is not None:
             if not t or t["title_id"] not in selected:
                 continue
-        elif role not in roles or (t and t.get("interactive")):    # a menu game: only if ticked
+        elif t and di.language_aside(t, rep, lang):  # the film in another language than the plan's: only if ticked
+            continue
+        elif (role not in roles and not in_language(t, role)) or (t and t.get("interactive")):   # a menu game: if ticked
             continue
         if role == Role.EPISODE and str(item.get("season")).isdigit() and di.episode_numbers(item.get("episode")):
             dest = episode_dest(base, show, item["season"], item["episode"], item.get("title"))
@@ -197,6 +203,9 @@ def plan_rip(rep, mk_titles, include_extras, selected=None):
             dest = "%s/%s {edition-%s}.mkv" % (base, show, edition_label(my, base, show))
         elif role in (Role.FEATURE, Role.LONGEST):
             dest = "%s/%s.mkv" % (base, show)
+        elif role == Role.VERSION and pip_of(t):
+            # a picture-in-picture mode ticked by hand: an extra, never a Plex edition of the film
+            dest = "%s/Other/%s - Picture-in-Picture.mkv" % (base, show)
         elif role == Role.VERSION and t and t.get("edition") and "{imdb-" in base:
             # a ticked widescreen / full-screen / 4K copy: another Plex edition of the same film
             dest = "%s/%s {edition-%s}.mkv" % (base, show, clean(t["edition"]))
@@ -218,12 +227,20 @@ def plan_rip(rep, mk_titles, include_extras, selected=None):
     for p in plan:
         del p["full"], p["picture"], p["seconds"]
     if not plan and mk_titles and selected is None:   # nothing classified: the longest title (never a loop)
-        real = [x for x in mk_titles if (pairs.get(x["index"], (None, None))[0] or {}).get("role")
-                not in (Role.LOOP, Role.JUNK, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT)] or mk_titles
+        ok = lambda t: t.get("role") not in (Role.LOOP, Role.JUNK, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT) \
+            and not di.language_aside(t, rep, lang)
+        real = [x for x in mk_titles if ok(pairs.get(x["index"], (None, None))[0] or {})] or mk_titles
         m = max(real, key=lambda x: x["duration"] or 0)
         plan.append({"mk": m["index"], "title_id": m["source"] or "title %d" % m["index"], "role": Role.LONGEST,
                      "length": m["duration_text"], "dest": "%s/%s.mkv" % (base0, show0)})
     return plan
+
+
+def in_language(t, role):
+    """Whether a title is the film in one of the languages its menus offer it in (its "spoken": scan.film_languages),
+    not set aside (core.language_aside, checked first): the version in the plan's language, ripped as the film is
+    though the scan has it as a version -- Toy Story's Hungarian, with original languages preferred."""
+    return bool(t and t.get("spoken") and role in (Role.FEATURE, Role.VERSION, Role.LONGEST))
 
 
 def edition_label(my, base, show):

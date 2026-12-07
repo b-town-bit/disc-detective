@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-04 12:01-0600\n"
+"POT-Creation-Date: 2026-12-05 18:26-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1229,6 +1229,16 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
+msgid "the original language couldn't be looked up ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the original language: {language} (TMDB)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
 msgid "no menu answered on this disc ({error})"
 msgstr ""
 
@@ -1265,9 +1275,7 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
-msgid ""
-"the disc's menus name {count} of its titles exactly (their buttons' "
-"words): saved"
+msgid "the disc's menu files name {count} of its titles: saved"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1285,6 +1293,13 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "the menus' words for {titles}: which film each is, worked out again"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"TheDiscDB names {title} otherwise than the menus: {theirs} (the menus: "
+"{ours})"
 msgstr ""
 
 #: disc_detective/scan.py

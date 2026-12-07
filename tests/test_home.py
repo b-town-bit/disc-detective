@@ -714,3 +714,52 @@ def test_a_labels_description_goes_to_the_packet_as_theirs(tmp_path):
     assert dict(zip([t[2] for t in ident["titles"]], ident["descriptions"]))["The Hidden Secrets"] == "A look back through the films."
     text = core.packet_checklist(pk)
     assert "| The Hidden Secrets | S/E |" not in text and "A look back through the films. |" in text
+
+
+def test_a_label_the_menus_files_gave_is_theirs_not_yours(tmp_path):
+    """A label the scan saved off the disc's menu files is marked as theirs (LABEL_MENUS): said so in what the scan
+    says and in a packet, which asks for a look before it's sent; put right by a later scan that reads it better,
+    never one of yours. A library from before sources were kept: its labels all yours."""
+    import sqlite3
+    from disc_detective import scan
+    old = tmp_path / "old.sqlite"
+    c = sqlite3.connect(str(old))
+    c.execute("CREATE TABLE labels (hash TEXT, title_id TEXT, type TEXT, title TEXT, season INT, episode INT, "
+              "updated TEXT, PRIMARY KEY (hash, title_id))")
+    c.execute("INSERT INTO labels VALUES ('A', '00260.mpls', 'Extra', 'Timon', NULL, NULL, '2026')")
+    c.commit()
+    c.close()
+    assert core.get_labels(core.library_open(str(old)), "A") == {
+        "00260.mpls": {"type": "Extra", "title": "Timon", "season": None, "episode": None}}
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    h = "S" * 32
+    with con:
+        con.execute("INSERT INTO discs (hash, format, label, status, best_guess, truth, first_seen, last_seen) "
+                    "VALUES (?, 'Blu-ray', 'SA', 'x', 'The Sorcerer''s Apprentice (2010)', "
+                    "'The Sorcerer''s Apprentice (2010)', '2026', '2026')", (h,))
+        for tid in ("00260.mpls", "00251.mpls"):
+            con.execute("INSERT INTO titles (hash, title_id, role, duration) VALUES (?, ?, 'extra', 263)", (h, tid))
+    mine = core.get_labels(con, h)
+    tm = {"type": "Extra", "title": "Discover Blu-rayTM3D With Timon & Pumbaa"}
+    assert scan.save_menu_label(con, h, mine, "00260.mpls", tm)
+    assert core.get_labels(con, h)["00260.mpls"]["source"] == core.LABEL_MENUS
+    assert not scan.save_menu_label(con, h, mine, "00260.mpls", tm)            # (as they said before)
+    better = dict(tm, title="Discover Blu-ray 3D With Timon & Pumbaa")
+    assert scan.save_menu_label(con, h, mine, "00260.mpls", better)            # (read better: put right)
+    assert core.get_labels(con, h)["00260.mpls"]["title"] == better["title"]
+    # yours: never put right by the menus, a label of theirs you've saved yours from then on
+    core.set_label(con, h, "00251.mpls", "Extra", "Magic in the City")
+    assert not scan.save_menu_label(con, h, core.get_labels(con, h), "00251.mpls", {"type": "Extra", "title": "Magic"})
+    assert core.get_labels(con, h)["00251.mpls"] == {"type": "Extra", "title": "Magic in the City", "season": None,
+                                                      "episode": None}
+    # what the scan says of it, and a packet's word on it
+    titles = [{"id": "00260.mpls", "role": "junk", "note": ""}]
+    core.apply_labels(titles, core.get_labels(con, h))
+    assert titles[0]["note"] == "from the menus: Extra"
+    log = "\n".join(['CINFO:2,0,"SA"', 'TINFO:0,9,0,"0:04:23"', 'TINFO:0,16,0,"00260.mpls"', 'TINFO:0,27,0,"t00.mkv"',
+                     'TINFO:1,9,0,"0:04:23"', 'TINFO:1,16,0,"00251.mpls"', 'TINFO:1,27,0,"t01.mkv"'])
+    pk = core.build_packet(con, h, log, str(tmp_path / "p"))
+    lab = {l["our_title"]: l for l in pk["labels"]}
+    assert lab["00260.mpls"]["note"] == "read off its menus" and lab["00260.mpls"]["from_menus"]
+    assert lab["00251.mpls"]["note"] == "your label" and not lab["00251.mpls"].get("from_menus")
+    assert "Read off the disc's menus, not looked over by you: 00260.mpls." in core.packet_checklist(pk)

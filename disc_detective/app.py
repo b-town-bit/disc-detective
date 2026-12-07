@@ -34,7 +34,7 @@ from tkinter import font as tkfont
 from . import core as di
 from . import i18n
 from .i18n import N_, ui as _, ui_n
-from .kinds import Role, Type, join_title, title_parts
+from .kinds import Role, Type, join_title, pip_of, title_parts
 from . import makemkv
 from . import tools
 from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, short_films,
@@ -200,11 +200,38 @@ def hidden_roles(include_extras):
     return TitlePicker.HIDDEN + (() if include_extras else (Role.EXTRA,))
 
 
-def under_more(role, kind, include_extras):
+def preview_language(t, lang=None):
+    """The language to preview a title in: the one its menus play it in (its "spoken": a dub's own, "hu"), else the
+    rip plan's (lang: core.rip_language -- this computer's, or with original languages preferred the film's own)."""
+    return ((t or {}).get("spoken") or {}).get("code") or lang
+
+
+def forced_pid(t):
+    """The PID of a title's subtitles in this computer's language (core.system_language: as a player's settings, the
+    film's own language aside), to preview only their forced lines (bdmenus.watch_playlist); None where it has none."""
+    mine = di.system_language()
+    return next((s.get("pid") for s in (t or {}).get("subs") or [] if mine and s.get("lang") == mine), None)
+
+
+def spoken_pid(t, lang=None):
+    """The PID of the audio stream to preview a title in: the one its menus play it with (its "spoken":
+    scan.film_languages -- a dub's own language, Toy Story's Hungarian 0x1104), else its first in the rip plan's
+    language (lang: core.rip_language), as a player picks; None where neither says (the player's pick)."""
+    place, audio = ((t or {}).get("spoken") or {}).get("audio"), (t or {}).get("audio") or []
+    if place is not None and 0 <= place < len(audio):
+        return audio[place].get("pid")
+    return next((a.get("pid") for a in audio if lang and a.get("lang") == lang), None)
+
+
+def under_more(role, kind, include_extras, foreign=False):
     """Whether Edit titles keeps a title under Show more, waiting there to be confirmed or not (never
     counted UNCONFIRMED): by what it's down as (kind: the menus' type, TheDiscDB's, yours), the film and
     episodes always in view, an ad never, an extra unless extras are ripped (Include extras); else, a
-    repeat, a play-all, a piece of the film, a logo or a menu loop, by the scan's role (hidden_roles)."""
+    repeat, a play-all, a piece of the film, a logo or a menu loop, by the scan's role (hidden_roles). foreign:
+    the film in another language than the rip plan's (core.language_aside), or a picture-in-picture mode nobody's
+    named (kinds.pip_of), with the rest under Show more."""
+    if foreign:
+        return True
     if kind in (Type.MAIN_MOVIE, Type.EPISODE):
         return False
     if kind == Type.PROMO:
@@ -807,12 +834,23 @@ def keep_on_screen(top, x=None, y=None, w=None, h=None):
         top.geometry("+%d+%d" % (nx - edge, ny - bar))
 
 
+def play_all_named(note):
+    """(name, type) the menus give a play-all, after its note (scan.name_play_alls: ' -- the menus call it "Deleted
+    Scenes" (DeletedScene)'); (None, None) for none."""
+    m = re.search(r' -- the menus call it "(.*)"(?: \((\w+)\))?$', note or "")
+    return (m.group(1), m.group(2)) if m else (None, None)
+
+
 def play_all_text(note):
     """What a play-all row says in Edit titles, from the scan's note ("plays Title 16, Title 17,
-    Title 18"): "Play-all of Titles 16-18" (runs joined up, others listed)."""
+    Title 18"): "Play-all of Titles 16-18" (runs joined up, others listed); named by its menus where they name it
+    (scan.name_play_alls: its page's heading), "Play-all: Deleted Scenes (Titles 16-18)" -- "Play All" alone says
+    nothing of what it plays."""
+    named = re.search(r' -- the menus call it "(.*)"(?: \(\w+\))?$', note or "")
+    note = note[:named.start()] if named else note
     nums = [int(n) for n in re.findall(r"Title (\d+)", note or "")]
     if not nums:
-        return _("Play-all")
+        return _("Play-all: {name}", name=named.group(1)) if named else _("Play-all")
     runs = []
     for n in nums:
         if runs and n == runs[-1][1] + 1:
@@ -820,6 +858,9 @@ def play_all_text(note):
         else:
             runs.append([n, n])
     said = ", ".join("%d" % a if a == b else "%d–%d" % (a, b) for a, b in runs)
+    if named:
+        return ui_n("Play-all: {name} (Title {numbers})", "Play-all: {name} (Titles {numbers})", len(nums),
+                    name=named.group(1), numbers=said)
     return ui_n("Play-all of Title {numbers}", "Play-all of Titles {numbers}", len(nums), numbers=said)
 
 
@@ -975,6 +1016,8 @@ class App:
         self.source = tk.StringVar(value=self.settings.get("drive", ""))
         self.outdir = tk.StringVar(value=self.settings.get("outdir", os.path.join(os.path.expanduser("~"), "Videos", "Rips")))
         self.extras = tk.BooleanVar(value=self.settings.get("extras", False))
+        # (a film in its original language by default, not this computer's: core.rip_language)
+        self.original = tk.BooleanVar(value=self.settings.get("original_language", False))
         self._drive_models = dict(self.settings.get("drive_models") or {})     # (as last found)
         self._build()
         self.refresh_drives(initial=True)
@@ -1344,6 +1387,8 @@ class App:
         m.add_command(label=_("Rip to: {folder}…", folder=short_path(self.outdir.get())), command=self.pick_out)
         if not (self.rep or {}).get("extras_disc"):     # a bonus disc rips its extras already
             m.add_checkbutton(label=_("Include extras"), variable=self.extras, command=self.options_changed)
+        m.add_checkbutton(label=_("Foreign films and shows in their original language"), variable=self.original,
+                          command=self.options_changed)
         m.add_command(label=_("Choose titles…"), command=self.choose_titles,
                       state="normal" if self.rep else "disabled")
         m.add_command(label=_("Edit titles…"), command=self.edit_titles,
@@ -1519,7 +1564,8 @@ class App:
                                    arrow_enabled=bool(self.rep) and not busy)
 
     def remember(self):
-        self.settings.update(drive=self.source.get(), outdir=self.outdir.get(), extras=self.extras.get())
+        self.settings.update(drive=self.source.get(), outdir=self.outdir.get(), extras=self.extras.get(),
+                             original_language=self.original.get())
         save_settings(self.settings)
 
     def source_name(self):
@@ -2608,8 +2654,11 @@ class App:
         # (the rows Edit titles asks you to confirm: a title it lists in view, the menus' word on it, not
         # yours; not one under Show more, an ad or an extra that isn't being ripped: it asks nothing of you)
         roles = {t["id"]: t.get("role") for t in rep.get("titles") or [] if t.get("role") in TitlesDialog.ORDER}
+        lang = di.rip_language(rep, self.original.get())
+        foreign = {t["id"] for t in rep.get("titles") or [] if di.language_aside(t, rep, lang)}
         return [tid for tid, lab in (rep.get("detected") or {}).items() if tid in roles and tid not in (rep.get("labels") or {})
-                and lab.get("note") != NOT_IN_MENUS and not under_more(roles[tid], lab.get("type"), self.extras.get())]
+                and lab.get("note") != NOT_IN_MENUS and not under_more(roles[tid], lab.get("type"), self.extras.get(),
+                                                                      tid in foreign)]
 
     def show_waiting(self):
         """The rip card's "3 UNCONFIRMED" pill: titles the scan's stakeout named that wait for you
@@ -2690,7 +2739,7 @@ class App:
         """Must run on the Tk thread unless extras/selected are passed in (Tk variables aren't thread-safe)."""
         titles = mk_titles if mk_titles is not None else preview_titles(self.rep)
         return plan_rip(self.rep, titles, self.extras.get() if extras is None else extras,
-                        self.selected if selected == "current" else selected)
+                        self.selected if selected == "current" else selected, self.original.get())
 
     def show_plan_summary(self):
         plan = self.current_plan()
@@ -3207,7 +3256,7 @@ class App:
         self.set_status(_("Sending the disc to the lab (MakeMKV)…"))
         # read every setting here, on the Tk thread; the worker only gets plain values
         job = self.mkv_scan if self.mkv_scan and self.mkv_scan["hash"] == self.rep["content_hash"] else None
-        opts = {"extras": bool(self.extras.get()),
+        opts = {"extras": bool(self.extras.get()), "original": bool(self.original.get()),
                 "selected": set(self.selected) if self.selected is not None else None, "prescan": job}
         self.run_bg(self._rip_worker, exe, self.source.get(), out, self.rep, opts)
 
@@ -3250,6 +3299,8 @@ class App:
             cmd += ["--titles", ",".join(sorted(opts["selected"]))]
         if opts["extras"]:
             cmd.append("--extras")
+        if opts.get("original"):
+            cmd.append("--original-language")
         req = self.engine.request(cmd, state=rep, on_event=told)
         self.rip_job = req
         if self.cancelled:
@@ -3733,7 +3784,8 @@ class TitlePicker:
         you hadn't changed follow the new plan; ones you had stay)."""
         rep = self.app.rep
         old_default = getattr(self, "default", None)
-        self.default = {p["title_id"] for p in plan_rip(rep, preview_titles(rep), self.app.extras.get())}
+        self.default = {p["title_id"] for p in plan_rip(rep, preview_titles(rep), self.app.extras.get(),
+                                                        original=self.app.original.get())}
         if self.current is None:
             self.current = set(self.app.selected if self.app.selected is not None else self.default)
         else:
@@ -3744,19 +3796,21 @@ class TitlePicker:
         self.vars = {}
         rows = di.without_lost_copies([t for t in rep["titles"] if t["role"] in self.ORDER])
         self.names = {}
-        for p in plan_rip(rep, preview_titles(rep), True, selected={t["id"] for t in rows}):
+        for p in plan_rip(rep, preview_titles(rep), True, selected={t["id"] for t in rows}, original=self.app.original.get()):
             self.names[p["title_id"]] = p["dest"].split("/")[-1]
         # what each title is, by the same word Edit titles starts from (yours, TheDiscDB's, the
         # menus', the scan's)
         items, guesses = discdb_items((rep.get("discdb") or {}).get("hit")), scan_names(rep)
-        self.words = {t["id"]: title_word(t, rep.get("labels") or {}, items, rep.get("detected") or {}, guesses)[0]
-                      for t in rows}
+        said = {t["id"]: title_word(t, rep.get("labels") or {}, items, rep.get("detected") or {}, guesses) for t in rows}
+        self.words = {tid: w for tid, (w, _src) in said.items()}
+        # (a picture-in-picture mode nobody's named: kinds.pip_of, with the extras, as Edit titles has it)
+        self.pips = {tid: pip_of(t) for t in rows for tid in [t["id"]] if pip_of(t) and said[tid][1] == "scan"}
 
         def place(t):
             """Episodes by season and episode as they'll be named (then by title); the rest by title."""
             code = re.search(r"\bs(\d+)e(\d+)", self.names.get(t["id"], ""), re.I) if t["role"] == Role.EPISODE else None
             ep = (int(code.group(1)), int(code.group(2))) if code else (9999, t.get("episode_index") or 9999)
-            return (self.ORDER[t["role"]], ep, di._natural(t["id"]))
+            return (self.ORDER[self.role(t)], ep, di._natural(t["id"]))
         self.rows = sorted(rows, key=place)
         self.refill()
 
@@ -3770,8 +3824,8 @@ class TitlePicker:
             ttk.Label(body, text=head, style="Sub.TLabel").grid(row=0, column=col, sticky="w", padx=(0, 10))
         self.vars = {}
         roles = hidden_roles(self.app.extras.get())
-        hidden = [t for t in self.rows if t["role"] in roles]
-        shown = [t for t in self.rows if self.show_all.get() or t["role"] not in roles
+        hidden = [t for t in self.rows if self.role(t) in roles]
+        shown = [t for t in self.rows if self.show_all.get() or self.role(t) not in roles
                  or t["id"] in self.current]
         for r, t in enumerate(shown, 1):
             v = tk.BooleanVar(value=t["id"] in self.current)
@@ -3797,11 +3851,18 @@ class TitlePicker:
         if self.top.state() != "withdrawn":    # grown (Show more): still on screen
             keep_on_screen(self.top)
 
+    def role(self, t):
+        """A row's place in the list (ORDER) and under Show more: the scan's role, but a picture-in-picture mode
+        nobody's named an extra (the user's, 2026-12-07: not up with the film's real cuts)."""
+        return Role.EXTRA if t["id"] in self.pips else t["role"]
+
     def what(self, t):
         """What a title is, by Edit titles' word on it, in plain words: its type and name
         ("Feature: Signature Edition", "Deleted Scene: Campfire", "Episode 2: The Spelling Bee");
-        a copy or a play-all by what it repeats."""
+        a copy or a play-all by what it repeats, a picture-in-picture mode by its film."""
         word = self.words.get(t["id"]) or {}
+        if t["id"] in self.pips:
+            return _("Picture-in-picture mode of {title}", title=self.pips[t["id"]])
         twin = re.match(r"same video as (.+?)\s*$", t.get("note") or "") if t["role"] == Role.DUPLICATE else None
         if twin:
             return _("Copy of {title}", title=twin.group(1))
@@ -3862,6 +3923,7 @@ class TitlesDialog:
         # put right by its pencil, nothing to change otherwise; no Detect titles, nothing to watch)
         self.app, self.h, self.rep, self.on_save, self.on_close = app, h, rep, on_save, on_close
         self.review = review
+        self.lang = None                          # (the rip plan's language: core.rip_language, once asked)
         self.sent = set()                         # (review: the titles its packet labels)
         self.unnamed = set()                      # (and those you've typed but not named: left out till named)
         args = app.scan_args()
@@ -3945,6 +4007,18 @@ class TitlesDialog:
                                (_(" What Detect titles finds is saved once you confirm it.") if self.detect_btn else ""),
                   style="DeskSub.TLabel", wraplength=720, justify="left")
         self.intro.pack(anchor="w", pady=(2, 10))
+        # (TheDiscDB naming many titles otherwise than the disc's menus, the scan says: worth a look)
+        odd = (rep or {}).get("discdb_disagrees") or []
+        self.discdb_note = None
+        if odd and not review:
+            self.discdb_note = ttk.Label(
+                body, text=ui_n("TheDiscDB names {count} title otherwise than this disc's menus ({titles}). The "
+                                "menus' names are used: worth a look, and maybe corrections for TheDiscDB.",
+                                "TheDiscDB names {count} titles otherwise than this disc's menus ({titles}). The "
+                                "menus' names are used: worth a look, and maybe corrections for TheDiscDB.",
+                                len(odd), count=len(odd), titles=", ".join(odd)),
+                style="DeskSub.TLabel", wraplength=720, justify="left")
+            self.discdb_note.pack(anchor="w", pady=(0, 10))
         # a disc of several films (the disc on the desk): which film each title is, and its name
         self.film_cells = {}
         self.coll_name = tk.StringVar(value="")
@@ -4031,7 +4105,10 @@ class TitlesDialog:
         if self.rep is not None:
             titles = [{"id": t["id"], "role": t["role"], "duration": t["duration"], "note": t.get("note"),
                        "clips": t.get("clip_list") or [], "episode_index": t.get("episode_index"),
-                       "sub": tracks_text((stored.get(t["id"]) or {}).get("tracks")) or t.get("video") or ""}
+                       "sub": tracks_text((stored.get(t["id"]) or {}).get("tracks"),
+                                          t.get("spoken")) or t.get("video") or "",
+                       # (the language its menus play it in: a dub not watched here under Show more, previewed in it)
+                       **{k: t[k] for k in ("spoken", "audio") if t.get(k)}}
                       for t in self.rep.get("titles") or [] if t["role"] in self.ORDER]
         elif self.review:
             # (Help TheDiscDB's: the titles the packet labels, and under Show more those it leaves blank that aren't
@@ -4130,7 +4207,8 @@ class TitlesDialog:
         if self.review:                           # (Help TheDiscDB's: what goes in labelled, the rest blank)
             under = lambda t: t["id"] not in self.sent
         else:
-            under = lambda t: under_more(t["role"], self.state[t["id"]]["was"].get("type"), include)
+            under = lambda t: under_more(t["role"], self.state[t["id"]]["was"].get("type"), include,
+                                         bool(self.dub(t) or self.pip(t)))
         hidden = sorted((t for t in self.rows if under(t)), key=order)
         shown = sorted((t for t in self.rows if not under(t)), key=order) + (hidden if self.show_all.get() else [])
         self.shown = [t["id"] for t in shown]     # (the rows, in their order)
@@ -4160,7 +4238,26 @@ class TitlesDialog:
         if opened and t["id"] in self.unlocked:
             return False
         copy = t["role"] == Role.DUPLICATE and re.match(r"same video as (.+?)\s*$", t.get("note") or "")
-        return bool(copy) or bool(piece_text(t)) or (t["role"] == Role.PLAY_ALL and self.state[t["id"]]["from"] == "scan")
+        return bool(copy) or bool(piece_text(t)) or bool(self.dub(t)) or bool(self.pip(t)) or \
+            (t["role"] == Role.PLAY_ALL and self.state[t["id"]]["from"] == "scan")
+
+    def dub(self, t):
+        """The language of the film a row is, where the rip plan sets it aside (the film in another language
+        than the plan's: core.language_aside), else "": a row with nothing to change, with the copies, its pencil
+        to open it."""
+        if self.review or not self.rep:
+            return ""
+        if self.lang is None:
+            self.lang = di.rip_language(self.rep, self.app.original.get()) or ""
+        return ((t.get("spoken") or {}).get("language") or "") if di.language_aside(t, self.rep, self.lang) else ""
+
+    def pip(self, t):
+        """The film a row is a picture-in-picture mode of (kinds.pip_of: Maximum Movie Mode), where nobody's named it
+        (yours, TheDiscDB's, the menus'), else None: a row with nothing to change, with the copies under Show more, its
+        pencil to rip it all the same."""
+        if self.review or not self.state.get(t["id"]) or self.state[t["id"]]["from"] != "scan":
+            return None
+        return pip_of(t)
 
     def found(self):
         """The rows Detect titles has a word on (to confirm, or not)."""
@@ -4195,7 +4292,9 @@ class TitlesDialog:
             return
         if self.inert(t) and not self.review:     # a copy, a piece, a Play All: nothing to say of it but what it is
             twin = re.match(r"same video as (.+?)\s*$", t.get("note") or "") if t["role"] == Role.DUPLICATE else None
-            said = _("Copy of {title}", title=twin.group(1)) if twin else piece_text(t) or play_all_text(t.get("note"))
+            said = _("Copy of {title}", title=twin.group(1)) if twin else piece_text(t) or (
+                _("The film in {language}", language=self.dub(t)) if self.dub(t) else
+                _("Picture-in-picture mode of {title}", title=self.pip(t)) if self.pip(t) else play_all_text(t.get("note")))
             ttk.Label(g, text=said, style="Sub.TLabel").grid(row=r, column=col["TYPE"], columnspan=4, sticky="w", padx=(0, 6))
             # (to put right all the same: its type and name brought in)
             pen = th.link(g, "", lambda: self.unlock(tid), style="DeskLink.TLabel", icon="edit")
@@ -4256,6 +4355,18 @@ class TitlesDialog:
         if self.locked:
             return
         self.unlocked.add(tid)
+        # (a play-all the menus name: its type and name theirs, as Detect titles' words are, to keep or change --
+        # "Deleted Scenes", a DeletedScene; saved as yours on Save, cleared in a click)
+        s, t = self.state.get(tid), next((t for t in self.rows if t["id"] == tid), None)
+        name, kind = play_all_named(t.get("note")) if t and t["role"] == Role.PLAY_ALL else (None, None)
+        if s is not None and name and not (s["type"] or s["title"]):
+            s["type"], s["title"] = (kind if kind in di.LABEL_TYPES else "Extra"), name
+        # (the film in a language not watched here: the film, by its language's name -- "Hungarian")
+        if s is not None and t and self.dub(t) and not s["title"] and s["type"] in ("", None, Type.MAIN_MOVIE):
+            s["type"], s["title"] = Type.MAIN_MOVIE, self.dub(t)
+        # (a picture-in-picture mode: an extra, as TheDiscDB has most -- its name yours to give)
+        if s is not None and t and self.pip(t) and not s["title"] and s["type"] in ("", None, Type.MAIN_MOVIE):
+            s["type"] = Type.EXTRA
         self.refill()
 
     def clear_row(self, tid):
@@ -4492,20 +4603,23 @@ class TitlesDialog:
         if tid.endswith(".m2ts"):
             self.watch_clip(tid)
             return
+        # (heard in the language a player set as yours would pick: a dub in its own -- preview_language)
+        t = next((x for x in self.rep.get("titles") or [] if x["id"] == tid), {})
+        lang = di.rip_language(self.rep, self.app.original.get())
         if tid.endswith(".mpls") and (self.ffplay or not place):
             from . import bdmenus
-            t = next((x for x in self.rep.get("titles") or [] if x["id"] == tid), {})
             name = title_parts((self.state.get(tid) or {}).get("title"))[0]
             if not bdmenus.watch_playlist(self.rep["path"], tid, self.ffplay, title=_("{tid}  {name}", tid=tid, name=name) if name else tid,
-                                          video=t.get("video_info")):
+                                          video=t.get("video_info"),
+                                          audio=spoken_pid(t, lang), forced=forced_pid(t)):
                 self.show_outcome(_("ffmpeg's player (ffplay) wasn't found: install ffmpeg to watch Blu-ray titles"), th.WAX)
             return
         if place:
             from . import bdmenus
-            if not bdmenus.watch_vlc(self.vlc, self.rep["path"], place["title"]):
+            if not bdmenus.watch_vlc(self.vlc, self.rep["path"], place["title"], preview_language(t, lang)):
                 self.show_outcome(_("VLC's player wasn't found beside it: reinstall VLC, or set its folder in Settings"), th.WAX)
             return
-        if not menus.watch_title(self.vlc, self.rep["path"], int(tid.split()[1])):
+        if not menus.watch_title(self.vlc, self.rep["path"], int(tid.split()[1]), preview_language(t, lang)):
             self.show_outcome(_("VLC's player wasn't found beside it: reinstall VLC, or set its folder in Settings"),
                               th.WAX)
 
@@ -5732,8 +5846,10 @@ class AboutDialog:
         centre_over(top, root)
 
 
-def tracks_text(tracks):
-    """A stored title's tracks in a few words: "1080p · English DTS-HD MA 5.1 +2 · 3 subtitles"."""
+def tracks_text(tracks, spoken=None):
+    """A stored title's tracks in a few words: "1080p · English DTS-HD MA 5.1 +2 · 3 subtitles". spoken: the
+    language its menus play it in (scan.film_languages: a dub's, its stream first in its rip -- "Hungarian AC3
+    5.1 +7"), its stream the one told, by their name for it."""
     try:
         t = json.loads(tracks) if isinstance(tracks, str) else (tracks or {})
     except ValueError:
@@ -5746,9 +5862,12 @@ def tracks_text(tracks):
         parts.append(v["aspect"])
     aud = t.get("audio") or []
     if aud:
-        a = aud[0]
+        place = (spoken or {}).get("audio")
+        lead = place is not None and 0 <= place < len(aud)
+        a = aud[place] if lead else aud[0]
         ch = {1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}.get(a.get("channels"), "")
-        name = _(AUDIO_NAMES[a["lang"]]) if a.get("lang") in AUDIO_NAMES else (a.get("lang") or "?").upper()
+        name = (spoken["language"] if lead and spoken.get("language") else
+                _(AUDIO_NAMES[a["lang"]]) if a.get("lang") in AUDIO_NAMES else (a.get("lang") or "?").upper())
         parts.append(" ".join(x for x in (name, a.get("codec"), ch) if x) + (" +%d" % (len(aud) - 1) if len(aud) > 1 else ""))
     if t.get("subs"):
         parts.append(ui_n("{n} subtitle", "{n} subtitles", len(t["subs"])))
@@ -6489,6 +6608,17 @@ class SettingsDialog:
         # (the rip menu's own tick, the same setting: either one changes both)
         ttk.Checkbutton(f, text=_("Include extras by default"), variable=self.app.extras,
                         command=self.app.options_changed).grid(row=r, column=0, columnspan=3, sticky="w")
+        r += 1
+        # (a foreign film or show ripped in its own language, not this computer's: core.rip_language -- the rip
+        # menu's too)
+        ttk.Checkbutton(f, text=_("Foreign films and shows in their original language"), variable=self.app.original,
+                        command=self.app.options_changed).grid(row=r, column=0, columnspan=3, sticky="w")
+        r += 1
+        ttk.Label(f, text=_("A film's or show's own language by default (as TMDB has it, with your key in "
+                            "Integrations), rather than this computer's: its version in it ticked, and previews "
+                            "played in it. Rips keep every audio track and subtitle either way."),
+                  style="Sub.TLabel", wraplength=560, justify="left").grid(row=r, column=0, columnspan=3, sticky="w",
+                                                                           padx=(26, 0))
         r += 1
 
         head(_("Detect titles"))

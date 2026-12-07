@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-03 09:33-0600\n"
+"POT-Creation-Date: 2026-12-07 07:19-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -216,8 +216,20 @@ msgid "The suspects named {what}"
 msgstr ""
 
 #: disc_detective/app.py
+#, python-brace-format
+msgid "Play-all: {name}"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "Play-all"
 msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "Play-all: {name} (Title {numbers})"
+msgid_plural "Play-all: {name} (Titles {numbers})"
+msgstr[0] ""
+msgstr[1] ""
 
 #: disc_detective/app.py
 #, python-brace-format
@@ -359,6 +371,10 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Include extras"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Foreign films and shows in their original language"
 msgstr ""
 
 #: disc_detective/app.py
@@ -1273,6 +1289,11 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
+msgid "Picture-in-picture mode of {title}"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
 msgid "Copy of {title}"
 msgstr ""
 
@@ -1322,6 +1343,19 @@ msgstr ""
 #: disc_detective/app.py
 msgid " What Detect titles finds is saved once you confirm it."
 msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid ""
+"TheDiscDB names {count} title otherwise than this disc's menus "
+"({titles}). The menus' names are used: worth a look, and maybe "
+"corrections for TheDiscDB."
+msgid_plural ""
+"TheDiscDB names {count} titles otherwise than this disc's menus "
+"({titles}). The menus' names are used: worth a look, and maybe "
+"corrections for TheDiscDB."
+msgstr[0] ""
+msgstr[1] ""
 
 #: disc_detective/app.py
 msgid "Collection name"
@@ -1391,6 +1425,11 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Watch it"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "The film in {language}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -2548,6 +2587,14 @@ msgid "Include extras by default"
 msgstr ""
 
 #: disc_detective/app.py
+msgid ""
+"A film's or show's own language by default (as TMDB has it, with your key"
+" in Integrations), rather than this computer's: its version in it ticked,"
+" and previews played in it. Rips keep every audio track and subtitle "
+"either way."
+msgstr ""
+
+#: disc_detective/app.py
 msgid "Detect titles from a DVD's menus"
 msgstr ""
 
@@ -3511,6 +3558,13 @@ msgstr ""
 #: disc_detective/core.py
 #, python-brace-format
 msgid ""
+"Read off the disc's menus, not looked over by you: {titles}. Worth a look"
+" in Edit titles (each one's menu button is there) before you submit."
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid ""
 "Leave the other {n} title blank (play-alls, copies, pieces, short clips "
 "and titles not labelled yet)."
 msgid_plural ""
@@ -4160,6 +4214,12 @@ msgstr ""
 
 #: disc_detective/core.py
 msgid "rip: the extras too"
+msgstr ""
+
+#: disc_detective/core.py
+msgid ""
+"rip: a film or show in its original language by default, not this "
+"computer's"
 msgstr ""
 
 #: disc_detective/core.py

@@ -294,6 +294,52 @@ def test_known_without_pressing():
     assert known({"op": "link_tail_page"}) is None
 
 
+def test_a_pages_numbered_list_and_its_ones_read_as_i():
+    """What a page as a whole shows (page_numbers): Toy Story's Toy Story Treats numbered "1. Hobbies" to "15. ...",
+    its 9 and 11 read "q." and "II.": every number dropped, the misread too; its Randy Newman demos' "Plastic
+    Spaceman I" beside "Plastic Spaceman 2"; its sneak peek "Toy Story I & 2"."""
+    treats = ["Play All", "Character Interview", "Posters", "1. Hobbies", "2. Dreams", "8. Thrill Ride",
+              "q. TV Time", "10. Professor Rex", "II. Fast Food", "12. Alien Encounter", ""]
+    assert menus.page_numbers(treats) == ["Play All", "Character Interview", "Posters", "Hobbies", "Dreams",
+                                          "Thrill Ride", "TV Time", "Professor Rex", "Fast Food", "Alien Encounter", ""]
+    # (a page that isn't a numbered list: a "II." or an "I." left as it reads)
+    plain = ["II. The Return", "Making Of", "Trailers", "1. Intro"]
+    assert menus.page_numbers(plain) == plain
+    assert menus.page_numbers(["Plastic Spaceman I", "Plastic Spaceman 2", "Strange Things"])[0] == "Plastic Spaceman 1"
+    assert menus.page_numbers(["Toy Story I & 2", "Tangled"]) == ["Toy Story 1 & 2", "Tangled"]
+    # (an "I" no number stands by, no sibling's ending another: a word, kept)
+    assert menus.page_numbers(["Rocky I", "Rocky II", "Me And I"]) == ["Rocky I", "Rocky II", "Me And I"]
+    # the DVD menus' lists alike: Enchanted's deleted scenes, no space read after a number, a flourished "I" read
+    # "1" (with a space read before it or not); Muppets from Space's outtakes, a "10." misread "lO."
+    scenes = ["Play All", "1.A Lock Of Prince Edward's Hair", "2. Leaving Karate", "3. 1 Am Not Waiting For My Prince",
+              "4.Hotdogs On The Bridge"]
+    assert menus.page_numbers(scenes) == ["Play All", "A Lock Of Prince Edward's Hair", "Leaving Karate",
+                                          "I Am Not Waiting For My Prince", "Hotdogs On The Bridge"]
+    outtakes = ["8. The Return of Art Linkletter!", "9. Cardshark Serenade", "lO. This Elevator Is Going Down",
+                "11. I'm Weird for You"]
+    assert menus.page_numbers(outtakes)[2] == "This Elevator Is Going Down"
+    # (a number the name starts with, after its list number, stays the name's: nice_name takes the list's off)
+    assert menus.page_numbers(["1. Intro", "2. Trailer", "3. 101 Dalmatians"])[2] == "3. 101 Dalmatians"
+    assert menus.nice_name("3. 101 Dalmatians") == "101 Dalmatians"
+
+
+def test_a_play_all_is_named_by_its_pages_heading():
+    """A Play All's name (play_all_name, the user's, 2026-12-05): its page's heading for a button saying no more
+    than "Play All", in "Play All"'s place for one saying more; a button not saying it keeps its words (Chuck's
+    "Declassified Scenes"); no heading, no name for a "Play All"."""
+    assert menus.play_all_name("PLAY ALL", "DELETED SCENES") == "Deleted Scenes"
+    assert menus.play_all_name("Play All With Intro", "Story") == "Story With Intro"
+    assert menus.play_all_name("Play Aly", "Galleries") == "Galleries"            # (OCR's Play All)
+    assert menus.play_all_name("Declassified Scenes", "Deleted") == "Declassified Scenes"
+    assert menus.play_all_name("Play All", "") == "" and menus.play_all_name("Play All With Intro", None) == ""
+    # (through the one namer, as every disc's titles are: its type what its heading says it plays)
+    got = menus.name_extras([{"key": 1, "name": "Play All", "heading": "DELETED SCENES", "play_all": True},
+                             {"key": 2, "name": "Play All With Intro", "heading": "Story", "play_all": True},
+                             {"key": 3, "name": "Play All", "heading": "", "play_all": True}])
+    from disc_detective.core import Type
+    assert got == {1: (Type.DELETED_SCENE, "Deleted Scenes", ""), 2: (Type.EXTRA, "Story With Intro", "")}
+
+
 def test_button_words():
     assert menus._wordy("AN INVITATION TO FATHER OF THE BRIDE (10:35)") > menus._wordy("—" + "\" 4 | 2.A kh 8")
     assert menus._wordy("5. MEETING HIS FOLKS") > 0 > menus._wordy("4G 7: Ly")
@@ -2649,6 +2695,31 @@ def test_a_play_all_button_named_by_its_heading_when_nothing_else_plays_its_titl
     scene = {"n": 3, "rect": [0, 40, 9, 49], "text": "The Long Goodbye", "plays": {"title": 6, "chapter": 1, "seconds": 140.0}}
     labels = menus.detected_labels(menus.menu_titles(out([scene])), titles)
     assert "Title 5" not in labels and labels["Title 6"]["title"] == "The Long Goodbye"
+
+
+def test_a_play_all_with_its_scenes_buttons_is_named_for_its_row_by_its_page():
+    """A DVD page's Play All beside its pieces' own buttons: no label, but a name for its row by the one namer
+    (play_all_names), from what says what's on its page -- its page's heading line, or the button pressed to reach
+    it, the fuller of the two where one is read short (Wallace & Gromit's "Cracking", its button "Cracking
+    Contraptions Cracking", OCR's echo dropped)."""
+    def out(line):
+        return {"reader": "rapidocr", "pages": [
+            {"domain": 1, "page": 1, "program": 1, "route": [], "image": "m.png", "heading": "", "buttons": [
+                {"n": 1, "rect": [0, 20, 9, 29], "text": "Play Movie", "plays": {"title": 1, "chapter": 1, "seconds": 5292.0}},
+                {"n": 2, "rect": [0, 0, 9, 9], "text": "Cracking Contraptions Cracking"}]},
+            {"domain": 1, "page": 2, "program": 1, "route": [{"page": 1, "program": 1, "button": 2}], "image": "p.png",
+             "heading": "Cracking all of it, every word on the page", **({"heading_line": line} if line else {}),
+             "buttons": [
+                 {"n": 1, "rect": [0, 0, 9, 9], "text": "Play All", "plays": {"title": 5, "chapter": 1, "seconds": 300.0}},
+                 {"n": 2, "rect": [0, 20, 9, 29], "text": "Soccamatic", "plays": {"title": 6, "chapter": 1, "seconds": 140.0}},
+                 {"n": 3, "rect": [0, 40, 9, 49], "text": "Shopper 13", "plays": {"title": 7, "chapter": 1, "seconds": 160.0}}]}]}
+    for line in ("Cracking", None):
+        found = menus.menu_titles(out(line))
+        assert found["play_all_said"][5]["heading"] == "Cracking Contraptions"
+        assert menus.play_all_names(found["play_all_said"]) == {5: ("Extra", "Cracking Contraptions")}
+    found = menus.menu_titles(out("Bonus Shorts"))
+    assert menus.play_all_names(found["play_all_said"]) == {5: ("Short", "Bonus Shorts")}
+    assert menus._echo_dropped("New York New York") == "New York New York"
 
 
 def test_what_plays_before_the_menu_is_previews_only_if_long_enough_and_numbered():

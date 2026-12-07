@@ -285,14 +285,16 @@ def test_another_language_playlist_is_named():
 def test_blu_ray_audio_and_subtitle_languages():
     item = bytes(32)
     stn = bytearray(14)
-    stn[2], stn[3], stn[4] = 1, 2, 1                       # video, two audio, one subtitle stream
+    stn[2], stn[3], stn[4] = 1, 2, 2                       # video, two audio, two subtitle streams
     stn += bytes([9]) + bytes(9) + bytes([5, 0x1B, (6 << 4) | 1, 0, 0, 0])
     stn += bytes([9]) + bytes(9) + bytes([5, 0x86, (6 << 4) | 1]) + b"eng"
     stn += bytes([9]) + bytes(9) + bytes([5, 0x81, (3 << 4) | 1]) + b"spa"
     stn += bytes([9]) + bytes(9) + bytes([5, 0x90]) + b"fra" + bytes(1)
+    stn += bytes([9, 1, 0x12, 0x01]) + bytes(6) + bytes([5, 0x90]) + b"eng" + bytes(1)   # (on this clip: its PID)
     v = core._stn_video(item + bytes(2) + bytes(stn))
     assert [(a["lang"], a["codec"], a["channels"]) for a in v["audio"]] == [("en", "DTS-HD MA", 6), ("es", "AC3", 2)]
-    assert [x["lang"] for x in v["subs"]] == ["fr"]
+    assert [x["lang"] for x in v["subs"]] == ["fr", "en"]
+    assert [x.get("pid") for x in v["subs"]] == [None, 0x1201]
 
 
 def test_picture_in_picture_copies_and_long_loops():
@@ -366,6 +368,21 @@ def test_extras_that_end_in_a_stub_cell_of_their_own():
     assert role["Title 6"] == ("duplicate", "same video as Title 5")
     assert role["Title 7"][0] == "extra" and role["Title 8"] == ("duplicate", "same video as Title 7")
     assert role["Title 2"][0] == "extra" and role["Title 3"][0] == "junk"
+
+
+def test_a_copy_thediscdb_names_as_the_episode_takes_its_twins_place():
+    """Arrow S1 D1 (2026-12-07): 00062 and 00071 play the same clip, the scan's episode the first, the second its copy;
+    TheDiscDB names 00071 "Honor Thy Father". 00071 the episode, 00062 the copy -- not two episodes, two rips of one,
+    the second named after another episode."""
+    ep = lambda i, role, note="": {"id": "%05d.mpls" % i, "duration": 2545, "role": role, "note": note, "clip_list": "00042"}
+    titles = [ep(51, "episode"), ep(62, "episode"), ep(71, "duplicate", "same video as 00062.mpls")]
+    titles[0]["clip_list"] = "00041"
+    hit = {"titles": [{"source": "00071.mpls", "item": {"type": "Episode", "title": "Honor Thy Father", "season": 1, "episode": 2}}]}
+    core.discdb_roles(titles, hit)
+    role = {x["id"]: (x["role"], x["note"]) for x in titles}
+    assert role["00071.mpls"] == ("episode", "TheDiscDB: Honor Thy Father")
+    assert role["00062.mpls"] == ("duplicate", "same video as 00071.mpls")
+    assert role["00051.mpls"][0] == "episode"
 
 
 def test_discdb_extras_too_short_for_the_scan():
