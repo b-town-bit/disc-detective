@@ -30,6 +30,21 @@ def app_options(monkeypatch, offline=False, label=None):
     monkeypatch.setattr(dd_app, "settings_cli", lambda settings: orig_cli(settings) + words)
 
 
+def tiny_png(path, width=40, height=60):
+    """A small grey PNG (a poster), written by hand: Tk's own PNG writer can hang under pytest's output capture
+    (Python 3.14 on Windows, a test run alone: "called Tcl_Close on channel with refCount > 0" when it times out)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + b"\x80\x80\x80" * width for _ in range(height))
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return str(path)
+
+
 def shown_title(app):
     """The title as shown: the name, and the year beside it in its own label."""
     return (app.title_lbl.cget("text") + " " + app.year_lbl.cget("text")).strip()
@@ -276,8 +291,7 @@ def test_type_ahead_picks_an_exact_imdb_entry(gui, imdb_dir, monkeypatch, tmp_pa
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    png = str(tmp_path / "p.png")
-    tk.PhotoImage(width=40, height=60).write(png, format="png")
+    png = tiny_png(tmp_path / "p.png")
     asked = []
     monkeypatch.setattr(core, "thumbs_for", lambda cands, args: asked.append(len(cands)) or
                         {c["imdb_id"]: png for c in cands})
@@ -302,8 +316,7 @@ def test_type_ahead_picks_an_exact_imdb_entry(gui, imdb_dir, monkeypatch, tmp_pa
 def test_menu_shows_posters_beside_guesses(gui, tmp_path, monkeypatch):
     root, made, pump = gui
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    png = str(tmp_path / "p.png")
-    tk.PhotoImage(width=40, height=60).write(png, format="png")
+    png = tiny_png(tmp_path / "p.png")
     app = dd_app.App(root)
     app.rep = {"content_hash": "B" * 32, "label_parsed": {}, "kind": "movie", "best_guess": "Hercules (1997)",
                "candidates": [{"kind": "movie", "name": "Hercules", "year": 1997, "score": 70, "imdb_id": "tt1", "thumb": png},
