@@ -2374,17 +2374,24 @@ def _first_menu_frames(drive, vlc_dir, out_dir, log=None):
             v.close()
 
 
-def watch_title(folder, source, title):
+def watch_title(folder, source, title, audio=None):
     """Plays one title of a DVD (a drive or a folder) in VLC, in a window of its own: to see
-    what it is. One window: the one opened before is closed first. False if there's no VLC
-    player to open."""
+    what it is. One window: the one opened before is closed first. audio: the language to hear it in
+    ("en": app.preview_language, as a player's settings pick), VLC's own pick where it has none. False if
+    there's no VLC player to open."""
     global _watching
     exe = vlc_player(folder) if folder else None
     if not exe:
         return False
     stop_watching()
-    _watching = subprocess.Popen([exe, dvd_mrl(source) + "#%d" % title], close_fds=True)
+    _watching = subprocess.Popen([exe] + vlc_audio(audio) + [dvd_mrl(source) + "#%d" % title], close_fds=True)
     return True
+
+
+def vlc_audio(lang):
+    """VLC's word for the audio language a title is previewed in (["--audio-language=en"]; [] for none): its
+    own pick where the title has no track in it."""
+    return ["--audio-language=%s" % lang] if lang and re.fullmatch(r"[a-z]{2,3}", lang) else []
 
 
 def stop_watching():
@@ -5957,6 +5964,49 @@ def number_slips(text, is_word=None):
     return " ".join(out)
 
 
+LIST_NUMBER_RE = re.compile(r"^\s*\d{1,2}[.)]\s*(?=\S)")              # ("1. Hobbies", "11) Fast Food")
+# a list's number before a name: "4. J. Jonah Jameson", "2) Leaving...", "1.A Lock Of..." (no space read after it), or
+# "3.1 Am Not Waiting..." (its name's "I" in a flourished capital, read "1"); not a number that's part of the name
+# ("3 Blind Mice", "3. 101 Dalmatians"). On a numbered page, one misread too, a space after it ("q. TV Time",
+# "II. Fast Food", "lO. This Elevator": 9, 11, 10)
+LIST_DROP_RE = re.compile(r"^\s*\d{1,2}[.)]\s*(?=[^\d\s.,]|1\s+[A-Za-z])")
+LIST_SLIP_RE = re.compile(r"^\s*(?:\d{1,2}[.)]\s*|[\dOoIlqg]{1,2}[.)]\s+)(?=[^\d\s.,]|1\s+[A-Za-z])")
+
+
+def list_number_dropped(text, slips=False):
+    """A button's words without the list number before them (LIST_DROP_RE; slips: misread ones too, LIST_SLIP_RE,
+    for a page page_numbers finds numbered), a "1" left alone before a word then its name's "I" ("I Am Not Waiting
+    For My Prince"). The words as they are if nothing would be left."""
+    m = (LIST_SLIP_RE if slips else LIST_DROP_RE).match(text or "")
+    rest = re.sub(r"^1(?=\s+[A-Za-z])", "I", text[m.end():]) if m else ""
+    return rest if rest.strip() else text
+
+
+def _page_key(page):
+    """A page as a key: a state, whether a tuple or a list (read back from crawl.json)."""
+    return tuple(_page_key(p) if isinstance(p, list) else p for p in page) if isinstance(page, (list, tuple)) else page
+
+
+def page_numbers(texts):
+    """A page's button words ([words], one per button, "" for none) with what the page as a whole shows put right:
+    a page most of whose buttons are numbered ("1. Hobbies" ... "8. Thrill Ride", Toy Story's Toy Story Treats;
+    Muppets from Space's outtakes; Enchanted's deleted scenes, "1.A Lock Of...") a list, each button's number
+    dropped, misread or not ("q. TV Time", "II. Fast Food": 9 and 11; list_number_dropped); and a "1" read as "I" --
+    one a number stands by ("Toy Story I & 2"), or one a sibling button's same words end in another number instead
+    ("Plastic Spaceman I" beside "Plastic Spaceman 2"). A list. Blu-ray and DVD pages alike; a button numbered
+    alone nice_name still takes the number off, digits only."""
+    out = [t or "" for t in texts]
+    said = [t for t in out if t.strip()]
+    if len(said) >= 3 and 2 * sum(1 for t in said if LIST_NUMBER_RE.match(t)) >= len(said):
+        out = [list_number_dropped(t, slips=True) for t in out]
+    out = [re.sub(r"\b[Il](?=\s*(?:&|and)\s*\d\b)", "1", t) for t in out]
+    for i, t in enumerate(out):
+        m = re.fullmatch(r"(.*\S)\s+[Il]", t)
+        if m and any(re.fullmatch(re.escape(m.group(1)) + r"\s+[2-9]", u) for u in out):
+            out[i] = m.group(1) + " 1"
+    return out
+
+
 def nice_name(text):
     """A button's words as a name: menus shout in capitals (or whisper in lower case), names
     don't; and OCR's specks from the lettering's backdrop (an underscore, a lone bracket) go."""
@@ -5964,14 +6014,8 @@ def nice_name(text):
     # a word sold with a trademark sign after it, the sign dropped where it's read in the name too, as letters
     # run into the next word ("Discover Blu-rayTM3D With Timon & Pumbaa"; TRADEMARK_RE takes one at the end)
     text = TRADEMARK_WORDS_RE.sub(lambda m: m.group(1) + " ", text)
-    # a list's number before the name ("4. J. Jonah Jameson", "2) Leaving...", "1.A Lock Of...":
-    # no space read after it); not a number that's part of it ("3 Blind Mice", "Stuart Little 2").
-    # A "1" then, alone before a word, is the name's "I" in a flourished capital ("3.1 Am Not
-    # Waiting For My Prince": I Am Not...)
-    listed = re.match(r"^\s*\d{1,2}[.)]\s*(?=[^\d\s.,]|1\s+[A-Za-z])", text)
-    if listed:
-        text = text[listed.end():]
-        text = re.sub(r"^1(?=\s+[A-Za-z])", "I", text)
+    # a list's number before the name, a button alone (a page of them: page_numbers, first)
+    text = list_number_dropped(text)
     if text.count("(") != text.count(")"):
         text = text.replace("(", " ").replace(")", " ")
     text = re.sub(r"\s+", " ", text).strip(" ,.:;-'")     # (quotes: kept in pairs, below)
@@ -6217,6 +6261,8 @@ def menu_titles(out):
                 place = [r["button"] for r in p["route"]] + [b["n"]]
                 plays.append(dict(b["plays"], text=b["text"], promo=promo, kind=kind, via=via, play_all=whole, page=s,
                                   place=place, **({"heading": b["heading"]} if b.get("heading") else {}),
+                                  # (the button pressed to reach its page: what's on it, "Deleted Scenes")
+                                  **({"opener": way[-1]} if way and way[-1] else {}),
                                   **({"description": b["description"]} if b.get("description") else {})))
                 # an ad button's run of titles: ads, all of them (The Sorcerer's Apprentice's Sneak
                 # Peeks: 66, then 70, 74, 78, 84, 88, 92, 94). Not another button's: FastPlay's sneak
@@ -6230,6 +6276,13 @@ def menu_titles(out):
     if not plays:
         return {"feature": None, "extras": [], "promos": []}
     icons = _icon_digits([x["text"] for x in plays if not x.get("after") and not x.get("other")])
+    # (what each page as a whole shows, page_numbers: its list numbers, misread or not, and a "1" read "I" -- the
+    # Blu-ray menus' way too; a button's words as its page has them, by (page, words))
+    on_page = {}
+    for x in plays:
+        if x.get("page") is not None and not x.get("after") and not x.get("other"):
+            on_page.setdefault(_page_key(x["page"]), {}).setdefault(LISTED_RE.sub("", x["text"] or ""), None)
+    paged = {(s, t): u for s, ts in on_page.items() for t, u in zip(ts, page_numbers(list(ts)))}
     by = {}
     for x in plays:
         by.setdefault(x["title"], []).append(x)
@@ -6305,7 +6358,7 @@ def menu_titles(out):
                 for t in sorted(own)] \
         if len(own) >= 2 else []
     film_pages = {p: t for t, p in own.items()}
-    extras, promos, promo_said, play_alls, play_all_names = [], [], {}, [], {}
+    extras, promos, promo_said, play_alls, play_all_said = [], [], {}, [], {}
     for t, xs in sorted(by.items()):
         if t == feature or t in own and features:
             continue
@@ -6323,12 +6376,20 @@ def menu_titles(out):
         text = max((x["text"] for x in xs), key=_wordy)
         if PLAY_ALL_RE.search(text):            # a page's "Play All": its titles, one after another
             play_alls.append(t)
-            # (its heading its name, the user's, if the menus offer nothing else of its titles -- detected_labels;
-            # only a button that says no more than "Play All": one with a name of its own is named by it, Chuck's
-            # "Declassified Scenes")
-            heading = next((x["heading"] for x in xs if x.get("heading")), "")
+            # (its words and what says what's on its page, for the namer -- name_extras, play_all_name: its own
+            # heading, else its page's heading line (not all its page says), else the button pressed to reach the
+            # page; a lone Play All labelled by it, detected_labels, any other's row named, scan.name_play_alls)
+            line = next((pages[x["page"]]["heading_line"] for x in xs
+                         if x.get("page") in pages and pages[x["page"]].get("heading_line")), "")
+            opener = _echo_dropped(next((x["opener"] for x in xs if x.get("opener")), ""))
+            # (the two alike but one read short -- Wallace & Gromit's "Cracking", its button "Cracking
+            # Contraptions": the fuller)
+            fuller = lambda a, b: set(re.findall(r"\w+", a.lower())) < set(re.findall(r"\w+", b.lower()))
+            heading = next((x["heading"] for x in xs if x.get("heading")), "") or \
+                (opener if line and opener and fuller(line, opener) else line or opener)
             if heading:
-                play_all_names[t] = nice_name(heading)
+                play_all_said[t] = {"name": LISTED_RE.sub("", text), "heading": heading,
+                                    "via": next((x["via"] for x in xs if x.get("via")), "")}
             continue
         m = LISTED_RE.search(text)
         listed = int(m.group(1)) * 60 + int(m.group(2)) if m else None
@@ -6338,7 +6399,10 @@ def menu_titles(out):
         # (a menu's words name nothing, "Scene 3" a chapter of the film among them; but a button playing a title
         # of its own from its start isn't a chapter: there "Scene 17" is its name, Chamber of Secrets' deleted scenes)
         own_scene = bool(SCENE_NAME_RE.match(text or "")) and all(x.get("chapter") in (1, None) for x in xs)
-        name = nice_name(_unicon(LISTED_RE.sub("", text), icons)) if named and (own_scene or not _nav_only(text)) else ""
+        bare = LISTED_RE.sub("", text)
+        bare = next((paged[_page_key(x["page"]), bare] for x in xs
+                     if x.get("page") is not None and (_page_key(x["page"]), bare) in paged), bare)
+        name = nice_name(_unicon(bare, icons)) if named and (own_scene or not _nav_only(text)) else ""
         # (or its own button says: Jurassic World's "Deleted Scenes", on a page saying nothing)
         kind = next((x["kind"] for x in xs if x.get("kind")), None) or heading_kind(name)
         sing = kind == Type.MUSIC and any(SING_RE.search(x.get("via") or "") for x in xs) or bool(SING_RE.search(text))
@@ -6402,7 +6466,7 @@ def menu_titles(out):
                  "promo_said": promo_said, "play_alls": play_alls, "opening": opening,
                  "places": {t: p for t, p in places.items() if p}},
                 **({"features": features} if features else {}), **({"play_all_parts": parts} if parts else {}),
-                **({"play_all_names": play_all_names} if play_all_names else {}))
+                **({"play_all_said": play_all_said} if play_all_said else {}))
 
 
 def _menu_parent(pages, s):
@@ -6484,6 +6548,19 @@ def _nav_only(text):
     # ("Set Up" as one: alone, "Up" is a film, WALL-E's trailer for it)
     words = re.findall(r"[a-z]+", re.sub(r"\bset\s*up\b", "setup", (text or "").lower()))
     return bool(words) and all(w in NAV_WORDS for w in words)
+
+
+def _echo_dropped(text):
+    """Words without OCR's echo of their start at their end (a second line of the lettering's art read again:
+    "Cracking Contraptions Cracking", Wallace & Gromit's button): the name once. Only with other words between
+    (not "New York New York", "Tora Tora Tora")."""
+    words = (text or "").split()
+    low = [w.lower() for w in words]
+    for k in range(len(words) // 2, 0, -1):
+        middle = low[k:-k]
+        if low[-k:] == low[:k] and middle and middle[:k] != low[:k]:
+            return " ".join(words[:-k])
+    return text
 
 
 def _heading_name(heading):
@@ -7612,15 +7689,45 @@ def other_films(trailers, film):
 AD_OF_ANOTHER = "a trailer for another film, an ad"
 
 
+def play_all_name(text, heading):
+    """A Play All's name (the user's, 2026-12-05): "Play All" means nothing away from its page, so its page's heading
+    stands in for it -- the heading alone for a button saying no more ("Deleted Scenes"), in its words' place for one
+    saying more ("Play All With Intro": "Deleted Scenes With Intro"). A button not saying "Play All" as read keeps
+    its words. "" for none: no heading to say what a "Play All" plays."""
+    words, heading = nice_name(" ".join((text or "").split())), nice_name(" ".join((heading or "").split()))
+    m = PLAY_ALL_RE.search(words)
+    if not m:
+        return words or heading
+    if not heading:
+        return ""
+    # (the rest of a "Play All" OCR split, gone too: "PlayAl All")
+    rest = (words[:m.start()] + " " + re.sub(r"(?i)^\s*a[li1]{1,3}\b", "", words[m.end():])).strip(" -:,")
+    return nice_name("%s %s" % (heading, rest)) if re.search(r"[A-Za-z]{2}", rest) else heading
+
+
 def name_extras(items, film=None):
     """What each extra is, and what it's called: {key: (type, name, why)}. items: [{"key", "name" (its words,
     put right), "kind" (its page's word on it), "page", "sing" (its page's songs to sing along to),
-    "names_film" (known_films), "via" (its heading, the way there)}]; film: the disc's film, or the show (None on a disc of several films: each
+    "names_film" (known_films), "via" (its heading, the way there), "play_all" (a page's Play All, named by
+    "heading", its page's: play_all_name), "language" (the film in a language its menus offer, a dub: the
+    language its name -- "Hungarian")}]; film: the disc's film, or the show (None on a disc of several films: each
     one's trailer is the disc's own). A song to sing along to: Music, "Sing-Along: <song>"; a trailer for
     another film (other_films): a Promo named as the menus' other ads are, "Previews - Daddy Day Care", why
     AD_OF_ANOTHER; an Easter egg as one; the rest by title_kind. why: "" where the menus said it outright."""
     out, trailers = {}, []
     for it in items:
+        if it.get("language"):
+            # the film in another of the menus' languages: the film, named by the language (Toy Story's six
+            # features, the menus' code naming each one's: "Parisian French", "Flemish")
+            out[it["key"]] = (Type.MAIN_MOVIE, it["language"].strip(), "")
+            continue
+        if it.get("play_all"):
+            # a Play All: its page's heading in "Play All"'s place (play_all_name), the type its heading's -- what
+            # it plays ("Deleted Scenes": DeletedScene); nothing for one no heading says what it plays
+            said = play_all_name(it.get("name"), it.get("heading") or "")
+            if said:
+                out[it["key"]] = title_kind(said, it.get("kind") or heading_kind(it.get("heading"))) + ("",)
+            continue
         if re.search(r"\beaster\s*egg", it.get("name") or "", re.I):
             out[it["key"]] = (Type.EXTRA, "Easter Egg", "")
             continue
@@ -7634,6 +7741,14 @@ def name_extras(items, film=None):
     for key, other in other_films(trailers, film).items():
         out[key] = (Type.PROMO, ad_name({"own": other}), AD_OF_ANOTHER)
     return out
+
+
+def play_all_names(said, film=None):
+    """Each Play All's type and name by the one namer ({key: (type, name)}; said: {key: {"name" (its button's words),
+    "heading" (its page's), "via"}}): for the row of a play-all the scan sets aside -- "Play-all: Deleted Scenes",
+    its edit link bringing them in (DeletedScene, "Deleted Scenes")."""
+    return {k: (str(getattr(kind, "value", kind)), name) for k, (kind, name, _) in
+            name_extras([dict(v, key=k, play_all=True) for k, v in said.items()], film).items()}
 
 
 def with_why(note, why):
@@ -7686,13 +7801,15 @@ def detected_labels(found, titles, keep=(), film=None):
     # a page's Play All: the scan says what it plays (left unlabelled, never an ad) -- unless it's all the menus offer
     # of its titles: then named by its heading, an extra, its titles its pieces (the user's rule, any disc)
     play_alls = {title_id(n) for n in found.get("play_alls") or []}
-    for n, heading in (found.get("play_all_names") or {}).items():
+    for n, reading in (found.get("play_all_said") or {}).items():
         tid = title_id(n)
         parts = [p for p, (w, _, _) in title_pieces(titles, {tid}).items() if w == tid]
         if parts and not any(played(p) for p in parts):
-            play_alls.discard(tid)
-            named[tid] = heading
-            naming.update(name_extras([{"key": tid, "name": heading, "kind": heading_kind(heading)}], film))
+            got = name_extras([dict(reading, key=tid, play_all=True)], film)
+            if got:
+                play_alls.discard(tid)
+                named[tid] = got[tid][1]
+                naming.update(got)
     pieces = title_pieces(titles, {t["id"] for t in titles if played(t["id"])})     # (and those Play Alls' titles)
     # copies the menus play, of titles they don't: labelled in their twin's place
     twins = {}

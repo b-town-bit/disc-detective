@@ -30,6 +30,21 @@ def app_options(monkeypatch, offline=False, label=None):
     monkeypatch.setattr(dd_app, "settings_cli", lambda settings: orig_cli(settings) + words)
 
 
+def tiny_png(path, width=40, height=60):
+    """A small grey PNG (a poster), written by hand: Tk's own PNG writer can hang under pytest's output capture
+    (Python 3.14 on Windows, a test run alone: "called Tcl_Close on channel with refCount > 0" when it times out)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\x00" + b"\x80\x80\x80" * width for _ in range(height))
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                 + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return str(path)
+
+
 def shown_title(app):
     """The title as shown: the name, and the year beside it in its own label."""
     return (app.title_lbl.cget("text") + " " + app.year_lbl.cget("text")).strip()
@@ -276,8 +291,7 @@ def test_type_ahead_picks_an_exact_imdb_entry(gui, imdb_dir, monkeypatch, tmp_pa
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    png = str(tmp_path / "p.png")
-    tk.PhotoImage(width=40, height=60).write(png, format="png")
+    png = tiny_png(tmp_path / "p.png")
     asked = []
     monkeypatch.setattr(core, "thumbs_for", lambda cands, args: asked.append(len(cands)) or
                         {c["imdb_id"]: png for c in cands})
@@ -302,8 +316,7 @@ def test_type_ahead_picks_an_exact_imdb_entry(gui, imdb_dir, monkeypatch, tmp_pa
 def test_menu_shows_posters_beside_guesses(gui, tmp_path, monkeypatch):
     root, made, pump = gui
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
-    png = str(tmp_path / "p.png")
-    tk.PhotoImage(width=40, height=60).write(png, format="png")
+    png = tiny_png(tmp_path / "p.png")
     app = dd_app.App(root)
     app.rep = {"content_hash": "B" * 32, "label_parsed": {}, "kind": "movie", "best_guess": "Hercules (1997)",
                "candidates": [{"kind": "movie", "name": "Hercules", "year": 1997, "score": 70, "imdb_id": "tt1", "thumb": png},
@@ -514,6 +527,11 @@ def test_ticked_version_is_an_edition():
     both = dd_app.plan_rip(rep, dd_app.preview_titles(rep), False, selected={"Title 1", "Title 2"})
     assert [p["dest"] for p in both] == ["Film (1999) {imdb-tt0000009}/Film (1999).mkv",
                                          "Film (1999) {imdb-tt0000009}/Film (1999) {edition-Fullscreen}.mkv"]
+    # a picture-in-picture mode (Maximum Movie Mode) ticked by hand: an extra, never a Plex edition of the film
+    rep["titles"][1].update(edition="Picture-in-Picture", note="Title 1 with picture-in-picture extras (62% the same video, +22 min)")
+    assert dd_app.plan_rip(rep, dd_app.preview_titles(rep), False, selected={"Title 2"})[0]["dest"] == \
+        "Film (1999) {imdb-tt0000009}/Other/Film (1999) - Picture-in-Picture.mkv"
+    assert dd_app.pip_of(rep["titles"][1]) == "Title 1" and dd_app.pip_of(rep["titles"][0]) is None
     # Rush Hour 3: both copies labelled the main film (Fullscreen, Widescreen), so both features:
     # the fullscreen one is still left for you to tick; a film only on disc in 4:3 is ripped
     wide = {"standard": "NTSC", "aspect": "16:9", "letterboxed": False}
@@ -547,6 +565,11 @@ def test_rip_preferences_in_settings(gui, monkeypatch):
     ticks["Include extras by default"].invoke()
     assert app.extras.get() and dd_app.load_settings()["extras"]
     assert "Prefer widescreen" not in ticks
+    # (foreign films in their original language: off by default, the rip menu's too)
+    assert not app.original.get()
+    ticks["Foreign films and shows in their original language"].invoke()
+    assert app.original.get() and dd_app.load_settings()["original_language"]
+    assert "Foreign films and shows in their original language" in [e["label"] for e in app.rip_btn.menu.entries]
     d.close()
 
 
@@ -595,6 +618,18 @@ def test_extras_are_in_the_title_lists_only_when_theyre_ripped(gui, tmp_path, mo
     picker.refill()
     assert "Title 3" in picker.vars                                   # (ticked: stays)
     picker.top.destroy()
+    # a picture-in-picture mode nobody's named (Maximum Movie Mode, the user's 2026-12-07): with the extras, not up
+    # with the film's cuts -- under Show more while extras aren't ripped, after the extras when they are
+    rep["titles"].append({"id": "Title 2", "role": "version", "duration": 7300, "edition": "Picture-in-Picture",
+                          "note": "Title 1 with picture-in-picture extras (62% the same video, +22 min)"})
+    picker = dd_app.TitlePicker(root, app)
+    assert set(picker.vars) == {"Title 1"}
+    picker.show_all.set(True)
+    picker.refill()
+    assert [t["id"] for t in picker.rows][:3] == ["Title 1", "Title 2", "Title 3"]
+    assert picker.what(picker.rows[1]) == "Picture-in-picture mode of Title 1"
+    picker.top.destroy()
+    rep["titles"].pop()
     app.extras.set(True)
     picker = dd_app.TitlePicker(root, app)
     assert set(picker.vars) == {"Title 1", "Title 3"}
@@ -1898,6 +1933,12 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     texts = [w.cget("text") for w in d.area.inner.winfo_children() if w.winfo_class() == "TLabel"]
     assert "Play-all of Titles 16–18, 20" in texts and "Title 15" not in d.vars
     assert dd_app.play_all_text("length equals Title 3") == "Play-all of Title 3"
+    # (named by its menus where they name it: its page's heading, scan.name_play_alls)
+    assert dd_app.play_all_text('plays Title 6, Title 7 -- the menus call it "Story With Intro" (Extra)') == \
+        "Play-all: Story With Intro (Titles 6–7)"
+    assert dd_app.play_all_text('plays 00250.mpls -- the menus call it "Deleted Scenes" (DeletedScene)') == "Play-all: Deleted Scenes"
+    assert dd_app.play_all_named('plays 00250.mpls -- the menus call it "Deleted Scenes" (DeletedScene)') == \
+        ("Deleted Scenes", "DeletedScene")
     d.save()
     assert core.get_labels(core.library_open(app.scan_args().db), rep["content_hash"]) == {}
     d.close()
@@ -1909,6 +1950,7 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     where = d.shown.index("Title 15")
     d.unlock("Title 15")
     assert "Title 15" in d.vars and d.shown.index("Title 15") == where
+    assert not d.vars["Title 15"]["type"].get()          # (no name from its menus: nothing brought in)
     d.vars["Title 15"]["type"].set("DeletedScene")
     d.vars["Title 15"]["title"].set("Deleted Scenes")
     assert d.clear_links["Title 15"].winfo_manager() == "grid"
@@ -1918,6 +1960,65 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     d.vars["Title 15"]["type"].set("DeletedScene")
     d.save()
     assert core.get_labels(core.library_open(app.scan_args().db), rep["content_hash"])["Title 15"]["type"] == "DeletedScene"
+    d.close()
+    # (TheDiscDB naming three or more titles otherwise than the menus, the scan says: a warning to look)
+    rep["discdb_disagrees"] = ["Title 15", "Title 3", "Title 4"]
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert d.discdb_note.cget("text") == "TheDiscDB names 3 titles otherwise than this disc's menus (Title 15, Title 3, Title 4). " \
+        "The menus' names are used: worth a look, and maybe corrections for TheDiscDB."
+    d.close()
+    del rep["discdb_disagrees"]
+    # (the film in a language its menus offer that isn't watched here, a dub: under Show more with the rest)
+    # -- a greyed row at the bottom, as a copy's, its pencil bringing in the film by its language's name
+    rep["titles"].append({"id": "Title 30", "role": "version", "duration": 5000, "note": "the film in Hungarian (its menu's code says)",
+                          "spoken": {"language": "Hungarian", "code": "hu", "audio": None, "dub": True}})
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert "Title 30" not in d.shown
+    d.show_all.set(True)
+    d.refill()
+    rows = {t["id"]: t for t in d.rows}
+    assert "Title 30" not in d.vars and all(d.inert(rows[x]) for x in d.shown[d.shown.index("Title 30"):])
+    texts = [w.cget("text") for w in d.area.inner.winfo_children() if w.winfo_class() == "TLabel"]
+    assert "The film in Hungarian" in texts
+    d.unlock("Title 30")
+    assert (d.vars["Title 30"]["type"].get(), d.vars["Title 30"]["title"].get()) == ("MainMovie", "Hungarian")
+    d.close(ask=False)
+    rep["titles"].pop()
+    # (a picture-in-picture mode nobody names -- Maximum Movie Mode, Deathly Hallows Part 1's 00200, the user's
+    # 2026-12-07: blank and up with the film before -- a greyed row under Show more as a copy's, its pencil an extra)
+    rep["titles"].append({"id": "Title 31", "role": "version", "duration": 6300, "edition": "Picture-in-Picture",
+                          "note": "Title 1 with picture-in-picture extras (62% the same video, +22 min)"})
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert "Title 31" not in d.shown
+    d.show_all.set(True)
+    d.refill()
+    rows = {t["id"]: t for t in d.rows}
+    assert "Title 31" not in d.vars and all(d.inert(rows[x]) for x in d.shown[d.shown.index("Title 31"):])
+    texts = [w.cget("text") for w in d.area.inner.winfo_children() if w.winfo_class() == "TLabel"]
+    assert "Picture-in-picture mode of Title 1" in texts
+    d.unlock("Title 31")
+    assert (d.vars["Title 31"]["type"].get(), d.vars["Title 31"]["title"].get()) == ("Extra", "")
+    d.close(ask=False)
+    rep["titles"].pop()
+    # (its track line its own audio, by the menus' name for it: what its rip plays first)
+    tracks = {"video": {"height": 1080}, "audio": [{"lang": "en", "codec": "DTS-HD MA", "channels": 6},
+                                                   {"lang": "nl", "codec": "AC3", "channels": 6}], "subs": []}
+    assert dd_app.tracks_text(tracks) == "1080p  ·  English DTS-HD MA 5.1 +1"
+    assert dd_app.tracks_text(tracks, {"language": "Flemish", "audio": 1}) == "1080p  ·  Flemish AC3 5.1 +1"
+    # a play-all its menus name (its page's heading: scan.name_play_alls): its edit link brings in their type and
+    # name, saved as yours on Save
+    rep["titles"] += [{"id": "Title 25", "role": "play-all", "duration": 500,
+                       "note": 'plays Title 26, Title 27 -- the menus call it "Deleted Scenes" (DeletedScene)'}]
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    d.show_all.set(True)
+    d.refill()
+    texts = [w.cget("text") for w in d.area.inner.winfo_children() if w.winfo_class() == "TLabel"]
+    assert "Play-all: Deleted Scenes (Titles 26–27)" in texts and "Title 25" not in d.vars
+    d.unlock("Title 25")
+    assert (d.vars["Title 25"]["type"].get(), d.vars["Title 25"]["title"].get()) == ("DeletedScene", "Deleted Scenes")
+    d.save()
+    got = core.get_labels(core.library_open(app.scan_args().db), rep["content_hash"])["Title 25"]
+    assert (got["type"], got["title"]) == ("DeletedScene", "Deleted Scenes")
     d.close()
 
 
@@ -2674,6 +2775,43 @@ def test_the_scan_runs_the_discs_program(monkeypatch):
     assert app.program_map("E:", dict(rep, format="Blu-ray")) is None
     monkeypatch.setattr(menus, "program_map", lambda root, s: (_ for _ in ()).throw(OSError("no disc")))
     assert app.program_map("E:", rep) is None                            # (never fails the scan)
+
+
+def test_the_authors_shorthand_gives_way_to_thediscdbs_fuller_names_everywhere(monkeypatch, tmp_path):
+    """Enchanted (the user's, 2026-12-05): its streams.xml notes ("Lock Hair") under TheDiscDB's fuller names ("A
+    Lock Of Prince Edward's Hair", a Deleted Scene). Not saved as the menus' labels (one saved before goes), the
+    menus' word on it TheDiscDB's from then on -- the plan's names (plan.all_labels) as Edit titles' -- and nothing
+    waiting for you. A note TheDiscDB names the same is saved as before."""
+    import types
+    from disc_detective import bdmenus, plan
+    monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
+    monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
+    monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops: ([], {}))
+    entries = [{"name": "FPL_MainFeature", "playlist": "00001.mpls", "fps": None, "seconds": None},
+               {"name": "SF_DS_1", "playlist": "00008.mpls", "fps": None, "seconds": None},
+               {"name": "SF_B_0", "playlist": "00002.mpls", "fps": None, "seconds": None}]
+    monkeypatch.setattr(bdmenus, "streams_film", lambda root: (entries, {"00008.mpls": "Lock Hair", "00002.mpls": "Bloopers"}))
+    monkeypatch.setattr(bdmenus, "project_pieces", lambda titles, labels: {})
+    monkeypatch.setattr(bdmenus, "project_play_alls", lambda titles, entries: [])
+    monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    h = "F7B687EB" + "0" * 24
+    core.set_label(con, h, "00008.mpls", "Extra", "Lock Hair", source=core.LABEL_MENUS)      # (an earlier scan's)
+    args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
+    hit = {"titles": [{"source": "00001.mpls", "item": {"type": "MainMovie", "title": "Enchanted"}},
+                      {"source": "00008.m2ts", "item": {"type": "DeletedScene", "title": "A Lock Of Prince Edward's Hair"}},
+                      {"source": "00002.m2ts", "item": {"type": "Extra", "title": "Bloopers"}}]}
+    rep = {"format": "Blu-ray", "content_hash": h, "kind": "movie", "candidates": [], "best_guess": "Enchanted (2007)",
+           "discdb": {"hit": hit}, "labels": core.get_labels(con, h),
+           "titles": [{"id": "00001.mpls", "role": "feature", "duration": 7113, "clip_list": "00001"},
+                      {"id": "00008.mpls", "role": "extra", "duration": 90, "clip_list": "00008"},
+                      {"id": "00002.mpls", "role": "extra", "duration": 200, "clip_list": "00002"}]}
+    dd_scan.Scan().bd_menus("E:\\", args, rep)
+    assert sorted(core.get_labels(con, h)) == ["00001.mpls", "00002.mpls"]         # (the shorthand label gone)
+    names = plan.all_labels(rep)
+    assert (names["00008.mpls"]["type"], names["00008.mpls"]["title"]) == ("DeletedScene", "A Lock Of Prince Edward's Hair")
+    assert names["00002.mpls"]["title"] == "Bloopers" and not rep.get("staked_out")
+    con.close()
 
 
 def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):

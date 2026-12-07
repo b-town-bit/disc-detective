@@ -604,7 +604,7 @@ def test_credits_read_to_tell_titles_apart_name_each_title_not_the_disc(monkeypa
 
 
 def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
-    """A step asked for with no state handed in (credits E:\): the disc identified first, a run within the step's
+    """A step asked for with no state handed in (credits E:\\): the disc identified first, a run within the step's
     session -- the case files still open after it, for the step's own identify again."""
     rep0 = {"content_hash": "CD" * 16, "format": "DVD", "kind": "movie", "path": "E:\\", "status": "best guess: x",
             "candidates": [], "discdb": {"hit": None}, "labels": {}, "titles": []}
@@ -648,3 +648,214 @@ def test_a_blu_rays_menu_file_buttons_are_saved_to_look_at(tmp_path, monkeypatch
                                  "button": [0, 0, 321, 64], "text": "Discover Blu-ray 3D With Timon & Pumbaa", "alone": True}
     assert got["00378.mpls"]["text"] == "" and os.path.isfile(got["00378.mpls"]["image"])
     assert scan.button_pictures(crops, {}, None) == {} and scan.button_pictures({}, {}, "ABC") == {}
+
+
+def test_a_play_all_carries_its_menus_name_in_its_note():
+    """Each play-all's name as its menus give it (its page's heading), after its note for its row in Edit titles
+    (app.play_all_text); said again, replaced; a title that isn't a play-all left be."""
+    titles = [{"id": "00317.mpls", "role": core.Role.PLAY_ALL, "note": "plays 00250.mpls, 00251.mpls"},
+              {"id": "Title 5", "role": core.Role.PLAY_ALL, "note": "plays Title 6, Title 7"},
+              {"id": "00250.mpls", "role": core.Role.EXTRA, "note": ""}]
+    scan.name_play_alls(titles, {"00317.mpls": ("DeletedScene", "Deleted Scenes"), "Title 5": ("Extra", "Story With Intro"),
+                                 "00250.mpls": ("Extra", "Pitch")})
+    scan.name_play_alls(titles, {"00317.mpls": ("DeletedScene", "Deleted Scenes")})
+    assert [t["note"] for t in titles] == ['plays 00250.mpls, 00251.mpls -- the menus call it "Deleted Scenes" (DeletedScene)',
+                                           'plays Title 6, Title 7 -- the menus call it "Story With Intro" (Extra)', ""]
+
+
+def test_where_thediscdb_names_titles_otherwise_than_the_menus():
+    """TheDiscDB and the disc's menus naming a title differently (Toy Story's): the film for one and not the other,
+    or names that don't say the same; not TheDiscDB's section before the button's words, its own spelling, the
+    film's name beside a dub's language, or a name one side leaves out. Three or more kept for Edit titles."""
+    assert scan._names_agree("Hobbies", "Toy Story Treats: Hobbies")
+    assert scan._names_agree("Galleries: Woody", "Gallery: Woody")
+    assert scan._names_agree("Parisian French", "Toy Story (French)", "Toy Story")
+    assert not scan._names_agree("Hungarian", "Toy Story", "Toy Story")
+    assert not scan._names_agree("Character Interview", "Publicity")
+    hit = {"titles": [{"source": "00036.mpls", "item": {"type": "MainMovie", "title": "Toy Story"}},
+                      {"source": "00151.mpls", "item": {"type": "MainMovie", "title": "Toy Story (French)"}},
+                      {"source": "00302.m2ts", "item": {"type": "Extra", "title": "Toy Story Treats: Hobbies"}},
+                      {"source": "00287.m2ts", "item": {"type": "Extra", "title": "\"The Chase\" Storyreel"}},
+                      {"source": "00349.m2ts", "item": {"type": "Extra", "title": "Publicity"}},
+                      {"source": "00350.m2ts", "item": {"type": "Extra", "title": "Posters"}}]}
+    menus_ = lambda kind, name: {"type": kind, "title": name, "source": core.LABEL_MENUS}
+    rep = {"best_guess": "Toy Story (1995)", "discdb": {"hit": hit},
+           "titles": [{"id": "%05d.mpls" % n, "role": "extra", "clip_list": "%05d" % n} for n in (36, 151, 302, 287, 349, 350)],
+           "labels": {"00036.mpls": menus_("MainMovie", "Hungarian"), "00151.mpls": menus_("MainMovie", "Parisian French"),
+                      "00302.mpls": menus_("Extra", "Hobbies"), "00287.mpls": menus_("Extra", "Andy's New Toy Storyreel"),
+                      "00349.mpls": menus_("Interview", "Character Interview"),
+                      "00350.mpls": {"type": "Extra", "title": "My Own Name", "source": "user"}}}
+    assert [tid for tid, _, _ in scan.discdb_disagreements(rep)] == ["00036.mpls", "00287.mpls", "00349.mpls"]
+    scan.Scan.discdb_check(rep)
+    assert rep["discdb_disagrees"] == ["00036.mpls", "00287.mpls", "00349.mpls"]
+    del rep["labels"]["00349.mpls"]
+    scan.Scan.discdb_check(rep)
+    assert "discdb_disagrees" not in rep
+
+
+def test_thediscdbs_fuller_name_wins_over_the_menu_files_shorthand(tmp_path):
+    """Enchanted (the user's, 2026-12-05): its menu files' notes are shorthand ("Lock Hair"), TheDiscDB's names say
+    all of it and more ("A Lock Of Prince Edward's Hair", a Deleted Scene): no disagreement, and the fuller name wins,
+    its type too -- no menu label saved, one saved before gone. Every word in order counts: the start of one ("w/"),
+    words run together ("DFiles"). A name another title's fits better isn't agreement; a tie ("Prince", in two
+    titles) keeps its own. Where the menus' name is the fuller one, it's saved as before; a button's own words always
+    are (only the authors' notes give way)."""
+    assert scan.name_fit("Lock Hair", "A Lock Of Prince Edward's Hair") == 1
+    assert scan.name_fit("Exit w/Twist", "Exit With A Twist") == 1
+    assert scan.name_fit("DFiles Credits", "The D Files Interactive - credits") == 1
+    assert scan.name_fit("Karate", "Leaving Karate") == 2
+    assert scan.name_fit("Hair Lock", "A Lock Of Prince Edward's Hair") == 0          # (out of order)
+    assert scan.name_fit("Andy's New Toy Storyreel", "\"The Chase\" Storyreel") == 0
+    hit = {"titles": [{"source": "00008.m2ts", "item": {"type": "DeletedScene", "title": "A Lock Of Prince Edward's Hair"}},
+                      {"source": "00010.m2ts", "item": {"type": "DeletedScene", "title": "I Am Not Waiting For My Prince"}},
+                      {"source": "00111.m2ts", "item": {"type": "Other", "title": "The D Files Interactive - credits"}},
+                      {"source": "00002.m2ts", "item": {"type": "Extra", "title": "Bloopers"}},
+                      {"source": "00004.m2ts", "item": {"type": "Extra", "title": "Music"}}]}
+    rep = {"best_guess": "Enchanted (2007)", "discdb": {"hit": hit}, "content_hash": "e" * 32,
+           "titles": [{"id": "%05d.mpls" % n, "role": "extra", "clip_list": "%05d" % n} for n in (8, 10, 111, 2, 4)]}
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    core.set_label(con, rep["content_hash"], "00008.mpls", "Extra", "Lock Hair", source=core.LABEL_MENUS)   # (saved before)
+    mine = core.get_labels(con, rep["content_hash"])
+    for tid, kind, name in (("00008.mpls", "Extra", "Lock Hair"), ("00010.mpls", "Extra", "Prince"),
+                            ("00111.mpls", "Extra", "DFiles Credits"), ("00002.mpls", "Extra", "Bloopers"),
+                            ("00004.mpls", "Music", "Music Video")):
+        scan.save_menu_label(con, rep["content_hash"], mine, tid, {"type": kind, "title": name}, rep)
+    assert sorted(mine) == ["00002.mpls", "00004.mpls"]          # (the same name, or the menus' the fuller: theirs)
+    assert sorted(core.get_labels(con, rep["content_hash"])) == ["00002.mpls", "00004.mpls"]
+    # a button's own words (Toy Story's "Hobbies", TheDiscDB's "Toy Story Treats: Hobbies"): kept as they are -- the
+    # scan hands rep in only for the authors' notes
+    assert scan.save_menu_label(con, rep["content_hash"], mine, "00010.mpls", {"type": "Extra", "title": "Prince"})
+    assert mine["00010.mpls"]["title"] == "Prince"
+    con.close()
+    rep["labels"] = {tid: {"type": "Extra", "title": n, "source": core.LABEL_MENUS}
+                     for tid, n in (("00008.mpls", "Lock Hair"), ("00010.mpls", "Prince"), ("00111.mpls", "DFiles Credits"))}
+    assert scan.discdb_disagreements(rep) == []
+    rep["labels"]["00008.mpls"]["title"] = "Prince"              # (a run of words in 00008's and 00010's: a tie)
+    assert scan.discdb_disagreements(rep) == []
+    # (its words apart in its own, in a row in another's: that other title's name, a disagreement)
+    hit["titles"].append({"source": "00013.m2ts", "item": {"type": "DeletedScene", "title": "Waiting Prince Reprise"}})
+    rep["titles"].append({"id": "00013.mpls", "role": "extra", "clip_list": "00013"})
+    rep["labels"]["00010.mpls"]["title"] = "Waiting Prince"
+    assert [tid for tid, _, _ in scan.discdb_disagreements(rep)] == ["00010.mpls"]
+
+
+def test_the_film_in_each_of_its_menus_languages(monkeypatch):
+    """Toy Story's six features, the film in each language its menus offer (bdmenus' entries, "spoken" and the
+    audio stream the menu plays it in): the menus' film the feature, the scan's pick (00035, Flemish) a version, its
+    name for the film moving with it; each dub's audio its own (Dutch and Flemish both "nl", the menu's streams 4 and
+    6); one in a language not watched here waits under Show more and isn't ripped unless ticked, its rip a Plex
+    edition with its own audio the default."""
+    from disc_detective import app, i18n, plan
+    from disc_detective.kinds import Role
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["en_GB"])
+    for v in ("LANGUAGE", "LC_ALL", "LANG"):
+        monkeypatch.delenv(v, raising=False)
+    audio = [{"lang": "en", "codec": "DTS-HD MA", "pid": 0x1100}, {"lang": "en", "codec": "AC3", "pid": 0x1101},
+             {"lang": "fr", "codec": "DTS", "pid": 0x1102}, {"lang": "nl", "codec": "DTS", "pid": 0x1103},
+             {"lang": "hu", "codec": "AC3", "pid": 0x1104}, {"lang": "nl", "codec": "AC3", "pid": 0x1106}]
+    title = lambda tid, role: {"id": tid, "role": role, "duration": 4887, "note": "", "audio": list(audio),
+                               "clip_list": "00401,00402"}
+    rep = {"format": "Blu-ray", "content_hash": "a" * 32, "kind": "movie",
+           "titles": [title("00150.mpls", Role.VERSION), title("00152.mpls", Role.VERSION),
+                      title("00035.mpls", Role.FEATURE), title("00036.mpls", Role.VERSION)],
+           "candidates": [{"kind": "movie", "name": "Toy Story", "year": 1995, "imdb_id": "tt0114709", "score": 100}],
+           "plex_names": ["00035.mpls     -> Toy Story (1995) {imdb-tt0114709}/Toy Story (1995).mkv"]}
+    entries = [{"name": "FPL_MainFeature", "playlist": "00150.mpls", "spoken": "English", "audio": 1},
+               {"name": "FPL_Feature_00152", "playlist": "00152.mpls", "language": "Dutch", "spoken": "Dutch", "audio": 4},
+               {"name": "FPL_Feature_00035", "playlist": "00035.mpls", "language": "Flemish", "spoken": "Flemish", "audio": 6},
+               {"name": "FPL_Feature_00036", "playlist": "00036.mpls", "language": "Hungarian", "spoken": "Hungarian"}]
+    scan.film_languages(rep, entries)
+    by = {t["id"]: t for t in rep["titles"]}
+    assert [by[t]["role"] for t in ("00150.mpls", "00152.mpls", "00035.mpls", "00036.mpls")] == [
+        Role.FEATURE, Role.VERSION, Role.VERSION, Role.VERSION]
+    assert by["00035.mpls"]["note"] == "the film in Flemish (its menu's code says)"
+    assert rep["plex_names"] == ["00150.mpls     -> Toy Story (1995) {imdb-tt0114709}/Toy Story (1995).mkv"]
+    assert by["00150.mpls"]["spoken"] == {"language": "English", "code": "en", "audio": 0, "dub": False}
+    assert [by[t]["spoken"]["audio"] for t in ("00152.mpls", "00035.mpls", "00036.mpls")] == [3, 5, 4]
+    # (Hungarian: no stream from the menu, the playlist's one "hu" -- a language two share, none)
+    assert [app.spoken_pid(by[t]) for t in ("00150.mpls", "00035.mpls", "00036.mpls")] == [0x1100, 0x1106, 0x1104]
+    # one language in the rip plan: this computer's, as a player's settings -- English; the dubs under Show more,
+    # not ripped unless ticked (a dub labelled MainMovie, a feature once labels are applied, all the same)
+    assert core.rip_language(rep) == "en"
+    by["00035.mpls"]["role"] = Role.FEATURE
+    assert [core.language_aside(by[t], rep, "en") for t in ("00150.mpls", "00035.mpls")] == [False, True]
+    by["00035.mpls"]["role"] = Role.VERSION
+    assert app.under_more(Role.VERSION, "MainMovie", False, True) and not app.under_more(Role.VERSION, "MainMovie", False)
+    titles = plan.preview_titles(rep)
+    assert [p["title_id"] for p in plan.plan_rip(rep, titles, False)] == ["00150.mpls"]
+    rep["labels"] = {"00035.mpls": {"type": "MainMovie", "title": "Flemish"}, "00152.mpls": {"type": "MainMovie", "title": "Dutch"}}
+    picked = {p["title_id"]: p for p in plan.plan_rip(rep, titles, False, selected={"00150.mpls", "00035.mpls", "00152.mpls"})}
+    assert picked["00035.mpls"]["dest"].endswith("Toy Story (1995) {edition-Flemish}.mkv")
+    # (the rips as MakeMKV makes them: which audio plays, the player's choice)
+    assert not any("audio" in p or "subs" in p for p in picked.values())
+    # a Dutch computer: Dutch the plan's language -- the Dutch and Flemish dubs ticked (both Dutch), the film aside
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["nl_NL"])
+    assert [core.language_aside(by[t], rep, core.rip_language(rep)) for t in
+            ("00150.mpls", "00152.mpls", "00035.mpls", "00036.mpls")] == [True, False, False, True]
+    # a German one: no German version, so the film kept, every dub aside
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["de_DE"])
+    assert [core.language_aside(by[t], rep, core.rip_language(rep)) for t in
+            ("00150.mpls", "00152.mpls", "00036.mpls")] == [False, True, True]
+    # original languages preferred (the rip menu's setting): the film's own, where TMDB says -- else this computer's
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["en_GB"])
+    rep["original_language"] = "hu"
+    assert (core.rip_language(rep), core.rip_language(rep, original=True)) == ("en", "hu")
+    assert [p["title_id"] for p in plan.plan_rip(rep, titles, False, original=True)] == ["00036.mpls"]
+    del rep["original_language"]
+    assert core.rip_language(rep, original=True) == "en"
+
+
+def test_a_films_preview_is_heard_in_your_language_or_its_own_with_the_setting(monkeypatch, tmp_path):
+    """La Vita è Bella: one title, Italian and English audio. Its preview in English, this computer's, as a player
+    set to English plays it; with "Foreign films and shows in their original language" in Italian, TMDB's word for
+    it (asked once, kept in your case files). VLC told the language, its own pick where the title has none."""
+    from disc_detective import app, i18n, menus
+    from disc_detective.kinds import Role
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["en_US"])
+    asked = []
+    monkeypatch.setattr(core, "tmdb_get", lambda key, path, **k: asked.append(path) or
+                        {"movie_results": [{"id": 637, "original_language": "it"}]})
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    assert core.original_language(con, "tt0118799", "key") == "it"
+    assert core.original_language(con, "tt0118799", None) == "it" and asked == ["/find/tt0118799"]   # (kept)
+    assert core.original_language(con, "tt0000001", None) is None                                  # (no key)
+    con.close()
+    t = {"id": "00800.mpls", "role": Role.FEATURE, "audio": [{"lang": "it", "pid": 0x1100}, {"lang": "en", "pid": 0x1101}]}
+    rep = {"original_language": "it", "titles": [t]}
+    assert app.spoken_pid(t, core.rip_language(rep)) == 0x1101
+    assert app.spoken_pid(t, core.rip_language(rep, original=True)) == 0x1100
+    assert app.spoken_pid(t, "ja") is None                       # (no track in it: the player's own pick)
+    # (VLC: DVDs, and a Blu-ray without ffplay -- a dub in its own language)
+    assert app.preview_language(t, "en") == "en"
+    assert app.preview_language(dict(t, spoken={"code": "hu", "dub": True}), "en") == "hu"
+    assert menus.vlc_audio("en") == ["--audio-language=en"] and menus.vlc_audio(None) == []
+    # its subtitles in this computer's language (English here, even heard in Italian): only their forced lines shown
+    t["subs"] = [{"lang": "it", "pid": 0x1200}, {"lang": "en", "pid": 0x1201}, {"lang": "en", "pid": 0x1202}]
+    assert app.forced_pid(t) == 0x1201
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["ja_JP"])
+    assert app.forced_pid(t) is None and app.forced_pid({}) is None   # (none in it: subtitles off)
+
+
+def test_a_shows_preview_follows_the_language_setting(monkeypatch):
+    """An anime (the user's, 2026-12-05: many watch it in Japanese): its episodes previewed in English, this
+    computer's, or Japanese with original languages preferred; the rips as MakeMKV makes them either way."""
+    from disc_detective import app, i18n, plan
+    from disc_detective.kinds import Role
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["en_US"])
+    ep = {"id": "00001.mpls", "role": Role.EPISODE, "duration": 1440, "note": "", "episode_index": 1, "clip_list": "00001",
+          "audio": [{"lang": "ja", "pid": 0x1100}, {"lang": "en", "pid": 0x1101}], "subs": [{"lang": "en"}]}
+    rep = {"format": "Blu-ray", "content_hash": "c" * 32, "kind": "tv", "original_language": "ja", "titles": [ep],
+           "candidates": [{"kind": "tv", "name": "Cowboy Bebop", "year": 1998, "imdb_id": "tt0213338", "score": 100}]}
+    assert [app.spoken_pid(ep, core.rip_language(rep, o)) for o in (False, True)] == [0x1101, 0x1100]
+    for o in (False, True):
+        assert not any("audio" in p or "subs" in p for p in plan.plan_rip(rep, plan.preview_titles(rep), False, original=o))
+
+
+def test_the_shows_original_language_is_looked_up_too(monkeypatch):
+    from disc_detective import core
+    monkeypatch.setattr(core, "original_language", lambda con, imdb_id, key=None, online=True: "ja" if key else None)
+    args = type("A", (), {"library": None, "tmdb_key": "k", "offline": False})()
+    rep = {"candidates": [{"kind": "tv", "name": "Cowboy Bebop", "imdb_id": "tt0213338", "score": 100}]}
+    monkeypatch.setattr(core, "adopt_guess", lambda c: True)
+    scan.Scan.film_language(args, rep)
+    assert rep["original_language"] == "ja"

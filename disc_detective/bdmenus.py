@@ -720,8 +720,18 @@ def table_film(root, read=None, crops=None):
     feature = (next((r for r in rows if r[2] == CODE_FILM_ROLE and r[3] == lang), None) or
                next((r for r in rows if r[2] == CODE_FILM_ROLE), None))
     if feature:
-        entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature[1], "fps": None, "seconds": None})
+        dubs = [r for r in rows if r[2] == CODE_FILM_ROLE and r[1] != feature[1]]
+        names = menu_languages(root) if dubs else []
+        entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature[1], "fps": None, "seconds": None,
+                        **({"spoken": names[feature[3]]} if 0 <= feature[3] < len(names) else {})})
         seen.add(feature[1])
+        # (the film in the menu's other languages: each row's language number, in the menu's own list -- Toy Story
+        # 3's "FEATURE_DUT 801 feature true 3": Dutch)
+        for _name, num, _role, lg in dubs:
+            if 0 <= lg < len(names):
+                seen.add(num)
+                entries.append({"name": "FPL_Feature_%05d" % num, "playlist": "%05d.mpls" % num, "fps": None,
+                                "seconds": None, "language": names[lg], "spoken": names[lg]})
     extras = [r for r in rows if r[2] in CODE_EXTRA_ROLES + CODE_AD_ROLES and r[3] == lang and r[1] not in seen]
     cut = {}
     pictures = _table_pictures(folder, lang, read, cut)
@@ -783,10 +793,15 @@ CODE_EXTRA_ROLES = ("vam",)         # (value-added material: the extras)
 CODE_AD_ROLES = ("trailer",)        # (what its Sneak Peeks button plays: The Sorcerer's Apprentice's 275, 300)
 
 
-def code_table(root):
+def code_table(root, languages=None, audio=None):
     """The table of the disc's playlists by role in its menu's code, or []: [(playlist, role)] in the code's order,
     from the method with the most rows naming a "feature" among them -- each row its index, a playlist the disc
-    has and a one-word role ("0 23 'topMenu'", "1 800 'feature'")."""
+    has and a one-word role ("0 23 'topMenu'", "1 800 'feature'"). languages, a dict given: filled with each row's
+    language where it names one ({playlist: "Hungarian"}: a field of the menu's language list, _language_list --
+    Toy Story's six features, one per dub: "150 'feature' bu.a bk.a bp.a bp.b" -- English -- "36 'feature' bu.a
+    bk.w bp.a bp.b"). audio, a dict given: filled with the audio stream the row's language plays in, its number
+    in the playlist ({36: 5}: the row's audio set, _audio_sets, its entry in that language -- Toy Story's Dutch
+    and Flemish both "nld" in the playlist, 4 and 6 by the menu's)."""
     from . import bdjclass
     jar = os.path.join(root, "BDMV", "JAR")
     try:
@@ -795,15 +810,90 @@ def code_table(root):
                 if f.lower().endswith(".mpls") and f[:5].isdigit()}
     except OSError:
         return []
-    best = []
+    best, best_seq, methods = [], [], []
     for f in jars:
-        for _cls, _name, seq in bdjclass.jar_methods(os.path.join(jar, f)):
-            rows = [(seq[k - 1][1], seq[k][1]) for k in range(2, len(seq))
+        for cls, name, seq in bdjclass.jar_methods(os.path.join(jar, f)):
+            if languages is not None and name == "<clinit>":
+                methods.append((cls, name, seq))
+            rows = [(seq[k - 1][1], seq[k][1], k) for k in range(2, len(seq))
                     if seq[k][0] == "str" and seq[k - 1][0] == "int" and seq[k - 2][0] == "int"
                     and seq[k - 1][1] in have and re.fullmatch(r"[a-z][A-Za-z0-9]{1,30}", seq[k][1])]
-            if len(rows) >= 3 and any(kind == CODE_FILM_ROLE for _, kind in rows) and len(rows) > len(best):
-                best = rows
-    return best
+            if len(rows) >= 3 and any(kind == CODE_FILM_ROLE for _, kind, _ in rows) and len(rows) > len(best):
+                best, best_seq = rows, seq
+    if languages is not None and best:
+        names = dict(_language_list(methods)[1])
+        ends = [k - 2 for _, _, k in best[1:]] + [len(best_seq)]
+        sets = _audio_sets(best_seq, names)
+        for (num, _kind, k), end in zip(best, ends):
+            # (the row's own fields, up to the next row's index and playlist: one of them the language list's,
+            # another its audio set)
+            fields = [v for op, v in best_seq[k + 1:end] if op == "get"]
+            said = next((names[v] for v in fields if v in names), None)
+            if said:
+                languages[num] = said
+                stream = next((n for v in fields for n, lang in sets.get(v, ()) if lang == said), None)
+                if audio is not None and stream:
+                    audio[num] = stream
+    return [(num, kind) for num, kind, _ in best]
+
+
+def _audio_sets(seq, names):
+    """The audio sets a menu's table keeps beside its rows ({field: [(stream number, language)]}), each a count,
+    then per stream its index, its number in the playlist, its language (a field of the language list) and its
+    coding ("org.bluray.ti.CodingType.DOLBY_AC3_AUDIO"), kept in a field: Toy Story's "bp.a", "0 1 English ...
+    DTS_AUDIO", "1 2 English RNIB ... DOLBY_AC3_AUDIO", ... A set with any entry not audio isn't one (the
+    subtitles' beside them)."""
+    sets, start = {}, 0
+    for k, (op, field) in enumerate(seq):
+        if op != "put":
+            continue
+        part, start = seq[start:k], k + 1
+        heads = [j for j in range(2, len(part)) if part[j][0] == "get" and part[j][1] in names
+                 and part[j - 1][0] == "int" and part[j - 2][0] == "int"]
+        if not heads:
+            continue
+        ends = heads[1:] + [len(part)]
+        entries = []
+        for j, end in zip(heads, ends):
+            if not any(o == "get" and "CodingType" in str(v) and str(v).endswith("AUDIO") for o, v in part[j:end]):
+                entries = []
+                break
+            entries.append((part[j - 1][1], names[part[j][1]]))
+        if entries:
+            sets[field] = entries
+    return sets
+
+
+LANGUAGE_LIST_MIN = 20      # names in a menu's language list ("English", "French", "Spanish", "Dutch", ...)
+
+
+def _language_list(methods):
+    """The menu's list of languages, as its code keeps it (methods: bdjclass's): the static initializer keeping the
+    most names in fields one after another ("'English' -> bk.a", "'French' -> bk.b", ...: Disney's framework's, 50
+    or more, its order the language numbers its text tables give -- Toy Story 3's "FEATURE_DUT 801 feature true 3":
+    Dutch, the fourth). ([names], [(field, name)]), ([], []) for none of LANGUAGE_LIST_MIN or more names."""
+    best = []
+    for cls, name, seq in methods:
+        if name != "<clinit>":
+            continue
+        kept = [(seq[k][1], seq[k - 1][1]) for k in range(1, len(seq))
+                if seq[k][0] == "put" and seq[k - 1][0] == "str" and re.fullmatch(r"[A-Z][a-z]+(?: [A-Z][A-Za-z]*)*", seq[k - 1][1])]
+        if len(kept) > len(best):
+            best = kept
+    return ([n for _, n in best], best) if len(best) >= LANGUAGE_LIST_MIN else ([], [])
+
+
+def menu_languages(root):
+    """The menu's language list (_language_list), from its .jar files: [names], index = language number."""
+    import zipfile
+    from . import bdjclass
+    jar = os.path.join(root, "BDMV", "JAR")
+    try:
+        jars = sorted(f for f in os.listdir(jar) if f.lower().endswith(".jar"))
+        methods = [m for f in jars for m in bdjclass.jar_methods(os.path.join(jar, f)) if m[1] == "<clinit>"]
+    except (OSError, zipfile.BadZipFile):
+        return []
+    return _language_list(methods)[0]
 
 
 CODE_TIME_FIT = 0.12       # of a runtime (or 3 s): a button's runtime this near its playlist's length is its
@@ -902,11 +992,14 @@ def _code_controllers(methods, parents, pages):
     in it}). A class made (new jn) with a page got from a method (gj.d) whose own class, or one extending it (dj),
     makes nothing but that page (dj.d: new ir) is that page's -- Toy Story 2's "ex.d = new jn(..., gj.d(), 2)", its
     Bonus Features page; or made by such a method given the page ("ex.p = gj.c(..., gj.i(), 5)", gn.c making its
-    Sneak Peeks list, a name the main menu's maker shares). Each kept in the field it's put in next."""
+    Sneak Peeks list, a name the main menu's maker shares; Toy Story's "aa.b = ji.c(aa.a, 5)", dd.c making its gi).
+    Each kept in the field it's put in next."""
     makes, made_by = {}, {}                             # (class, method) -> the page, or the other class, it makes
     init = lambda v, cls: v.startswith(cls + ".<init>(")
     for cls, name, seq in methods:
-        if len(seq) == 2 and seq[0][0] == "new" and seq[1][0] == "call" and init(seq[1][1], seq[0][1]):
+        # (nothing but the one class made, its arguments got by calls: Toy Story's "new gi; ji.o(); gi.<init>")
+        if len(seq) >= 2 and seq[0][0] == "new" and seq[-1][0] == "call" and init(seq[-1][1], seq[0][1]) and \
+                all(k == "call" and not init(v, seq[0][1]) for k, v in seq[1:-1]):
             (makes if seq[0][1] in pages else made_by)[(_class_name(cls), name)] = seq[0][1]
 
     def chain(c):
@@ -1092,7 +1185,7 @@ def code_names(root, extras, read, crops=None):
     (_code_controllers), else the one its runtimes fit surest. ({playlist number: its button's words}, {playlist
     number: the words of the button opening its page}: _code_openers', "Sneak Peeks", "Deleted Scenes"). crops: a dict
     given, each paired playlist's button picture put in it, as read ({playlist number: the picture, over black})."""
-    from . import bdjclass, core
+    from . import bdjclass, core, menus
     jar = os.path.join(root, "BDMV", "JAR")
     try:
         jars = sorted(f for f in os.listdir(jar) if f.lower().endswith(".jar"))
@@ -1222,8 +1315,10 @@ def code_names(root, extras, read, crops=None):
         heads = [i for i in range(len(pages[k])) if i not in played and shown(k)[i][0] and
                  shown(k)[i][1] is None and any(r > i for r in played)]
         heads = [i for i in heads if any(i < r < min([h for h in heads if h > i] or [len(pages[k])]) for r in played)]
+        # (what the page as a whole shows: a numbered list's numbers, misread or not, dropped; a "1" read "I")
+        texts = menus.page_numbers([words(name)[0] for name in pages[k]])
         for i, j in pairs:
-            text = words(pages[k][i])[0]
+            text = texts[i]
             above = [h for h in heads if h < i]
             if text and above and len(heads) >= 2:
                 head = words(pages[k][above[-1]])[0]
@@ -1264,7 +1359,8 @@ def code_table_film(root, read=None, crops=None):
     scan's. Each extra named by its button (code_names: read, a picture to its words, reads them), or unnamed,
     yours to name. ([], {}) for another kind of disc."""
     from . import core
-    rows = code_table(root)
+    languages, audio = {}, {}
+    rows = code_table(root, languages, audio)
     if not rows:
         return [], {}
     pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
@@ -1277,8 +1373,20 @@ def code_table_film(root, read=None, crops=None):
             return []
     entries, seen = [], set()
     feature = next(num for num, kind in rows if kind == CODE_FILM_ROLE)
-    entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature, "fps": None, "seconds": None})
+    # (its language, "spoken", and the audio stream the menu plays it with, its number in the playlist: a dub's
+    # own, by the menu's, to preview and rip it with)
+    spoken = lambda num: dict({"spoken": languages[num]} if languages.get(num) else {},
+                              **({"audio": audio[num]} if audio.get(num) else {}))
+    entries.append({"name": "FPL_MainFeature", "playlist": "%05d.mpls" % feature, "fps": None, "seconds": None,
+                    **spoken(feature)})
     seen.add(feature)
+    # (the film in each of the menu's other languages: the dubs, its title cards and dub credits theirs -- Toy
+    # Story's "Hungarian", English pictures till its last half minute)
+    for num, kind in rows:
+        if kind == CODE_FILM_ROLE and num not in seen and languages.get(num):
+            seen.add(num)
+            entries.append({"name": "FPL_Feature_%05d" % num, "playlist": "%05d.mpls" % num, "fps": None,
+                            "seconds": None, "language": languages[num], **spoken(num)})
     extras = []
     for num, role in rows:
         if num not in seen and (role in CODE_EXTRA_ROLES or role in CODE_AD_ROLES):
@@ -1304,15 +1412,28 @@ def code_table_film(root, read=None, crops=None):
         whole = len(own) > 1 and set(own) <= {c for cs in others for c in cs} and \
             sum(1 for cs in others if set(cs) <= set(own)) >= 2
         name = menus_nice(named.get(num))
-        whole = whole or bool(re.fullmatch(r"(?i)play\s*all", name or ""))
+        # (or its button says so, more words or not: Toy Story's "Play All With Intro", an intro of its own first)
+        whole = whole or bool(name and menus_play_all(name))
         if name and not whole:
             texts["%05d.mpls" % num] = name
         heading = menus_nice(unders.get(num))
+        # (no button of its own, a Play All its page's list leaves out -- Toy Story 2's Publicity: the heading its
+        # pieces, the extras whose clips it plays, all share)
+        shared = {unders.get(o) for o, cs in of.items() if o != num and cs and set(cs) <= set(own)} if whole else set()
+        heading = heading or (menus_nice(shared.pop()) if len(shared) == 1 else "")
         entries.append({"name": ("SF_Play_All_%05d" if whole else "SF_Extra_%05d") % num, "playlist": "%05d.mpls" % num,
                         "fps": None, "seconds": None, **({} if whole or name else {"unnamed": True}),
+                        # (a Play All's button words, for the namer with its heading: "Story With Intro")
+                        **({"said": named[num]} if whole and named.get(num) else {}),
                         # (the button opening its page: "Sneak Peeks" its ads, "Deleted Scenes" its kind)
-                        **({"under": heading} if heading and not whole else {})})
+                        **({"under": heading} if heading else {})})
     return (entries if len(entries) > 1 else []), texts
+
+
+def menus_play_all(text):
+    """Whether a button's words say "Play All" (menus.PLAY_ALL_RE)."""
+    from . import menus
+    return bool(menus.PLAY_ALL_RE.search(text or ""))
 
 
 def menus_nice(text):
@@ -1635,7 +1756,13 @@ def project_labels(titles, entries, film=None, known_film=None, texts=None):
         if e["name"].startswith("TMPL") or re.search(r"\bmenu\b|\bplay all\b|\bbackground|\bbckgrnd", name, re.I):
             continue
         if e["name"].startswith("FPL_"):
-            if t.get("role") not in (Role.DUPLICATE, Role.LOOP):
+            if e.get("language"):
+                # (the film in another of the menu's languages: named by it, the menus' word, by the one namer --
+                # "Hungarian"; a copy the scan found of another title, too: what it is, its language)
+                kind, name, _why = menus.name_extras([{"key": t["id"], "language": e["language"]}], film)[t["id"]]
+                out[t["id"]] = {"type": kind, "title": name, "exact": True,
+                                "note": "its menu's code lists it as the film in %s" % e["language"]}
+            elif t.get("role") not in (Role.DUPLICATE, Role.LOOP):
                 out[t["id"]] = {"type": Type.MAIN_MOVIE, "title": None, "note": word, "exact": True}
             continue
         if e.get("unnamed"):
@@ -1643,9 +1770,10 @@ def project_labels(titles, entries, film=None, known_film=None, texts=None):
             out[t["id"]] = {"type": Type.EXTRA, "title": None, "note": "its menu's code lists it among the extras"}
             continue
         if e.get("under") and menus._ad_text(e["under"]):
-            # (on a page its menus open as ads -- "Sneak Peeks": "Sneak Peeks - Toy Story 3")
+            # (on a page its menus open as ads -- "Sneak Peeks": "Sneak Peeks - Toy Story 3"; the menus' word, as
+            # its button's is: saved as theirs, not a judgement left in Edit titles)
             out[t["id"]] = {"type": Type.PROMO, "title": menus.ad_name({"said": e["under"], "own": name}),
-                            "note": "%s, under \"%s\"" % (word, e["under"])}
+                            "note": "%s, under \"%s\"" % (word, e["under"]), **({"exact": True} if exact else {})}
             continue
         if AD_RE.search(name) or re.fullmatch(r"SPHE|Sony.*", name):
             # (named as any disc's ads are: menus.ad_name)
@@ -1741,9 +1869,10 @@ def watch_size(video):
     return (round(WATCH_MIN_HEIGHT * (16 / 9 if wide else 4 / 3)), WATCH_MIN_HEIGHT)
 
 
-def watch_vlc(folder, source, title):
+def watch_vlc(folder, source, title, audio=None):
     """Plays a title of a Blu-ray in VLC's own window, by VLC's number for it, as a stakeout saw it.
-    One window at a time, as menus.watch_title's. False if there's no VLC player to open."""
+    One window at a time, as menus.watch_title's (audio: the language to hear it in, its too). False if
+    there's no VLC player to open."""
     import subprocess
     from . import menus
     exe = menus.vlc_player(folder) if folder else None
@@ -1753,7 +1882,8 @@ def watch_vlc(folder, source, title):
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join(decryption_dirs() + [env.get("PATH", "")])
     root = source.replace("\\", "/").rstrip("/")
-    menus._watching = subprocess.Popen([exe, "bluray:///%s/#%d" % (root, title)], env=env, close_fds=True)
+    menus._watching = subprocess.Popen([exe] + menus.vlc_audio(audio) + ["bluray:///%s/#%d" % (root, title)], env=env,
+                                       close_fds=True)
     return True
 
 
@@ -1762,12 +1892,15 @@ def watch_vlc(folder, source, title):
 MAIN_VIDEO = "i:0x1011"
 
 
-def watch_playlist(source, playlist, ffplay, title=None, video=None):
+def watch_playlist(source, playlist, ffplay, title=None, video=None, audio=None, forced=None):
     """Plays one playlist of a Blu-ray (a drive or a folder) in ffplay's window of its own, to see
     what it is: by its number ("00745.mpls": 745), its menus left alone, its subtitles off (the
     first, ffplay's pick: German, on Muppets from Space), an SD picture big enough to see
     (watch_size). One window at a time (menus.watch_title's: the one before closed first, and
-    before the drive is needed). False without ffplay."""
+    before the drive is needed). audio: the PID of the audio stream to play (a dub's own: app.spoken_pid), else
+    ffplay's pick. forced: the PID of the subtitles in this computer's language (app.forced_pid), only their forced
+    lines shown, as a player with subtitles off shows them (signs, a line in another language); else none.
+    False without ffplay."""
     import subprocess
     from . import menus
     if not ffplay:
@@ -1780,7 +1913,9 @@ def watch_playlist(source, playlist, ffplay, title=None, video=None):
     flags = 0x08000000 if os.name == "nt" else 0           # (CREATE_NO_WINDOW: its picture, no console)
     size = watch_size(video)
     menus._watching = subprocess.Popen(
-        [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or playlist, "-sn", "-vst", MAIN_VIDEO]
+        [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or playlist, "-vst", MAIN_VIDEO]
+        + (["-sst", "i:0x%X" % forced, "-forced_subs_only", "1"] if forced else ["-sn"])
+        + (["-ast", "i:0x%X" % audio] if audio else [])
         + (["-x", str(size[0]), "-y", str(size[1])] if size else [])
         + ["-playlist", str(num), "-i", "bluray:" + root], env=env, creationflags=flags, close_fds=True,
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -6,6 +6,7 @@ Each is a str with its old spelling as its value, so what's stored (case files, 
 own types) reads and compares just as before: Role.PLAY_ALL == "play-all", and json.dumps writes
 "play-all". What the interface calls them is elsewhere (app.TYPE_WORDS, core.ROLE_WORDS)."""
 import enum
+import re
 
 
 class _Named(str, enum.Enum):
@@ -84,3 +85,15 @@ def join_title(name, description=""):
 def no_mark(text):
     """OCR's reading with any "‖" as the "II" it is (a mark only the description joining writes)."""
     return (text or "").replace(_MARK, "II")
+
+
+_PIP_RE = re.compile(r"^(.+?) with picture-in-picture extras\b")
+
+
+def pip_of(t):
+    """The film a title is a picture-in-picture mode of (Warner's Maximum Movie Mode: the film paused for its extras,
+    core's note "00100.mpls with picture-in-picture extras ..."), or None. Not another cut nor a Plex edition: set
+    aside with the copies and Play Alls (the user's, 2026-12-04), its rip the film with a stream players don't show."""
+    t = t or {}
+    m = _PIP_RE.match(t.get("note") or "") if t.get("role") == Role.VERSION else None
+    return m.group(1) if m else None

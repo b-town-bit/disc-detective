@@ -97,10 +97,12 @@ class _Eta:
         return int(self.total * (1 - self.done(i, fraction)) / (length / spent) + waits)
 
 
-def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=None, disc_gone=None):
-    """The plan's titles ripped (plan.plan_rip: rep's titles, extras or not, or just those selected), each saved where
+def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=None, disc_gone=None, original=False):
+    """The plan's titles ripped (plan.plan_rip: rep's titles, extras or not, or just those selected; original: a film
+    in its original language by default, core.rip_language), each saved where
     Plex has it under out. reading_file: MakeMKV's reading of the disc, used if it holds one, else the disc read and
     the reading kept there. job: its events and cancel() (MakeMKV stopped). The answer: see the module's word."""
+    lang = {"original": True} if original else {}   # (plan_rip's: a film in its original language by default)
     disc_gone = disc_gone or job.disc_gone
     if rep.get("content_hash") and not di.same_disc(drive, rep["content_hash"]):
         raise jobs.OtherDisc(i18n.ui("the disc in {drive} isn't the one this report is of", drive=drive))
@@ -122,10 +124,10 @@ def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=Non
                     fh.write(reading)
         full = reading
         mk = di.parse_makemkv_log(reading)
-        plan = plan_rip(rep, mk["titles"], extras, selected)
+        plan = plan_rip(rep, mk["titles"], extras, selected, **lang)
         # what you asked for, by the disc's own list, that MakeMKV doesn't list at all (with no minimum length,
         # every title it can reach): a sting for those
-        wanted = {p["title_id"] for p in plan_rip(rep, preview_titles(rep), extras, selected)}
+        wanted = {p["title_id"] for p in plan_rip(rep, preview_titles(rep), extras, selected, **lang)}
         missing = wanted - {p["title_id"] for p in plan}
         own = {}                           # our playlists, once there are any: {its file: the title}
         if missing and not job.stop.is_set():
@@ -134,7 +136,7 @@ def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=Non
                 if sting:
                     source, own, undo = sting
                     reading = mkv.read_titles(source)
-                    plan = plan_rip(rep, makemkv.named_titles(reading, own), extras, selected)
+                    plan = plan_rip(rep, makemkv.named_titles(reading, own), extras, selected, **lang)
                     missing = wanted - {p["title_id"] for p in plan}
             except makemkv.STING_ERRORS as exc:
                 # the rest of the rip goes ahead without them, from the disc as it was
@@ -198,7 +200,7 @@ def rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=Non
                 job.emit("notice", what="renumbered")
                 fresh = mkv.read_titles(source)
                 expected = makemkv.makemkv_added(fresh)
-                again = plan_rip(rep, makemkv.named_titles(fresh, own), extras, selected)
+                again = plan_rip(rep, makemkv.named_titles(fresh, own), extras, selected, **lang)
                 numbers = {p["title_id"]: p["mk"] for p in again}
                 number = numbers.get(item["title_id"])
                 if number is None:

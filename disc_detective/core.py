@@ -1011,22 +1011,31 @@ def _stn_video(item):
     if not nv:
         return {}
 
+    pids = []
+
     def streams(n):
         nonlocal e
         out = []
         for _ in range(n):
-            e += 1 + stn[e]                   # stream entry
+            # (the stream entry: its PID, for a stream on the disc's own clip -- type 1)
+            pids.append(int.from_bytes(stn[e + 2:e + 4], "big") if stn[e] >= 3 and stn[e + 1] == 1 else None)
+            e += 1 + stn[e]
             out.append(bytes(stn[e + 1:e + 1 + stn[e]]))
             e += 1 + stn[e]
         return out
-    vids, auds, pgs = streams(nv), streams(na), streams(npg)
+    vids, auds = streams(nv), streams(na)
+    audio_pids = pids[nv:]
+    pgs = streams(npg)
+    sub_pids = pids[nv + na:]
     attr = vids[0]
     fmt, rate = attr[1] >> 4, attr[1] & 15
     out = {"codec": BD_CODEC.get(attr[0], "?"), "height": BD_VIDEO_FORMAT.get(fmt),
            "scan": "i" if fmt in BD_INTERLACED else "p", "fps": BD_RATE.get(rate),
-           "audio": [{"lang": _bd_lang(a[2:5]), "codec": BD_AUDIO.get(a[0], "?"),
-                      "channels": BD_CHANNELS.get(a[1] >> 4, 0), "kind": ""} for a in auds if len(a) >= 5],
-           "subs": [{"lang": _bd_lang(g[1:4]), "kind": ""} for g in pgs if len(g) >= 4 and g[0] == 0x90]}
+           "audio": [dict({"lang": _bd_lang(a[2:5]), "codec": BD_AUDIO.get(a[0], "?"),
+                           "channels": BD_CHANNELS.get(a[1] >> 4, 0), "kind": ""}, **({"pid": pid} if pid else {}))
+                     for a, pid in zip(auds, audio_pids) if len(a) >= 5],
+           "subs": [dict({"lang": _bd_lang(g[1:4]), "kind": ""}, **({"pid": pid} if pid else {}))
+                    for g, pid in zip(pgs, sub_pids) if len(g) >= 4 and g[0] == 0x90]}
     if attr[0] == 0x24 and len(attr) > 2:
         out["hdr"] = BD_RANGE.get(attr[2] >> 4)
     if attr[0] == 0x20:                       # MVC: 3D
@@ -1673,6 +1682,106 @@ def classify(titles, fmt):
                 if t["role"] == Role.DUPLICATE and m and role.get(m.group(1)) == Role.DECOY:
                     t["role"], t["note"] = Role.DECOY, "decoy title (copy protection)"
     return kind, obfuscated
+
+
+# a language's name, as a menu has it ("Hungarian", "Parisian French", "English RNIB": one word of it), to its code
+LANGUAGE_CODES = {"english": "en", "french": "fr", "spanish": "es", "castilian": "es", "german": "de", "italian": "it",
+                  "japanese": "ja", "portuguese": "pt", "dutch": "nl", "flemish": "nl", "chinese": "zh",
+                  "mandarin": "zh", "cantonese": "zh", "korean": "ko", "russian": "ru", "polish": "pl",
+                  "swedish": "sv", "danish": "da", "norwegian": "no", "finnish": "fi", "icelandic": "is",
+                  "czech": "cs", "slovak": "sk", "hungarian": "hu", "turkish": "tr", "thai": "th", "greek": "el",
+                  "hebrew": "he", "arabic": "ar", "hindi": "hi", "tamil": "ta", "telugu": "te", "bengali": "bn",
+                  "indonesian": "id", "malay": "ms", "ukrainian": "uk", "ukranian": "uk", "vietnamese": "vi",
+                  "romanian": "ro", "croatian": "hr", "serbian": "sr", "slovenian": "sl", "slovene": "sl",
+                  "bulgarian": "bg", "estonian": "et", "latvian": "lv", "lithuanian": "lt", "catalan": "ca",
+                  "basque": "eu", "galician": "gl", "persian": "fa", "farsi": "fa", "filipino": "tl",
+                  "tagalog": "tl", "afrikaans": "af", "zulu": "zu", "maori": "mi", "welsh": "cy", "irish": "ga"}
+
+
+def language_code(name):
+    """The code of a language a menu names ("Hungarian": "hu"; "Parisian French", "English SDH": a word of it), or
+    None."""
+    words = re.findall(r"[a-z]+", (name or "").lower())
+    return next((LANGUAGE_CODES[w] for w in [" ".join(words)] + words if w in LANGUAGE_CODES), None)
+
+
+LANG_TAG = r"([a-z]{2,3})(?:$|[_.@-])"     # a locale's language: "en_GB", "en-gb", "de"; not "C", "POSIX"
+
+
+def lead_audio(t):
+    """A title's first audio track as it's sorted for playing ({lang, codec, ...}, {} for none): the stream its
+    menus play it with (its "spoken": a dub's own -- Toy Story's Flemish, its sixth), else its first."""
+    place, audio = ((t or {}).get("spoken") or {}).get("audio"), (t or {}).get("audio") or []
+    return audio[place] if place is not None and 0 <= place < len(audio) else audio[0] if audio else {}
+
+
+def system_language():
+    """This computer's language, as a player's settings have it ("en"): its display language (i18n's), else the
+    locale's; None when nothing says."""
+    from . import i18n
+    import locale
+    try:
+        here = locale.getlocale()[0] or ""
+    except ValueError:
+        here = ""
+    for code in (i18n.system_languages() or []) + [os.environ.get(v) or "" for v in ("LANGUAGE", "LC_ALL", "LANG")] + [here]:
+        m = re.match(LANG_TAG, (code or "").lower())
+        if m:
+            return m.group(1)
+    return None
+
+
+def rip_language(rep, original=False):
+    """The one language a disc's rip plan is in by default ("en"): this computer's, as a player's settings are --
+    the disc's own aside (a German disc in a region-free player set to English plays in English); or, original
+    (the rip menu's "Foreign films and shows in their original language", off by default), the film's or show's
+    own where TMDB says it (rep["original_language"]: La Vita è Bella's Italian, an anime's Japanese). The film's
+    version in it ticked, the rest there to pick by hand, and previews heard in it; the rips as MakeMKV makes them,
+    every audio track and subtitle in them. None when nothing says."""
+    return (rep.get("original_language") if original else None) or system_language()
+
+
+def _spoken_language(t):
+    sp = (t or {}).get("spoken") or {}
+    return lead_audio(t).get("lang") if sp.get("audio") is not None else sp.get("code")
+
+
+def language_aside(t, rep, lang):
+    """Whether a title is the film in a language the rip plan sets aside (under Show more, unticked; lang:
+    rip_language's): one of the versions its menus offer in other languages (its "spoken": scan.film_languages),
+    its language its first sorted audio track's (lead_audio). The version in lang the one kept, the film itself
+    set aside for it (a German disc's English dub, on an English computer); none in lang, the film kept, every dub
+    aside. One language in the rip plan by default, the user's to change."""
+    if not (t or {}).get("spoken"):
+        return False
+    group = [x for x in rep.get("titles") or [] if x.get("spoken")]
+    if lang and any(_spoken_language(x) == lang for x in group):
+        return _spoken_language(t) != lang
+    return bool(t["spoken"].get("dub"))
+
+
+def original_language(con, imdb_id, key=None, online=True):
+    """A film's or show's original language ("it": La Vita è Bella; "ja": an anime), as TMDB has it (its IMDb
+    lookup, with your key), kept in your case files (con: library_open; "" kept for none, not asked again). None where it isn't known."""
+    if not re.fullmatch(r"tt\d+", imdb_id or ""):
+        return None
+    if con is not None:
+        row = con.execute("SELECT lang FROM film_language WHERE imdb_id=?", (imdb_id,)).fetchone()
+        if row is not None:
+            return row[0] or None
+    if not key or not online:
+        return None
+    try:
+        found = tmdb_get(key, "/find/%s" % imdb_id, external_source="imdb_id")
+    except (OSError, ValueError):
+        return None
+    hit = ((found.get("movie_results") or found.get("tv_results") or [{}])[0]) or {}
+    lang = {"cn": "zh"}.get((hit.get("original_language") or "").lower(), (hit.get("original_language") or "").lower())
+    if con is not None:
+        with con:
+            con.execute("INSERT OR REPLACE INTO film_language (imdb_id, lang, fetched) VALUES (?, ?, ?)",
+                        (imdb_id, lang, now_iso()))
+    return lang or None
 
 
 LANG_NAMES = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
@@ -6466,6 +6575,13 @@ def discdb_roles(titles, hit):
             if named_extra(t, it):
                 continue
             if it and it.get("type") == Type.EPISODE and t["role"] != Role.EPISODE:
+                if t["role"] == Role.DUPLICATE and (t.get("note") or "").startswith("same video as "):
+                    # TheDiscDB names this copy: it becomes the episode, its twin the copy (Arrow S1 D1's 00071,
+                    # the same clip as 00062: both episodes before, two rips of Honor Thy Father, one named Damaged)
+                    twin = next((x for x in titles if x["id"] == t["note"][len("same video as "):]), None)
+                    if twin and twin["role"] == Role.EPISODE:
+                        changed.append((twin["id"], twin["role"], Role.DUPLICATE))
+                        twin["role"], twin["note"] = Role.DUPLICATE, "same video as %s" % t["id"]
                 changed.append((t["id"], t["role"], Role.EPISODE))
                 t["role"], t["discdb_title"] = Role.EPISODE, it.get("title")
                 t["note"] = "TheDiscDB: %s" % (it.get("title") or "episode")
@@ -8124,7 +8240,7 @@ CREATE TABLE IF NOT EXISTS titles (
     note TEXT, name TEXT, clips TEXT, PRIMARY KEY (hash, title_id));
 CREATE TABLE IF NOT EXISTS evidence (hash TEXT, path TEXT, data BLOB, PRIMARY KEY (hash, path));
 CREATE TABLE IF NOT EXISTS labels (
-    hash TEXT, title_id TEXT, type TEXT, title TEXT, season INT, episode INT, updated TEXT,
+    hash TEXT, title_id TEXT, type TEXT, title TEXT, season INT, episode INT, updated TEXT, source TEXT,
     PRIMARY KEY (hash, title_id));
 CREATE TABLE IF NOT EXISTS suggested (
     hash TEXT, title_id TEXT, type TEXT, title TEXT, season INT, episode INT, at TEXT,
@@ -8132,6 +8248,7 @@ CREATE TABLE IF NOT EXISTS suggested (
 CREATE TABLE IF NOT EXISTS credits (imdb_id TEXT, person TEXT, character TEXT, job TEXT, source TEXT);
 CREATE INDEX IF NOT EXISTS ix_credits_film ON credits(imdb_id);
 CREATE TABLE IF NOT EXISTS credits_fetched (imdb_id TEXT PRIMARY KEY, source TEXT, fetched TEXT);
+CREATE TABLE IF NOT EXISTS film_language (imdb_id TEXT PRIMARY KEY, lang TEXT, fetched TEXT);
 """
 # credits: the people of the films your discs are (cast, the characters they play, crew), from
 # the IMDb credits index or TMDB, once a film's identified; credits_fetched: whose are in (even
@@ -8215,7 +8332,8 @@ def apply_labels(titles, labels):
                         changed.append(x)
         if t["role"] != role:
             t["scan_role"], t["scan_note"] = t["role"], t.get("note")
-            t["role"], t["note"] = role, my.get("note") or "your label: %s" % my["type"]
+            t["role"], t["note"] = role, my.get("note") or (
+                "from the menus: %s" if my.get("source") == LABEL_MENUS else "your label: %s") % my["type"]
             changed.append(t)
     # what a named title plays in pieces, each a title of its own no menu names (Muppets from Space's
     # "Pepe's Pick Up Pointers (Versions 1, 2 & 3)", its three versions; reached only through it, as a
@@ -8263,6 +8381,8 @@ def library_open(path):
         con.execute("ALTER TABLE titles ADD COLUMN tracks TEXT")
     if "tmdb" not in {r[1] for r in con.execute("PRAGMA table_info(discs)")}:     # ... and before TMDB ids were
         con.execute("ALTER TABLE discs ADD COLUMN tmdb TEXT")
+    if "source" not in {r[1] for r in con.execute("PRAGMA table_info(labels)")}:  # ... and before a label's source
+        con.execute("ALTER TABLE labels ADD COLUMN source TEXT")                  # was (those all yours: none)
     tmdb_credits_expire(con)
     return con
 
@@ -8294,12 +8414,14 @@ def title_tracks(t):
 def get_labels(con, h):
     """Your labels for a disc's titles: {title_id: {"type", "title", "season", "episode"}}, "title" its name alone;
     one saved with a description (kinds.join_title) has "description" too, and "text": the two as stored, what the
-    title box shows and saves."""
+    title box shows and saves. One the scan saved, not you, has "source" too: what it read it from (LABEL_MENUS)."""
     out = {}
     for r in con.execute("SELECT * FROM labels WHERE hash=?", (h,)):
         name, description = title_parts(r["title"])
         out[r["title_id"]] = {"type": r["type"], "title": name if r["title"] is not None else None,
                               "season": r["season"], "episode": r["episode"]}
+        if r["source"]:
+            out[r["title_id"]]["source"] = r["source"]
         if description:
             out[r["title_id"]].update(description=description, text=r["title"])
     return out
@@ -8320,17 +8442,22 @@ def set_suggested(con, h, title_id, edit=None):
 SUGGESTED_DAYS = 30        # submitted this long ago and still not in TheDiscDB's data: worth a look on the site
 
 
-def set_label(con, h, title_id, type_=None, title=None, season=None, episode=None):
+LABEL_MENUS = "menus"      # a label's source: read off the disc's menu files, exactly (the scan's, not yours)
+
+
+def set_label(con, h, title_id, type_=None, title=None, season=None, episode=None, source=None):
     """Label one title (TheDiscDB's terms); no type and no title clears it. title: its name, with its description
-    after the mark if it has one (kinds.join_title), as the title box has it."""
+    after the mark if it has one (kinds.join_title), as the title box has it. source: None, yours; else what the
+    scan read it from (LABEL_MENUS), a label a later scan may read better and put right, never one of yours."""
     title = join_title(*title_parts(title)) if title else title
     with con:
         if not (type_ or (title or "").strip()):
             con.execute("DELETE FROM labels WHERE hash=? AND title_id=?", (h, title_id))
         else:
-            con.execute("INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?,?,?)",
+            con.execute("INSERT OR REPLACE INTO labels (hash, title_id, type, title, season, episode, updated, source) "
+                        "VALUES (?,?,?,?,?,?,?,?)",
                         (h, title_id, type_ or None, (title or "").strip() or None, _int(season), episode_value(episode),
-                         now_iso()))
+                         now_iso(), source))
 
 
 def now_iso():
@@ -9315,10 +9442,14 @@ def packet_labels(con, h, log_text):
             entry["note"] = "leave unlabeled (part %d of %d of %s, which plays it whole)" % (piece[1], piece[2], piece[0])
         if my:                                   # what you said this title is, in TheDiscDB's terms
             kind, name = discdb_label(my["type"], my["title"])
+            # (or what the disc's menu files said, saved by the scan: not looked over by you yet)
+            whose = "read off its menus" if my.get("source") == LABEL_MENUS else "your label"
+            if my.get("source") == LABEL_MENUS:
+                entry["from_menus"] = True
             entry.update(type=kind, title=name or (pt["title"] if kind == Type.MAIN_MOVIE else None),
                          description=my.get("description") or None, season=my["season"], episode=my["episode"],
-                         note=("your label for %s (MakeMKV lists this copy of it instead)" % carried[t["title_id"]]
-                               if t["title_id"] in carried else "your label") +
+                         note=("%s for %s (MakeMKV lists this copy of it instead)" % (whose, carried[t["title_id"]])
+                               if t["title_id"] in carried else whose) +
                          (" (a promo: TheDiscDB files those as Trailer)" if my["type"] == Type.PROMO else ""))
             # (a type with no name isn't one TheDiscDB's form takes: left out, till it has one)
             entry["sent"] = bool(entry["title"])
@@ -9628,6 +9759,11 @@ def submission_steps(pk, pt):
         after.append(ui("Not here yet, as they have no name (their form needs one): {titles}. Name them in Edit titles "
                         "and build this again.",
                         titles=", ".join("%s (%s)" % (l["our_title"], l["type"]) for l in unnamed)))
+    read = [l for l in sent if l.get("from_menus")]
+    if read:
+        after.append(ui("Read off the disc's menus, not looked over by you: {titles}. Worth a look in Edit titles "
+                        "(each one's menu button is there) before you submit.",
+                        titles=", ".join(str(l["our_title"]) for l in read)))
     if len(sent) < len(pk["labels"]):
         k = len(pk["labels"]) - len(sent)
         after.append(ui_n("Leave the other {n} title blank (play-alls, copies, pieces, short clips and titles not "
@@ -9944,6 +10080,8 @@ def make_parser():
                     help=ui("rip: just these titles, comma-separated (00034.mpls, Title 3); default: the feature or "
                             "the episodes"))
     ap.add_argument("--extras", action="store_true", help=ui("rip: the extras too"))
+    ap.add_argument("--original-language", action="store_true",
+                    help=ui("rip: a film or show in its original language by default, not this computer's"))
     ap.add_argument("--makemkvcon", metavar="FILE", help=ui("MakeMKV's command-line tool (default: where it's installed)"))
     ap.add_argument("--menus-again", action="store_true",
                     help=ui("scan: read the disc's menus again for its name, even when it's named (Detect titles "
@@ -10180,7 +10318,8 @@ def command_job(path, args, state=None, unlocked=None, disc_gone=None):
             if rep is None:              # (alone: the disc identified first, no step that's left out)
                 rep = scanner(job).command("identify", path, args)
             return ripping.rip(path, rep, args.to, exe, job, extras=args.extras,
-                               selected=set(args.titles) if args.titles else None, reading_file=args.makemkv_log)
+                               selected=set(args.titles) if args.titles else None, reading_file=args.makemkv_log,
+                               **({"original": True} if args.original_language else {}))
         rep = scanner(job).command(command, path, args, state)
         if getattr(args, "save", None):
             write_state(args.save, rep)

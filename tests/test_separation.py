@@ -27,8 +27,8 @@ MODULES = {
 # core's helpers: none reads the case files, the data, the disc or the network
 CORE = {"_dt", "_int", "_natural", "hide_secrets", "shown_cli", "adopt_guess", "ai_question", "apply_collection", "apply_labels", "best_guess",
         "clean_asin", "clean_upc", "cli_args", "data_home", "default_args", "episode_numbers", "episode_value",
-        "films_by_headings", "films_to_titles", "hms", "labels_over_guess", "log_dir", "logger", "makemkv_log_store",
-        "now_iso", "parse_truth", "release_date", "setup_logging", "several_films", "status", "strip_tags",
+        "films_by_headings", "films_to_titles", "hms", "labels_over_guess", "language_aside", "rip_language", "system_language",
+        "log_dir", "logger", "makemkv_log_store", "now_iso", "parse_truth", "release_date", "setup_logging", "several_films", "status", "strip_tags",
         "submission_steps", "truth_for", "truth_for_collection", "unreadable_titles", "without_lost_copies"}
 # never in a front end: the work itself
 NEVER = {"library_open", "imdb_open", "discdb_index_open", "identify", "fingerprint", "same_disc", "set_truth",

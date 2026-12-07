@@ -231,6 +231,7 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
     # picture stream, 0x1B00, otherwise)
     assert cmd[cmd.index("-vst") + 1] == "i:0x1011"
     assert ran[0].env["PATH"].startswith(r"C:\Program Files (x86)\MakeMKV")
+    assert "-ast" not in cmd                                      # (no audio said: ffplay's pick)
     # an SD title (480 lines) at least 720 tall, its own shape; an HD one its own size
     assert bdmenus.watch_playlist("E:\\", "00746.mpls", ffplay, video={"height": 480, "aspect": "4:3"})
     cmd = ran[1].cmd
@@ -238,8 +239,16 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
     assert bdmenus.watch_size({"height": 480, "aspect": "16:9"}) == (1280, 720)
     assert bdmenus.watch_size({"height": 1080, "aspect": "16:9"}) is None
     assert [p.open for p in ran] == [False, True]                 # (the one before: closed)
+    # a dub its menus offer: in its own audio (Toy Story's Hungarian, 0x1104: app.spoken_pid)
+    assert bdmenus.watch_playlist("E:\\", "00036.mpls", ffplay, audio=0x1104)
+    assert ran[2].cmd[ran[2].cmd.index("-ast") + 1] == "i:0x1104"
+    # subtitles in your language: only their forced lines (app.forced_pid), as a player with subtitles off
+    assert bdmenus.watch_playlist("E:\\", "00036.mpls", ffplay, forced=0x1201)
+    cmd = ran[3].cmd
+    assert cmd[cmd.index("-sst") + 1] == "i:0x1201" and cmd[cmd.index("-forced_subs_only") + 1] == "1"
+    assert "-sn" not in cmd
     menus.stop_watching()
-    assert not ran[1].open
+    assert not ran[3].open
     assert not bdmenus.watch_playlist("E:\\", "00745.mpls", None)  # (no ffplay: no link)
     (tmp_path / "ffplay.exe").write_bytes(b"")
     assert bdmenus.find_ffplay(str(tmp_path)) == ffplay
@@ -251,11 +260,11 @@ def test_a_blu_ray_title_is_watched_in_ffplay_even_when_the_stakeout_saw_it(monk
     from disc_detective import app as dd_app, menus
     played = []
     monkeypatch.setattr(bdmenus, "watch_playlist", lambda src, tid, ff, **k: played.append(("ffplay", tid)) or True)
-    monkeypatch.setattr(bdmenus, "watch_vlc", lambda folder, src, n: played.append(("vlc", n)) or True)
-    monkeypatch.setattr(menus, "watch_title", lambda folder, src, n: played.append(("vlc dvd", n)) or True)
+    monkeypatch.setattr(bdmenus, "watch_vlc", lambda folder, src, n, audio=None: played.append(("vlc", n)) or True)
+    monkeypatch.setattr(menus, "watch_title", lambda folder, src, n, audio=None: played.append(("vlc dvd", n)) or True)
 
     class Desk:
-        app = type("A", (), {"busy": False, "mkv_scan": None})()
+        app = type("A", (), {"busy": False, "mkv_scan": None, "original": type("V", (), {"get": lambda self: False})()})()
         rep = {"path": "E:\\", "titles": [], "menu_raw": {"watch": {"00010.mpls": {"title": 3}}}}
         state, vlc, ffplay = {}, "C:/VLC", "C:/ffmpeg/ffplay.exe"
         seen_playing = dd_app.TitlesDialog.seen_playing
@@ -767,7 +776,7 @@ def _class(methods, this="", parent=""):
             elif kind == "new":
                 code += b"\xbb" + struct.pack(">H", klass(v))
             else:
-                cls, field = v.split(".")
+                cls, field = v.rsplit(".", 1)
                 kinds = utf8("()V" if kind == "call" else "Lhd;")
                 nt = const(("nt", field, kind == "call"), b"\x0c" + struct.pack(">HH", utf8(field), kinds))
                 ref = const((kind, v), (b"\x0a" if kind == "call" else b"\x09") + struct.pack(">HH", klass(cls), nt))
@@ -836,11 +845,14 @@ def test_a_compiled_tables_extras_are_named_by_their_pages_buttons_lined_up_by_r
         z.writestr("b.class", page(names[4:10]))
         z.writestr("c.class", page(names[10:13]))
         z.writestr("m.class", page(names[13:]))
-        # (the code ties the third page's list to it: "new sp(base.p())", base.p made by pages.p, "new c()")
+        # (the code ties the third page's list to it: "reg.s = base.r(base.p())", base.p made by pages.p, "new
+        # c()"; base.r by pages.r, "new sp(base.o(), ...)": a helper making the list, an argument got on the way --
+        # Toy Story's dd.c, "new gi; ji.o(); gi.<init>")
         z.writestr("sp.class", _class({"a": [("int", 80), ("int", 81)]}, "sp"))
         z.writestr("pages.class", _class({"p": [("new", "c"), ("call", "c.<init>")],
-                                          "q": [("new", "m"), ("call", "m.<init>")]}, "pages", "base"))
-        z.writestr("reg.class", _class({"d": [("new", "sp"), ("call", "base.p"), ("call", "sp.<init>"), ("put", "reg.s"),
+                                          "q": [("new", "m"), ("call", "m.<init>")],
+                                          "r": [("new", "sp"), ("call", "base.o"), ("call", "sp.<init>")]}, "pages", "base"))
+        z.writestr("reg.class", _class({"d": [("call", "base.p"), ("call", "base.r"), ("put", "reg.s"),
                                               ("new", "mc"), ("call", "base.q"), ("call", "mc.<init>"), ("put", "reg.m")]},
                                        "reg"))
         # (and the main page's buttons: the second, "Sneak Peeks", hands on the sneak peeks' -- their ads)
@@ -866,9 +878,119 @@ def test_a_compiled_tables_extras_are_named_by_their_pages_buttons_lined_up_by_r
     titles = [{"id": e["playlist"], "duration": 60} for e in entries]
     labels = bdmenus.project_labels(titles, entries, "Toy Story 2", None, texts)
     assert labels["00080.mpls"]["type"] == Type.PROMO and labels["00080.mpls"]["title"] == "Sneak Peeks - Toy Story 3"
+    # (an ad by the page its menus open it from: their word, saved as the button's name is)
+    assert labels["00080.mpls"].get("exact")
     # (no reader: kinds alone, as before)
     entries, texts = bdmenus.code_table_film(str(tmp_path))
     assert texts == {} and sum(1 for e in entries if e.get("unnamed")) == 9
+
+
+LANGUAGES = ["English", "French", "Spanish", "Dutch", "Norwegian", "Danish", "Swedish", "Finnish", "Icelandic", "German",
+             "Italian", "Japanese", "Chinese", "Thai", "Korean", "Indonesian", "Malaysian", "Polish", "Russian", "Arabic",
+             "Ukranian", "Czech", "Hungarian", "Parisian French"]
+
+
+def test_the_films_dubs_are_named_by_the_menus_languages(tmp_path):
+    """The film in each of the menu's languages (Toy Story's six features: its title cards and dub credits each
+    language's): the menu's code keeps its list of languages ("'English' -> lang.a", ...), and each feature row
+    points at one ("150 'feature' fmt.a lang.a", "36 'feature' fmt.a lang.w"); the text form gives its number in
+    that list (Toy Story 3's "FEATURE_DUT 801 feature true 3"). The first the film; each other a main movie named
+    by its language, the menus' word. Beside the rows, the audio sets: each stream's number in the playlist, its
+    language and coding ("1 2 'Parisian French' ... DOLBY_AC3_AUDIO"), a row naming its set -- the stream each
+    feature plays in (Toy Story's Dutch and Flemish both "nld" in the playlist, 4 and 6 by the menu's). The
+    subtitles' sets, no coding, aren't audio."""
+    import zipfile
+    from tests.fixtures import _mpls
+    from disc_detective.core import Type
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n in (150, 151, 36, 801, 375, 376):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, (4887 if n < 400 and n not in (375, 376) else 60) * T)], 1))
+    jar = tmp_path / "BDMV" / "JAR"
+    jar.mkdir()
+    fields = "abcdefghijklmnopqrstuvwx"
+    languages = [op for k, name in enumerate(LANGUAGES) for op in (("str", name), ("put", "lang." + fields[k]))]
+    table = [("int", 3)]
+    for i, (lang, coding) in enumerate((("a", "DTS_AUDIO"), ("x", "DOLBY_AC3_AUDIO"), ("w", "DOLBY_AC3_AUDIO"))):
+        table += [("int", i), ("int", i + 1), ("get", "lang." + lang), ("get", "gv.a"), ("int", 0),
+                  ("get", "org.bluray.ti.CodingType." + coding)]
+    table += [("put", "tbl.aud"), ("int", 1), ("int", 0), ("int", 1), ("get", "lang.w"), ("get", "gv.a"), ("get", "hz.a"),
+              ("int", 0), ("put", "tbl.sub")]
+    for i, (n, role, lang) in enumerate(((150, "feature", "a"), (151, "feature", "x"), (36, "feature", "w"),
+                                         (375, "vam", "a"), (376, "vam", "a"))):
+        table += [("int", i), ("int", n), ("str", role), ("get", "fmt.a"), ("get", "lang." + lang),
+                  ("get", "tbl.aud"), ("get", "tbl.sub")]
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("lang.class", _class({"<clinit>": languages}, "lang"))
+        z.writestr("fmt.class", _class({"<clinit>": [("str", "HD"), ("put", "fmt.a")]}, "fmt"))
+        z.writestr("tbl.class", _class({"<clinit>": table}, "tbl"))
+    said, audio = {}, {}
+    assert bdmenus.code_table(str(tmp_path), said, audio)[:3] == [(150, "feature"), (151, "feature"), (36, "feature")]
+    assert said == {150: "English", 151: "Parisian French", 36: "Hungarian", 375: "English", 376: "English"}
+    assert audio == {150: 1, 151: 2, 36: 3, 375: 1, 376: 1}
+    assert bdmenus.menu_languages(str(tmp_path))[3] == "Dutch"
+    entries, texts = bdmenus.code_table_film(str(tmp_path))
+    assert [(e["name"], e.get("language")) for e in entries][:3] == [
+        ("FPL_MainFeature", None), ("FPL_Feature_00151", "Parisian French"), ("FPL_Feature_00036", "Hungarian")]
+    # (each feature's spoken language and the audio stream its menu plays it in, for scan.film_languages)
+    assert [(e.get("spoken"), e.get("audio")) for e in entries][:3] == [("English", 1), ("Parisian French", 2),
+                                                                       ("Hungarian", 3)]
+    titles = [{"id": e["playlist"], "duration": 4887 if e["playlist"] < "00375" else 60} for e in entries]
+    labels = bdmenus.project_labels(titles, entries, "Toy Story", None, texts)
+    assert (labels["00150.mpls"]["type"], labels["00150.mpls"]["title"]) == (Type.MAIN_MOVIE, None)
+    assert (labels["00036.mpls"]["type"], labels["00036.mpls"]["title"]) == (Type.MAIN_MOVIE, "Hungarian")
+    assert labels["00036.mpls"]["exact"]
+    # (the text form: a language's number in the same list)
+    folder = jar / "00001"
+    folder.mkdir()
+    (folder / "Disc.prp").write_text("Menu.default = 0\n")
+    (folder / "Playlist.prp").write_text("Playlists = 3\nPlaylist.0 = FEATURE_ENG 150 feature true 0 0 0\n"
+                                         "Playlist.1 = FEATURE_DUT 801 feature true 3 0 0\n"
+                                         "Playlist.2 = Bonus 375 vam true 0 1 2\n")
+    entries, _ = bdmenus.table_film(str(tmp_path))
+    assert [(e["playlist"], e.get("language"), e.get("spoken")) for e in entries if e["name"].startswith("FPL_")] == [
+        ("00150.mpls", None, "English"), ("00801.mpls", "Dutch", "Dutch")]
+
+
+def test_a_compiled_tables_play_alls_are_named_by_their_pages_headings(tmp_path, monkeypatch):
+    """Each Play All of the table in the menu's code named by its page's heading (the user's, 2026-12-05: "Play All"
+    says nothing away from its page): Toy Story's Deleted Scenes; its Story page's "Play All With Intro" (an intro
+    clip of its own first, so not only other extras' clips: a Play All by its button) "Story With Intro"; Toy Story
+    2's Publicity Play All, no button of its own, the heading its pieces share."""
+    import zipfile
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    single = {200: 5545, 375: 47, 376: 88, 380: 30, 381: 60, 382: 70, 389: 20, 600: 50, 601: 40}
+    for n, secs in single.items():
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, secs * T)], 1))
+    for n, parts in ((378, (375, 376)), (390, (389, 381, 382)), (604, (600, 601))):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % p, 0, single[p] * T) for p in parts], 1))
+    jar = tmp_path / "BDMV" / "JAR"
+    jar.mkdir()
+    rows = [(200, "feature")] + [(n, "vam") for n in (378, 375, 376, 390, 380, 381, 382, 604, 600, 601)]
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("fc.class", _class_file(rows))
+        z.writestr("menu.version", "build.number=1\n")
+    named = {378: "PLAY ALL", 375: "Intro", 376: "Godzilla Rex", 390: "PLAY ALL WITH INTRO", 380: "Pitch",
+             381: "Story Reel", 382: "Storyboard", 600: "Trailers", 601: "TV Spots"}
+    unders = {378: "Deleted Scenes", 375: "Deleted Scenes", 376: "Deleted Scenes", 390: "Story", 380: "Story",
+              381: "Story", 382: "Story", 600: "Publicity", 601: "Publicity"}
+    monkeypatch.setattr(bdmenus, "code_names", lambda root, nums, read, cut: (named, unders))
+    entries, texts = bdmenus.code_table_film(str(tmp_path), lambda image: "")
+    from disc_detective import menus
+    # (the readings: its button's words and its page's heading; the one namer names it, as scan does for its row)
+    said = {e["playlist"]: {"name": e.get("said") or "", "heading": e.get("under")}
+            for e in entries if e["name"].startswith("SF_Play_All")}
+    assert said == {"00378.mpls": {"name": "PLAY ALL", "heading": "Deleted Scenes"},
+                    "00390.mpls": {"name": "PLAY ALL WITH INTRO", "heading": "Story"},
+                    "00604.mpls": {"name": "", "heading": "Publicity"}}
+    assert menus.play_all_names(said) == {"00378.mpls": ("DeletedScene", "Deleted Scenes"),
+                                          "00390.mpls": ("Extra", "Story with Intro"),
+                                          "00604.mpls": ("Extra", "Publicity")}
+    assert "00390.mpls" not in texts and texts["00381.mpls"] == "Story Reel"
 
 
 def test_a_page_of_columns_and_its_buttons_panels_are_read_from_the_code():
