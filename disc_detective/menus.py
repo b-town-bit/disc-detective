@@ -3922,7 +3922,7 @@ def _titles_sought(scanned, length):
     """The titles worth pressing buttons for: all but the too short and what the scan already says
     isn't a title of its own (a copy, a play-all, its parts, a loop), which may well have no button."""
     from . import core
-    apart = {int(t["id"].split()[1]) for t in scanned if t.get("role") in HIDDEN_ROLES and t["role"] != Role.JUNK}
+    apart = {int(t["id"].split()[1]) for t in scanned if t.get("role") in HIDDEN_ROLES and t["role"] not in (Role.JUNK, Role.MENU)}
     return {t for t, seconds in length.items() if (seconds or 0) >= core.PART_MIN and t not in apart}
 
 
@@ -7594,7 +7594,7 @@ def found_tv_text(found):
     return "\n".join(lines)
 
 
-HIDDEN_ROLES = (Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT, Role.PROMO, Role.LOOP, Role.JUNK, Role.DECOY)
+HIDDEN_ROLES = (Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT, Role.PROMO, Role.LOOP, Role.JUNK, Role.MENU, Role.DECOY)
 # set aside by the scan as copies of something else: the menus naming one doesn't change that
 # (a short "junk" clip the menus offer is real content: an outtake, a teaser)
 COPY_ROLES = (Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT)
@@ -7613,6 +7613,11 @@ def sing_along(name):
     Mind"."""
     song = SING_RE.sub("", re.sub(r"\b(sing\W{0,2}alongs?)\s+songs?\b", r"\1", name or "", flags=re.I))
     song = " ".join(song.split()).strip(" :-–—")
+    # (the song in quotes, more words after it the kind's: Robin Hood's '"OO-DE-LALLY" DISNEY SING-ALONG SONG',
+    # its first quote not read, its last read as an apostrophe -- the song, "Oo-De-Lally", ends at it)
+    quoted = re.match(r"""^["'“‘]?([^"'“”‘’]*\w)["'”’]\s+\S""", song)
+    if quoted:
+        song = quoted.group(1).strip()
     if re.match(r"(?:with|to|for|of|and)\b", song, re.I):
         return " ".join(name.split())         # (no song after it: "Sing-Along with the Movie", Aladdin's, as it reads)
     return "Sing-Along: %s" % song if song else None

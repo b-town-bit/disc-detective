@@ -722,6 +722,8 @@ def test_where_thediscdb_names_titles_otherwise_than_the_menus():
     film's name beside a dub's language, or a name one side leaves out. Three or more kept for Edit titles."""
     assert scan._names_agree("Hobbies", "Toy Story Treats: Hobbies")
     assert scan._names_agree("Galleries: Woody", "Gallery: Woody")
+    assert scan._names_agree("Sing-Along: Oo-De-Lally", "Oo-De-Lally Sing-Along", "Robin Hood")    # (another order)
+    assert not scan._names_agree("Sing-Along: Oo-De-Lally", "Oo-De-Lally Sing-Along Sing-Along")      # (each word counted)
     assert scan._names_agree("Parisian French", "Toy Story (French)", "Toy Story")
     assert not scan._names_agree("Hungarian", "Toy Story", "Toy Story")
     assert not scan._names_agree("Character Interview", "Publicity")
@@ -741,9 +743,18 @@ def test_where_thediscdb_names_titles_otherwise_than_the_menus():
     assert [tid for tid, _, _ in scan.discdb_disagreements(rep)] == ["00036.mpls", "00287.mpls", "00349.mpls"]
     scan.Scan.discdb_check(rep)
     assert rep["discdb_disagrees"] == ["00036.mpls", "00287.mpls", "00349.mpls"]
+    assert rep["discdb_differs"]["00287.mpls"] == {"ours": {"type": "Extra", "title": "Andy's New Toy Storyreel"},
+                                                   "theirs": {"type": "Extra", "title": "\"The Chase\" Storyreel"}}
     del rep["labels"]["00349.mpls"]
     scan.Scan.discdb_check(rep)
     assert "discdb_disagrees" not in rep
+    assert sorted(rep["discdb_differs"]) == ["00036.mpls", "00287.mpls"]      # (each still marked by its title)
+    # (the film the menus leave unnamed, TheDiscDB filling it in as it always does: no disagreement)
+    rep["labels"]["00036.mpls"]["title"] = ""
+    assert [tid for tid, _, _ in scan.discdb_disagreements(rep)] == ["00287.mpls"]
+    del rep["labels"]["00287.mpls"]
+    scan.Scan.discdb_check(rep)
+    assert "discdb_differs" not in rep
 
 
 def test_thediscdbs_fuller_name_wins_over_the_menu_files_shorthand(tmp_path):

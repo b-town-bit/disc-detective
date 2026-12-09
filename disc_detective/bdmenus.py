@@ -416,7 +416,8 @@ def wb_film(root, read=None, crops=None):
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(p.capitalize() for p in parts),
                        "words": b["read"], "picture": pic(b["button"]), "under": b["under"], "whole": False})
     clips, length = playlist_readers(root)
-    return model_entries({"film": film, "titles": titles}, clips, crops=crops, length=length)
+    return model_entries({"film": film, "titles": titles}, clips, crops=crops, length=length,
+                         pieces=playlist_pieces(root))
 
 
 # ---- a menu template kept in plain text files (Spider-Man's Blu-ray: streams.xml, template.xml and
@@ -531,7 +532,8 @@ def template_film(root):
             if "<button-text>" in page:
                 walk(page, "")
     clips, length = playlist_readers(root)
-    return model_entries({"film": {"num": int(feature.group(1))}, "titles": titles}, clips, length=length)
+    return model_entries({"film": {"num": int(feature.group(1))}, "titles": titles}, clips, length=length,
+                         pieces=playlist_pieces(root))
 
 
 _STREAM_NAMED_RE = re.compile(r"<(\w+)>\s*(\d{5})\s*</\1>[ \t]*<!--(.*?)-->")
@@ -585,7 +587,8 @@ def streams_film(root):
     if not titles:
         return [], {}
     clips, length = playlist_readers(root)
-    return model_entries({"film": {"num": feature} if feature else None, "titles": titles}, clips, length=length)
+    return model_entries({"film": {"num": feature} if feature else None, "titles": titles}, clips, length=length,
+                         pieces=playlist_pieces(root))
 
 
 # ---- a table of the disc's playlists, each by name and role, in plain text (Toy Story 3's Blu-ray: Playlist.prp,
@@ -825,6 +828,12 @@ def _actions(text):
     return out
 
 
+def _layout_resumable(attrs):
+    """Whether a playlist says it's resumable, by any spelling ('resumable="true"', 'resumableDiscTracker="True"':
+    Hocus Pocus's)."""
+    return any(k.lower().startswith("resumable") and (v or "").strip().lower() == "true" for k, v in attrs.items())
+
+
 def _layout_buttons(layout):
     """A layout's buttons: [(its page's id, button)] in order (xml elements)."""
     return [(menu.get("id"), b) for menu in layout.iter("menu") for b in menu.iter("button")] if layout is not None else []
@@ -868,6 +877,16 @@ def _layout_sheet(s):
     return out
 
 
+def _layout_backing(piece):
+    """What to set a see-through picture on to read it: black under light words, white under dark ones (Hocus
+    Pocus's dark red) -- by its own drawn pixels' brightness."""
+    alpha = piece.getchannel("A").point(lambda a: 255 if a > 128 else 0)
+    shown = piece.convert("L").histogram(mask=alpha)
+    count = sum(shown)
+    bright = sum(i * n for i, n in enumerate(shown)) / count if count else 255
+    return (255, 255, 255, 255) if bright < 96 else (0, 0, 0, 255)
+
+
 def _layout_picture(sheet, key):
     """A button's picture as it stands (its key's normal state, "BF_btn_01_N", "NEXTPREVIEW_NS", else its key's own,
     else selected, "_S"), on black: or None."""
@@ -877,7 +896,7 @@ def _layout_picture(sheet, key):
         return None
     image, (x, y, w, h) = got
     piece = image.convert("RGBA").crop((x, y, x + w, y + h))
-    back = Image.new("RGBA", piece.size, (0, 0, 0, 255))
+    back = Image.new("RGBA", piece.size, _layout_backing(piece))
     back.alpha_composite(piece)
     return back.convert("RGB")
 
@@ -933,7 +952,7 @@ def layout_film(root, read=None, crops=None):
     # (the film: what a button resumes, or a playlist that says it is resumable, the longest; film-long)
     def film_of(s):
         names = {name for _p, b, name in plays(s) if name and any(v == "resume" for v, _a in _actions(b.get("enter")))}
-        names |= {n for n, (_num, a) in s["playlists"].items() if a.get("resumable") == "true" and
+        names |= {n for n, (_num, a) in s["playlists"].items() if _layout_resumable(a) and
                   any(name == n for _p, _b, name in plays(s))}
         best = max(names, key=lambda n: length(s["playlists"][n][0]), default=None)
         return best if best and length(s["playlists"][best][0]) >= core.FEATURE_MIN else None
@@ -1014,7 +1033,7 @@ def layout_film(root, read=None, crops=None):
             else:
                 machinery.append((num, name))
     return model_entries({"film": film, "versions": versions, "titles": titles, "machinery": machinery},
-                         clips, read, crops, length)
+                         clips, read, crops, length, pieces=playlist_pieces(root))
 
 
 def table_film(root, read=None, crops=None):
@@ -1140,7 +1159,8 @@ def table_film(root, read=None, crops=None):
                        **({"shown": shown[num]} if num in shown else {}),
                        **({"copies": copies[num]} if copies.get(num) else {})})
     clips_of, length = playlist_readers(root)
-    return model_entries({"film": film, "versions": versions, "titles": titles}, clips_of, crops=crops, length=length)
+    return model_entries({"film": film, "versions": versions, "titles": titles}, clips_of, crops=crops, length=length,
+                         pieces=playlist_pieces(root))
 
 
 # ---- the same table of playlists by role, compiled into the menu's code (The Sorcerer's Apprentice's and Toy
@@ -1448,12 +1468,13 @@ def _state_pages(methods, fields):
     return pages
 
 
-def _language_lists(methods, names, have):
+def _language_lists(methods, names, have, lone=()):
     """Methods returning a list of playlists for each of the menu's languages (Finding Nemo's Sneak Peeks: "be.aa
     ... 5 0 278 1 267 2 268 3 261 4 270" -- Canadian French's -- "be.X ... 5 0 279 ...", then "7 0 277 1 267 ...",
     the one for any other language): [(its class, its name, {language, None for the rest: [playlist, ...]})].
     names: the language list's fields (_language_list's), have: the disc's playlists. Each list how many, then
-    each its place and playlist."""
+    each its place and playlist. Or one list for every language, when it's two or more of lone's (the table's
+    extras), no other: Robin Hood's Sneak Peeks, "7 0 260 1 261 ... 6 266" ({None: [...]})."""
     out = []
     for cls, name, seq in methods:
         lists, lang, i = {}, None, 0
@@ -1469,7 +1490,8 @@ def _language_lists(methods, names, have):
                     lang, i = None, i + 1 + 2 * v
                     continue
             i += 1
-        if len(lists) >= 2 and any(lang for lang in lists):
+        if len(lists) >= 2 and any(lang for lang in lists) or \
+                list(lists) == [None] and len(lists[None]) >= 2 and set(lists[None]) <= set(lone):
             out.append((_class_name(cls), name, lists))
     return out
 
@@ -1789,6 +1811,16 @@ def code_names(root, extras, read, crops=None, played=None):
     lists, owners = [], []                              # (each list, and the class it's in)
     keyed = {}                                          # (a list that's a switch's: {its place: button's place})
     switched = {}                                       # (each switch's class: its playlists, their copies too)
+    # (each switch's buttons that do something, whatever: opening a page, playing the film a way -- buttons, not a
+    # section's heading: Robin Hood's "Disney Song Selection", "Sing Along With The Movie")
+    acting = {}
+    for cls, _name, seq in calls:
+        case = None
+        for kind, v in seq:
+            if kind == "case":
+                case = v
+            elif isinstance(case, int) and kind in ("call", "int", "get"):
+                acting.setdefault(_class_name(cls), set()).add(case)
     for cls, plays, copies in _code_switches(calls, vams, lengths.get):
         nums = sorted(set(plays.values()), key=lambda n: min(c for c, p in plays.items() if p == n))
         switched.setdefault(cls, set()).update(nums, *copies.values())
@@ -1852,7 +1884,7 @@ def code_names(root, extras, read, crops=None, played=None):
         except OSError:
             have = set()
         fields_of = dict(_language_list([m for m in methods if m[1] == "<clinit>"])[1])
-        by_language = _language_lists(calls, fields_of, have)
+        by_language = _language_lists(calls, fields_of, have, lone=vams)
         for (page, button), plays in _code_played_lists(calls, parents, controllers, by_language).items():
             k = at.get(page)
             said_here = words(pages[k][button])[0] if k is not None and button < len(pages[k]) else ""
@@ -1924,7 +1956,8 @@ def code_names(root, extras, read, crops=None, played=None):
         # alike: Woody in both)
         played = {i for i, _j in pairs}
         heads = [i for i in range(len(pages[k])) if i not in played and shown(k)[i][0] and
-                 shown(k)[i][1] is None and any(r > i for r in played)]
+                 shown(k)[i][1] is None and any(r > i for r in played)
+                 and not (li in keyed and i in acting.get(owners[li], ()))]
         heads = [i for i in heads if any(i < r < min([h for h in heads if h > i] or [len(pages[k])]) for r in played)]
         # (what the page as a whole shows: a numbered list's numbers, misread or not, dropped; a "1" read "I")
         texts = menus.page_numbers([words(name)[0] for name in pages[k]])
@@ -2024,11 +2057,14 @@ def code_table_film(root, read=None, crops=None):
                "under": unders.get(num)} for num, role in extras if num not in played_ads]
     titles = language_copies(titles, pl_dir, languages.get(feature))
     # (the menu's own: its logo, a warning, a card, its set-up pictures -- Toy Story's "maximizerGamma", five minutes
-    # of a test pattern -- by the table's own word for it)
+    # of a test pattern -- by the table's own word for it; or a role it has no word for, where it names its extras'
+    # -- not one of them: Finding Nemo's audio set-up, 307 to 310, roles 38 and 39 of its numbered table)
+    named_extras = any(role in CODE_EXTRA_ROLES for _num, role in rows)
     machinery = [(num, role) for num, role in rows if num not in seen and role != CODE_FILM_ROLE
-                 and not re.fullmatch(r"role\d+", role)]
+                 and (named_extras or not re.fullmatch(r"role\d+", role))]
     return model_entries({"film": dict({"num": feature}, **spoken(feature)), "versions": versions, "ready": ready,
-                          "titles": titles, "machinery": machinery}, clips, length=playlist_readers(root)[1])
+                          "titles": titles, "machinery": machinery}, clips, length=playlist_readers(root)[1],
+                         pieces=playlist_pieces(root))
 
 
 def language_copies(titles, pl_dir, spoken=None):
@@ -2088,10 +2124,28 @@ def playlist_readers(root):
             lambda num: (playlist(num) or {}).get("duration") or 0)
 
 
+def playlist_pieces(root):
+    """A disc's playlists' pieces, each read once: by its number, [(clip, in, out)] -- which part of each clip
+    it plays (45 kHz ticks)."""
+    from . import core
+    pl_dir, read_pl = os.path.join(root, "BDMV", "PLAYLIST"), {}
+
+    def pieces(num):
+        if num not in read_pl:
+            try:
+                with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
+                    read_pl[num] = [tuple(x[:3]) for x in core.parse_mpls(fh.read())["items"]]
+            except (OSError, ValueError, KeyError, IndexError, struct.error):
+                read_pl[num] = []
+        return read_pl[num]
+    return pieces
+
+
 MENU_CARD_MAX = 10       # s: a title a button plays shorter than this is a card, not an extra (core.PART_MIN)
+PIECE_BUMPER = 2         # s: a piece this short in a playlist is a bumper or a gap, not a piece of what it plays
 
 
-def model_entries(model, clips, read=None, crops=None, length=None):
+def model_entries(model, clips, read=None, crops=None, length=None, pieces=None):
     """A disc's menus as its files say, in one shape, made into (entries, texts), the shape of menu_project() and
     menu_texts(), for project_labels; ([], {}) with nothing but the film. model:
       "film": {"num", "spoken"?, "audio"?, "seconds"?} (or None) -- the film, its language and the audio stream (from 1) the
@@ -2109,7 +2163,9 @@ def model_entries(model, clips, read=None, crops=None, length=None):
       "machinery": [(num, word)] -- the menu's own: its logo, a warning, a card, set-up pictures, its menu.
     clips: a playlist's clips, by its number. An extra whose clips are all other extras', two or more of them whole
     in it, or its button saying "Play All", the menus' Play All (Toy Story 2's 378: 375, 376 and 377 back to back);
-    an extra with no words or name of its own, yours to name. length: a playlist's running time, by its number: a
+    an extra with no words or name of its own, yours to name. pieces: a playlist's pieces, by its number
+    (playlist_pieces'): another extra whole in it only when each of its pieces is one of this one's (no bumpers:
+    Robin Hood's songs, each its own part of the film's clip, none another's Play All). length: a playlist's running time, by its number: a
     title shorter than MENU_CARD_MAX the menu's own card (The Great Mouse Detective's 8-second "Info"). crops: each
     named title's button picture ({"00251.mpls": image})."""
     entries, texts = [], {}
@@ -2149,14 +2205,23 @@ def model_entries(model, clips, read=None, crops=None, length=None):
             continue
         own = of[num]
         name = menus_nice(t.get("words"))
+        # (its button saying only what it does, "Play", the one title on its page: the page's name is its own --
+        # Hocus Pocus's "We Love Hocus Pocus: Trivia And Treats Edition" page, its "Play")
+        if name and _nav_only(name) and t.get("under") and \
+                sum(1 for o in titles if o["kind"] == "extra" and o.get("under") == t["under"]) == 1:
+            name = menus_nice(t["under"])
         if "whole" in t:
             whole = bool(t["whole"])
         else:
             # (a Play All: all its clips other extras', two or more of them whole in it -- 3-D Visualization's, some
             # of its pieces two clips; or its button says so, more words or not: Toy Story's "Play All With Intro")
             others = [cs for o, cs in of.items() if o != num and cs]
-            whole = len(own) > 1 and set(own) <= {c for cs in others for c in cs} and \
-                sum(1 for cs in others if set(cs) <= set(own)) >= 2
+            if pieces is not None:
+                main = lambda o: {p for p in pieces(o) if p[2] - p[1] > PIECE_BUMPER * 45000}
+                inside = sum(1 for o, cs in of.items() if o != num and cs and main(o) and main(o) <= set(pieces(num)))
+            else:
+                inside = sum(1 for cs in others if set(cs) <= set(own))
+            whole = len(own) > 1 and set(own) <= {c for cs in others for c in cs} and inside >= 2
             whole = whole or bool(name and menus_play_all(name))
         if name and (not whole or t.get("text_whole")):
             texts[pl(num)] = name
@@ -2265,6 +2330,12 @@ def menus_ad_text(text):
     """Whether words are an ad's ("Sneak Peeks", "Next Preview": menus._ad_text)."""
     from . import menus
     return menus._ad_text(text)
+
+
+def _nav_only(text):
+    """Words saying only what a button does or where it goes ("Play", "Menu": menus._nav_only)."""
+    from . import menus
+    return menus._nav_only(text)
 
 
 def menus_nice(text):
@@ -2747,7 +2818,7 @@ def audio_stream(audio, tracks=None):
     return "a:%d" % (before + 1)
 
 
-def watch_playlist(source, playlist, ffplay, title=None, video=None, audio=None, forced=None, tracks=None):
+def watch_playlist(source, playlist, ffplay, title=None, video=None, audio=None, forced=None, tracks=None, on_fail=None):
     """Plays one playlist of a Blu-ray (a drive or a folder) in ffplay's window of its own, to see
     what it is: by its number ("00745.mpls": 745), its menus left alone, its subtitles off (the
     first, ffplay's pick: German, on Muppets from Space), an SD picture big enough to see
@@ -2756,11 +2827,21 @@ def watch_playlist(source, playlist, ffplay, title=None, video=None, audio=None,
     the title's first, as a player picks (tracks: its audio, core's; a TrueHD one's AC3 core: audio_stream), else
     ffplay's pick. forced: the PID of the subtitles in this computer's language (app.forced_pid), only their forced
     lines shown, as a player with subtitles off shows them (signs, a line in another language); else none.
-    False without ffplay."""
+    False without ffplay. A playlist playing a piece deep in a clip (playlist_part: Robin Hood's songs, out of the
+    film's clip), which ffmpeg's bluray: input reaches only by reading the clip up to it: that part read straight
+    (watch_clip's, on_fail told if the disc can't be opened), its outcome ("opening", "playing", "library",
+    "file"). Else True."""
     import subprocess
     from . import menus
     if not ffplay:
         return False
+    # (its audio as a player picks it: the PID asked for, else the title's first -- in the part read straight too,
+    # not ffplay's own pick, Robin Hood's songs in Spanish)
+    audio = audio_stream(audio or next((a.get("pid") for a in tracks or []), None), tracks)
+    part = playlist_part(source, playlist)
+    if part:
+        return watch_clip(source, part[0], ffplay, title=title or playlist, video=video, on_fail=on_fail, part=part[1],
+                          audio=audio, forced=forced)
     menus.stop_watching()
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join(decryption_dirs() + [env.get("PATH", "")])
@@ -2768,7 +2849,6 @@ def watch_playlist(source, playlist, ffplay, title=None, video=None, audio=None,
     root = source.rstrip("\\/") if re.fullmatch(r"[A-Za-z]:[\\/]?", source) else source
     flags = 0x08000000 if os.name == "nt" else 0           # (CREATE_NO_WINDOW: its picture, no console)
     size = watch_size(video)
-    audio = audio_stream(audio or next((a.get("pid") for a in tracks or []), None), tracks)
     menus._watching = subprocess.Popen(
         [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or playlist, "-vst", MAIN_VIDEO]
         + (["-sst", "i:0x%X" % forced, "-forced_subs_only", "1"] if forced else ["-sn"])
@@ -2870,12 +2950,14 @@ class ClipWatch:
     """A clip played whole in ffplay's window, decrypted as it's read (Aacs), from a thread: opening the disc first
     (MakeMKV's library takes 12-17 s), ffplay's window after. Stands in for its Popen in menus._watching: poll()
     None while playing or opening, kill() stops it all and closes the disc. failed: why it stopped short, if it did
-    (on_fail told, from its thread)."""
+    (on_fail told, from its thread). part: (from, to), the bytes of it to play (playlist_part's), else all of it;
+    library None: a decrypted folder's clip, nothing to open."""
 
-    def __init__(self, command, path, root, library, on_fail=None, opener=Aacs, popen=None):
+    def __init__(self, command, path, root, library, on_fail=None, opener=Aacs, popen=None, part=None):
         import subprocess
         import threading
         self.command, self.path, self.root, self.library = command, path, root, library
+        self.part = part
         self.on_fail, self.opener = on_fail, opener
         self.popen = popen or subprocess.Popen
         self.proc, self.failed, self._stop = None, None, threading.Event()
@@ -2889,18 +2971,24 @@ class ClipWatch:
         import subprocess
         aacs = None
         try:
-            aacs = self.opener(self.library, self.root)
+            aacs = self.opener(self.library, self.root) if self.library else None
             if self._stop.is_set():
                 return
             flags = 0x08000000 if os.name == "nt" else 0       # (CREATE_NO_WINDOW: its picture, no console)
             self.proc = self.popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+            start, stop = self.part or (0, None)
             with open(self.path, "rb") as fh:
-                while not self._stop.is_set() and self.proc.poll() is None:
+                fh.seek(start)
+                at = start
+                while not self._stop.is_set() and self.proc.poll() is None and (stop is None or at < stop):
                     unit = fh.read(UNIT)
+                    at += len(unit)
                     if len(unit) < UNIT:
                         break
                     if unit[0] & ENCRYPTED:
+                        if aacs is None:
+                            break
                         unit = aacs.decrypt(unit)
                     try:
                         self.proc.stdin.write(unit)
@@ -2931,9 +3019,11 @@ class ClipWatch:
         self._thread.join(timeout=5)
 
 
-def watch_clip(source, clip, ffplay, title=None, video=None, on_fail=None):
+def watch_clip(source, clip, ffplay, title=None, video=None, on_fail=None, part=None, audio=None, forced=None):
     """Plays one clip of a Blu-ray (a drive or a folder) whole in ffplay's window: an episode only a Play All plays
-    ("00016.m2ts"). A decrypted folder's file as it is (its window can seek); a disc's decrypted as it's read by
+    ("00016.m2ts"); or part of it (part: (from, to) bytes, playlist_part's) -- a playlist that plays a piece deep in
+    a clip, which ffmpeg's bluray: input reaches only by reading the clip up to it; audio, forced: its audio stream
+    (ffplay's -ast: audio_stream's) and forced subtitles' PID, as watch_playlist picks them. A decrypted folder's file as it is (its window can seek); a disc's decrypted as it's read by
     the user's MakeMKV (ClipWatch: no seeking, the window after the disc's opened). One window at a time
     (menus._watching). "playing" (its window open), "opening" (the disc being opened, its window after: on_fail
     told if it can't be); else why not: "ffplay", "file" (no such clip), "library" (no MakeMKV)."""
@@ -2948,9 +3038,14 @@ def watch_clip(source, clip, ffplay, title=None, video=None, on_fail=None):
     except OSError:
         return "file"
     size = watch_size(video)
-    head = [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or clip, "-sn", "-vst", MAIN_VIDEO] + \
+    head = [ffplay, "-hide_banner", "-loglevel", "error", "-window_title", title or clip, "-vst", MAIN_VIDEO] + \
+        (["-sst", "i:0x%X" % forced, "-forced_subs_only", "1"] if forced else ["-sn"]) + \
+        (["-ast", audio] if audio else []) + \
         (["-x", str(size[0]), "-y", str(size[1])] if size else [])
     flags = 0x08000000 if os.name == "nt" else 0
+    if not locked and part:
+        menus._watching = ClipWatch(head + ["-f", "mpegts", "-i", "pipe:0"], path, None, None, on_fail, part=part).start()
+        return "playing"
     if not locked:
         menus._watching = subprocess.Popen(head + ["-i", path], creationflags=flags, close_fds=True,
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2959,5 +3054,36 @@ def watch_clip(source, clip, ffplay, title=None, video=None, on_fail=None):
     if not library:
         return "library"
     root = source if source.endswith(("\\", "/")) else source + os.sep
-    menus._watching = ClipWatch(head + ["-f", "mpegts", "-i", "pipe:0"], path, root, library, on_fail).start()
+    menus._watching = ClipWatch(head + ["-f", "mpegts", "-i", "pipe:0"], path, root, library, on_fail, part=part).start()
     return "opening"
+
+
+PART_DEEP = 30           # s: a playlist's piece starting this far into its clip is played as that part (playlist_part)
+
+
+def playlist_part(source, playlist):
+    """The part of a clip a playlist plays, when it plays one piece (bumpers aside: PIECE_BUMPER) starting deep in
+    it (PART_DEEP on): ("00800.m2ts", (from, to) bytes, whole aligned units, from the entry point at or before its
+    start to the first after its end) -- Robin Hood's song selections, each a song out of the film's clip, an hour
+    in, which ffmpeg's bluray: input reads the clip up to. Else None: played as a playlist."""
+    from . import core
+    bdmv = core.find_child(source, "BDMV") or os.path.join(source, "BDMV")
+    num = int(re.match(r"\d+", os.path.basename(playlist)).group())
+    try:
+        items = core.parse_mpls(core.read_file(os.path.join(core.find_child(bdmv, "PLAYLIST") or
+                                                           os.path.join(bdmv, "PLAYLIST"), "%05d.mpls" % num)))["items"]
+        main = [x for x in items if x[2] - x[1] > PIECE_BUMPER * 45000]
+        if len(main) != 1:
+            return None
+        clip, t_in, t_out = main[0][:3]
+        points = core.clpi_entry_points(core.read_file(os.path.join(core.find_child(bdmv, "CLIPINF") or
+                                                                    os.path.join(bdmv, "CLIPINF"), clip + ".clpi")))
+    except (OSError, ValueError, KeyError, IndexError, struct.error):
+        return None
+    if not points or t_in / 45000 - points[0][0] < PART_DEEP:
+        return None
+    start = max([o for p, o in points if p <= t_in / 45000] or [points[0][1]])
+    stop = min([o for p, o in points if p > t_out / 45000] or [None], key=lambda o: o if o is not None else float("inf"))
+    start -= start % UNIT
+    stop = None if stop is None else stop + (-stop) % UNIT
+    return clip + ".m2ts", (start, stop)

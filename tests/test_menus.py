@@ -516,6 +516,9 @@ def test_other_films_trailers_are_ads_and_sing_alongs_music():
     assert menus.sing_along("The World's Greatest Criminal Mind Sing-Along Song") == \
         "Sing-Along: The World's Greatest Criminal Mind"
     assert menus.sing_along("Sing-Along with the Movie") == "Sing-Along with the Movie"     # (no song named: as it reads)
+    # (the song in quotes, words after it the kind's -- its last quote read as an apostrophe, its first not read)
+    assert menus.sing_along("Oo-De-Lally' Disney Sing-Along Song") == "Sing-Along: Oo-De-Lally"
+    assert menus.sing_along("“Oo-De-Lally” Disney Sing-Along Song") == "Sing-Along: Oo-De-Lally"
     # a show's disc: another show's trailer an ad, its own season's not
     tv = {"episodes": [], "extras": [{"title": 2, "name": "Monk", "kind": "Trailer", "seconds": 90},
                                      {"title": 3, "name": "Psych Season 2 Trailer", "kind": "Trailer", "seconds": 90},

@@ -1966,8 +1966,17 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
     assert d.discdb_note.cget("text") == "TheDiscDB names 3 titles otherwise than this disc's menus (Title 15, Title 3, Title 4). " \
         "The menus' names are used: worth a look, and maybe corrections for TheDiscDB."
+    # (and by each such title, a warning saying both names)
+    assert not d.differ_icons
     d.close()
     del rep["discdb_disagrees"]
+    rep["discdb_differs"] = {"Title 1": {"ours": {"type": "Extra", "title": "Love Letters"},
+                                          "theirs": {"type": "Short", "title": "Ye Olden Days"}}}
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert list(d.differ_icons) == ["Title 1"] and d.discdb_note is None
+    assert dd_app.discdb_tip(rep["discdb_differs"]["Title 1"]) == "TheDiscDB names this title Short “Ye Olden Days”, "         "but the disc's menus say Extra “Love Letters”. The menus' name is used: TheDiscDB may need a correction."
+    d.close()
+    del rep["discdb_differs"]
     # (the film in a language its menus offer that isn't watched here, a dub: under Show more with the rest)
     # -- a greyed row at the bottom, as a copy's, its pencil bringing in the film by its language's name
     rep["titles"].append({"id": "Title 30", "role": "version", "duration": 5000, "note": "the film in Hungarian (its menu's code says)",

@@ -227,7 +227,7 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
     for p in plan:
         del p["full"], p["picture"], p["seconds"]
     if not plan and mk_titles and selected is None:   # nothing classified: the longest title (never a loop)
-        ok = lambda t: t.get("role") not in (Role.LOOP, Role.JUNK, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT) \
+        ok = lambda t: t.get("role") not in (Role.LOOP, Role.JUNK, Role.MENU, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT) \
             and not di.language_aside(t, rep, lang)
         real = [x for x in mk_titles if ok(pairs.get(x["index"], (None, None))[0] or {})] or mk_titles
         m = max(real, key=lambda x: x["duration"] or 0)

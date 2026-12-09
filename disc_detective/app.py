@@ -125,6 +125,29 @@ def trouble_icon(parent, items):
     return w
 
 
+def discdb_said(lab):
+    """A label as the disagreement note says it: 'Short “Ye Olden Days”', or just the kind without a name."""
+    kind = type_words(lab.get("type") or "") if lab.get("type") else ""
+    if not lab.get("title"):
+        return kind
+    return _("{kind} “{title}”", kind=kind, title=lab["title"]).strip()
+
+
+def discdb_tip(differ):
+    """The note on a title TheDiscDB names otherwise than the menus (scan's discdb_differs item)."""
+    return _("TheDiscDB names this title {theirs}, but the disc's menus say {ours}. The menus' name is used: TheDiscDB "
+             "may need a correction.", theirs=discdb_said(differ["theirs"]), ours=discdb_said(differ["ours"]))
+
+
+def discdb_icon(parent, differ):
+    """The warning icon by a title TheDiscDB names otherwise than the menus, its note on hover; None if they agree."""
+    if not differ or not isinstance(differ.get("ours"), dict) or not isinstance(differ.get("theirs"), dict):
+        return None
+    w = ttk.Label(parent, image=th.icon("warning"))
+    th.Tooltip(w, lambda: discdb_tip(differ))
+    return w
+
+
 def lab_short_text(short):
     """The rip card's word on titles the lab read short ([] : none)."""
     return _("Lab: {what}: check the disc", what=short_reads(short))
@@ -181,12 +204,12 @@ def scan_names(rep):
 
 # Edit titles' order of what the menus found: by type first
 FOUND_TYPES = (Type.MAIN_MOVIE, Type.EPISODE, Type.DELETED_SCENE, Type.EXTRA, Type.FEATURETTE, Type.INTERVIEW, Type.TRAILER, Type.SHORT, Type.MUSIC,
-               Type.SCENE, Type.OTHER, Type.PROMO)
+               Type.SCENE, Type.OTHER, Type.PROMO, Type.MENU)
 # a type in plain words, for sentences (the types themselves are TheDiscDB's words: kept as they are where they're picked)
 TYPE_WORDS = {Type.MAIN_MOVIE: N_("Feature"), Type.EPISODE: N_("Episode"), Type.DELETED_SCENE: N_("Deleted Scene"), Type.EXTRA: N_("Extra"),
               Type.FEATURETTE: N_("Featurette"), Type.INTERVIEW: N_("Interview"), Type.TRAILER: N_("Trailer"), Type.SHORT: N_("Short"),
               Type.MUSIC: N_("Music"), Type.SCENE: N_("Scene"), Type.OTHER: N_("Other"), Type.PROMO: N_("Promo"),
-              "BehindTheScenes": N_("Behind The Scenes")}
+              Type.MENU: N_("Menu"), "BehindTheScenes": N_("Behind The Scenes")}
 
 
 def type_words(kind):
@@ -239,13 +262,13 @@ def under_more(role, kind, include_extras, foreign=False):
     if kind:
         return not include_extras
     # (and what the scan set aside as too short to matter, listed from MakeMKV's reading: logos, menu loops)
-    return role in hidden_roles(include_extras) or role in (Role.JUNK, Role.LOOP, Role.DECOY)
+    return role in hidden_roles(include_extras) or role in (Role.JUNK, Role.MENU, Role.LOOP, Role.DECOY)
 
 
 def more_text(hidden):
     """The Show more tick's words, for these rows hidden."""
     extras = any(t["role"] == Role.EXTRA for t in hidden)
-    if any(t["role"] in (Role.JUNK, Role.LOOP, Role.DECOY) for t in hidden):     # (from MakeMKV's reading: logos, menu loops)
+    if any(t["role"] in (Role.JUNK, Role.MENU, Role.LOOP, Role.DECOY) for t in hidden):     # (from MakeMKV's reading: logos, menu loops)
         if extras:
             return _("Show {count} more: extras, duplicates, play-alls, promos, pieces and short clips", count=len(hidden))
         return _("Show {count} more: duplicates, play-alls, promos, pieces and short clips", count=len(hidden))
@@ -3767,6 +3790,7 @@ class TitlePicker:
         self.vars = {}
         self.current = None
         self.trouble = app.read_trouble() if hasattr(app, "read_trouble") else {}
+        self.differs = (getattr(app, "rep", None) or {}).get("discdb_differs") or {}    # (TheDiscDB names otherwise)
         self.load()
         ttk.Button(btns, text=_("OK"), command=self.ok).pack(side="right")
         ttk.Button(btns, text=_("Cancel"), command=top.destroy).pack(side="right", padx=6)
@@ -3779,7 +3803,7 @@ class TitlePicker:
     ROLE_TEXT = {Role.PROMO: N_("Promo"), Role.SEGMENT: N_("Piece of the film"), Role.PLAY_ALL: N_("Play-all"),
                  Role.DUPLICATE: N_("Duplicate"), Role.FEATURE: N_("Feature"), Role.VERSION: N_("Version"), Role.EXTRA: N_("Extra"),
                  Role.EPISODE: N_("Episode"), Role.PART: N_("Part"), Role.LONGEST: N_("Longest"),
-                 Role.DECOY: N_("Decoy"), Role.LOOP: N_("Loop"), Role.JUNK: N_("Junk")}
+                 Role.DECOY: N_("Decoy"), Role.LOOP: N_("Loop"), Role.JUNK: N_("Junk"), Role.MENU: N_("Menu")}
 
     def load(self):
         """The rows and their ticks, from the disc as it now stands (again after Edit titles: ticks
@@ -3840,6 +3864,9 @@ class TitlePicker:
             warn = trouble_icon(idc, self.trouble.get(t["id"]))      # (the disc wouldn't read all of it)
             if warn is not None:
                 warn.pack(side="left", padx=(4, 0))
+            odd = discdb_icon(idc, self.differs.get(t["id"]))          # (TheDiscDB names it otherwise)
+            if odd is not None:
+                odd.pack(side="left", padx=(4, 0))
             ttk.Label(body, text=di.hms(t["duration"])).grid(row=r, column=3, sticky="e", padx=(0, 10))
             ttk.Label(body, text=t.get("video") or "", style="Sub.TLabel").grid(row=r, column=4, sticky="w",
                                                                                 padx=(0, 10))
@@ -3968,6 +3995,8 @@ class TitlesDialog:
         self.pictures = {}                        # {title id: the menu button that plays it} (load())
         # {title id: what of it the disc wouldn't give}: a warning by it (the disc on the desk's only)
         self.trouble = app.read_trouble(rep) if rep is not None and hasattr(app, "read_trouble") else {}
+        self.differs = (rep or {}).get("discdb_differs") or {}    # {title id: TheDiscDB's name and the menus'}
+        self.differ_icons = {}                    # {title id: the warning icon by it} (differs)
         self.viewer = None                        # MenuPicture, once one's been looked at
         self.guide = None                         # TypeGuide, once it's been asked for
         self.rows = []
@@ -4300,6 +4329,10 @@ class TitlesDialog:
         warn = trouble_icon(line, self.trouble.get(tid))      # (the disc wouldn't read all of it)
         if warn is not None:
             warn.pack(side="left", padx=(6, 0))
+        odd = discdb_icon(line, None if self.review else self.differs.get(tid))     # (TheDiscDB names it otherwise)
+        if odd is not None:
+            odd.pack(side="left", padx=(6, 0))
+            self.differ_icons[tid] = odd
         if t.get("sub"):
             ttk.Label(cell, text=t["sub"], style="Sub.TLabel").pack(anchor="w")
         ttk.Label(g, text=di.hms(t["duration"])).grid(row=r, column=col["LENGTH"], sticky="w", padx=(0, 8))
@@ -4633,10 +4666,21 @@ class TitlesDialog:
         if tid.endswith(".mpls") and (self.ffplay or not place):
             from . import bdmenus
             name = title_parts((self.state.get(tid) or {}).get("title"))[0]
-            if not bdmenus.watch_playlist(self.rep["path"], tid, self.ffplay, title=_("{tid}  {name}", tid=tid, name=name) if name else tid,
-                                          video=t.get("video_info"),
-                                          audio=spoken_pid(t, lang), forced=forced_pid(t), tracks=t.get("audio")):
+            shown = name or tid
+
+            def failed(why):                # (from its thread, a part of a clip read: in the window, if it's still open)
+                self.app.post(lambda: self.alive() and self.show_outcome(
+                    _("Couldn't play {name}: {why}", name=shown, why=why), th.WAX))
+            how = bdmenus.watch_playlist(self.rep["path"], tid, self.ffplay, title=_("{tid}  {name}", tid=tid, name=name) if name else tid,
+                                         video=t.get("video_info"),
+                                         audio=spoken_pid(t, lang), forced=forced_pid(t), tracks=t.get("audio"),
+                                         on_fail=failed)
+            if not how:
                 self.show_outcome(_("ffmpeg's player (ffplay) wasn't found: install ffmpeg to watch Blu-ray titles"), th.WAX)
+            elif how == "library":
+                self.show_outcome(_("MakeMKV's decryption library wasn't found: reinstall MakeMKV to watch this title"), th.WAX)
+            elif how == "file":
+                self.show_outcome(_("{name} isn't on the disc in the drive", name=shown), th.WAX)
             return
         if place:
             from . import bdmenus
@@ -4783,7 +4827,8 @@ class TypeGuide:
              (Type.MUSIC, N_("Music videos, songs, sing-alongs, concert clips."), "Other"),
              (Type.SCENE, N_("A single scene or shot from the film."), "Scenes"),
              (Type.OTHER, N_("Logos, warnings, disclaimers. Not ripped unless ticked."), "Other"),
-             (Type.PROMO, N_("Ads for other releases: coming soon, sneak peeks. Not ripped unless ticked."), "Other"))
+             (Type.PROMO, N_("Ads for other releases: coming soon, sneak peeks. Not ripped unless ticked."), "Other"),
+             (Type.MENU, N_("The menu's own: audio and video set-up, calibration. Hidden with the junk, never ripped."), "Other"))
     PLEX_FOLDERS = {"Other", "Featurettes", "Deleted Scenes", "Trailers", "Interviews", "Shorts", "Scenes"}  # (Plex's names)
 
     def __init__(self, parent):

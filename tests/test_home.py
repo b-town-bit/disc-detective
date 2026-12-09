@@ -612,6 +612,11 @@ def test_a_copy_makemkv_lists_instead_carries_your_label(tmp_path, monkeypatch):
     core.set_label(con, h, "00802.mpls", "Other")
     labels = core.packet_labels(con, h, log)[4]
     assert labels[1]["unnamed"] and not labels[1]["sent"] and "no name" in labels[1]["note"]
+    # the menu's own (Menu: Toy Story 3's sound set-up): a title of the menu's own, hidden; nothing TheDiscDB files
+    core.set_label(con, h, "00802.mpls", "Menu", "Sound Setup")
+    labels = core.packet_labels(con, h, log)[4]
+    assert not labels[1]["sent"] and labels[1]["note"] == "leave unlabeled (the menu's own, your label says)"
+    assert core.label_role("Menu") == "menu"
     core.set_label(con, h, "00802.mpls")
     ours = [dict(r) for r in con.execute("SELECT * FROM titles WHERE hash=?", (h,))]
     mine = core.get_labels(con, h)

@@ -31,6 +31,7 @@ class Role(_Named):
     DECOY = "decoy"              # a fake copy of the film (copy protection)
     LOOP = "loop"                # a menu's looping background
     JUNK = "junk"                # too short to be anything
+    MENU = "menu"                # the menu's own: its set-up clips, logos, cards (its menu's files say); hidden with junk, never ripped
 
 
 class Type(_Named):
@@ -47,6 +48,7 @@ class Type(_Named):
     SCENE = "Scene"
     OTHER = "Other"              # logos, warnings, disclaimers
     PROMO = "Promo"              # Disc Detective's own: an ad for another release (TheDiscDB: Trailer)
+    MENU = "Menu"                # Disc Detective's own: the menu's own -- set-up, calibration (TheDiscDB: left out)
 
 
 class LineRole(_Named):
