@@ -61,6 +61,7 @@ select = ["E9", "F63", "F7", "F82"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 timeout = 120          # pytest-timeout: a hung test fails with its stack instead of hanging CI
+tmp_path_retention_policy = "failed"   # only failed tests' temp folders kept to look at, not every run's
 markers = [
     "gui: needs Tkinter and a display",
     "dev: needs your own disc corpus or a TheDiscDB checkout (see tests/README.md)",

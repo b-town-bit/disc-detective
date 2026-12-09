@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import struct
+import sys
 import threading
 import time
 import urllib.parse
@@ -168,6 +169,30 @@ T45 = 45000
 BYTES_PER_SECOND = 20_000   # fake stream sizes stay small (Windows reserves the full size of a file)
 
 
+def sized(fh, size):
+    """An open new file made size bytes long taking no disk: a fake stream's size is all a test needs. On Windows
+    (NTFS) marked sparse first and only its last byte written -- truncate there writes every byte (Python's chsize),
+    a film-length fake stream about 120 MB, each test's disc several of them, 6-7 GB a run. Elsewhere truncate
+    leaves a hole already; where marking fails (another file system), the file is simply written in full."""
+    if sys.platform == "win32" and size:
+        _sparse(fh)
+        fh.seek(size - 1)
+        fh.write(bytes(1))
+    else:
+        fh.truncate(size)
+
+
+def _sparse(fh):
+    """An open file marked sparse (Windows, NTFS): its unwritten parts take no disk."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+    FSCTL_SET_SPARSE = 0x900C4
+    done = wintypes.DWORD()
+    ctypes.windll.kernel32.DeviceIoControl(wintypes.HANDLE(msvcrt.get_osfhandle(fh.fileno())), FSCTL_SET_SPARSE,
+                                           None, 0, None, 0, ctypes.byref(done), None)
+
+
 def _bluray(root, playlists, clips, meta_xml=None, thumb=None, seed=0):
     for sub in ("PLAYLIST", "STREAM", "META/DL"):
         os.makedirs(os.path.join(root, "BDMV", *sub.split("/")), exist_ok=True)
@@ -176,7 +201,7 @@ def _bluray(root, playlists, clips, meta_xml=None, thumb=None, seed=0):
             fh.write(_mpls(items, ch))
     for clip, seconds in clips.items():                      # sparse files: sizes only, no disk used
         with open(os.path.join(root, "BDMV", "STREAM", clip + ".m2ts"), "wb") as fh:
-            fh.truncate(int(seconds * BYTES_PER_SECOND) + 192 * int(clip) + seed)
+            sized(fh, int(seconds * BYTES_PER_SECOND) + 192 * int(clip) + seed)
     if meta_xml:
         with open(os.path.join(root, "BDMV", "META", "DL", "bdmt_eng.xml"), "w", encoding="utf-8") as fh:
             fh.write(meta_xml)

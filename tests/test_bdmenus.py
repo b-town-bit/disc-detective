@@ -78,6 +78,30 @@ def test_a_blu_rays_style_from_its_files(tmp_path):
     assert bdmenus.menu_style(str(tmp_path)) == {"menu": None, "framework": None}
 
 
+def test_an_hdmv_first_play_going_on_to_java_makes_a_disc_java(tmp_path, monkeypatch):
+    """Thor's Blu-ray, The First Avenger's, Shrek Forever After's: their first play and top menu HDMV, but the first
+    play goes on to a Java title (hdmv-menus' trace of it): BD-J. One whose first play ends, or reaches an HDMV
+    menu, HDMV still; a trace that fails says nothing."""
+    import hdmv_menus
+    trace = []
+
+    class Disc:
+        def __init__(self, root, aacs=None):
+            pass
+
+        def trace(self):
+            if trace == "broken":
+                raise ValueError("no MovieObject.bdmv")
+            return trace
+    monkeypatch.setattr(hdmv_menus, "Disc", Disc)
+    trace[:] = [{"kind": "bdj", "title": 1, "jar": "00000"}]
+    assert styled(tmp_path) == {"menu": "BD-J", "framework": None}
+    trace[:] = [{"kind": "ended"}]
+    assert styled(tmp_path) == {"menu": "HDMV", "framework": None}
+    trace = "broken"
+    assert styled(tmp_path) == {"menu": "HDMV", "framework": None}
+
+
 def test_a_frameworks_files_make_a_disc_java_whatever_starts_it(tmp_path):
     a = tmp_path / "a"
     a.mkdir()

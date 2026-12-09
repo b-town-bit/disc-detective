@@ -84,7 +84,21 @@ def menu_style(root):
         program = {}
     runs = {(program.get(k) or (None,))[0] for k in ("first_play", "top_menu")}
     menu = "BD-J" if framework or "bdj" in runs else "HDMV" if "hdmv" in runs else None
+    if menu == "HDMV" and _first_play_goes_to_java(root):
+        menu = "BD-J"
     return {"menu": menu, "framework": framework}
+
+
+def _first_play_goes_to_java(root):
+    """Whether a disc whose first play and top menu are HDMV goes on to a Java title as it starts (hdmv-menus'
+    trace of its first play, off its navigation files, nothing unlocked: a moment) -- its menus Java's: Thor's and
+    Captain America: The First Avenger's, an HDMV first play then title 1, JAR 00000; Shrek Forever After's, title
+    21. False where it can't be told (hdmv-menus missing, its files unreadable)."""
+    try:
+        import hdmv_menus
+        return any(e.get("kind") == "bdj" for e in hdmv_menus.Disc(root).trace())
+    except Exception:                     # (a nicety: an early guess, the crawl's own trace decides later)
+        return False
 
 
 CONTENT_EXTS = (".prop", ".prp", ".properties", ".xml", ".txt", ".json", ".csv", ".ini", ".cfg", ".bin")
