@@ -614,6 +614,38 @@ def test_a_film_built_from_pieces_is_the_feature_not_a_play_all():
     assert not core.film_of_pieces({"duration": 5250}, [{"duration": 2600}, {"duration": 2650}])
 
 
+def test_a_film_cut_into_short_pieces_is_the_feature_when_other_versions_branch_from_it():
+    """Beauty and the Beast's 25th anniversary Blu-ray: three versions of the film, each 18-19 pieces of 1-12
+    minutes, each piece a playlist of its own; none film-length. 00800 and 00220 the same pieces in the same order
+    but for some swapped like for like (another take of a scene, its titles); 00801 the special edition, its
+    opening swapped and a song's scene in place of a shorter one. The film, its versions, not Play Alls: their
+    pieces segments. A long Play All of episodes and the same with intros added (none swapped) still Play Alls."""
+    def P(n, clips):
+        return {"id": "%05d.mpls" % n, "group": "playlists", "duration": sum(s for _, s in clips),
+                "chapters": len(clips), "segments": tuple((c, 0, int(s * 45000)) for c, s in clips),
+                "audio": [{"lang": "en", "kind": ""}], "subs": [], "video": "",
+                "video_info": {"height": 1080, "aspect": "16:9"}}
+    body = [("00%03d" % (304 + 3 * k), 600 - 20 * k) for k in range(8)]
+    theatrical = [("00300", 218), ("00302", 285)] + body + [("00328", 57), ("00331", 266)]
+    other = [("00300", 218), ("00303", 285)] + body + [("00330", 57), ("00331", 266)]
+    special = [("00301", 218), ("00302", 285)] + body + [("00329", 401)]
+    pieces = {c: s for c, s in theatrical + other + special}
+    ts = [P(800, theatrical), P(220, other), P(801, special)] +         [P(810 + k, [(c, s)]) for k, (c, s) in enumerate(sorted(pieces.items()))]
+    kind, _ = classify(ts, "Blu-ray")
+    role = {t["id"]: t["role"] for t in ts}
+    assert kind == "movie"
+    assert {role[x] for x in ("00800.mpls", "00220.mpls", "00801.mpls")} <= {"feature", "version"}
+    # (each piece a segment of it; one too short to be anything, under a minute, junk as it was)
+    assert all(role[t["id"]] == ("segment" if t["duration"] >= 60 else "junk") for t in ts[3:])
+    assert core.branched_film(ts[0], ts[:3]) and core.branched_film(ts[2], ts[:3])
+    # (no other version: a Play All of short pieces, however long)
+    assert not core.branched_film(ts[0], ts[:1])
+    # a long Play All of episodes, and another with an intro before each (nothing swapped): still Play Alls
+    eps = [("00901", 2600), ("00902", 2650)]
+    intros = [("00905", 40), ("00901", 2600), ("00906", 40), ("00902", 2650)]
+    tv = [P(900, eps), P(903, intros), P(901, [eps[0]]), P(902, [eps[1]]), P(905, [intros[0]]), P(906, [intros[2]])]
+    assert not core.branched_film(tv[0], tv[:2]) and not core.branched_film(tv[1], tv[:2])
+
 def test_a_play_all_with_bumpers_between_its_pieces_or_a_little_less_of_each():
     """Toy Story's Blu-ray: 00012, played before its menu, is its three Sneak Peeks with a 7-second bumper before
     the first two (226 and 228, playlists of their own); 00350 "Trailers" plays its two trailers (298, 342) each

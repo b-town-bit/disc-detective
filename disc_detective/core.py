@@ -1399,11 +1399,40 @@ def kind_said(rep):
     return "%s: %s" % (word.get(rep.get("kind"), rep.get("kind")), votes or "no evidence")
 
 
-def film_of_pieces(whole, parts):
+def film_of_pieces(whole, parts, others=()):
     """Whether a title made of others' pieces is the film built from them (seamless branching), not a Play All: a
     Play All is made entirely of other titles, none of them a film (the user's, 2026-12-07). One film-length piece
-    makes it the film: Finding Nemo's 00800, its opening, a title card, the 88-minute body 00822, its credits."""
-    return any(p["duration"] >= FEATURE_MIN for p in parts)
+    makes it the film: Finding Nemo's 00800, its opening, a title card, the 88-minute body 00822, its credits. Or,
+    its pieces all short, another version of it among others (branched_film): Beauty and the Beast's 25th
+    anniversary Blu-ray, three cuts of 18-19 pieces of 1-12 minutes each."""
+    return any(p["duration"] >= FEATURE_MIN for p in parts) or branched_film(whole, others)
+
+
+BRANCH_SHARED = 0.5      # another version of a film shares at least this much of it, its pieces in the same order
+
+
+def branched_film(whole, others):
+    """Whether a film-length title is one version of a film built from pieces: another film-length title among
+    others plays most of the same pieces (BRANCH_SHARED of it) in the same order, and in one place at least plays a
+    piece of its own as long as whole's there (MIDDLE_SLACK) -- the same scene, a branch's other take, its title,
+    its credits. Beauty and the Beast's 25th anniversary Blu-ray: 00800 and 00220 the same 19 pieces but for nine
+    swapped like for like, 00801 the special edition, its opening swapped and a song's scene added. A Play All
+    of independent titles is never so: another of it adds pieces (intros) but swaps none like for like."""
+    import difflib
+    a, sa = [tuple(x) for x in whole.get("segments") or ()], piece_secs(whole)
+    if whole["duration"] < FEATURE_MIN or len(a) < 2 or sa is None:
+        return False
+    for o in others:
+        b, sb = [tuple(x) for x in o.get("segments") or ()], piece_secs(o)
+        if o is whole or o["duration"] < FEATURE_MIN or len(b) < 2 or sb is None or a == b:
+            continue
+        ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        shared = sum(sum(sa[i1:i2]) for op, i1, i2, _j1, _j2 in ops if op == "equal")
+        swapped = any(op == "replace" and abs(sum(sa[i1:i2]) - sum(sb[j1:j2])) <= MIDDLE_SLACK
+                      for op, i1, i2, j1, j2 in ops)
+        if shared >= BRANCH_SHARED * whole["duration"] and swapped:
+            return True
+    return False
 
 
 LOCAL_PIECE = 10 * 60     # (s) a language's own run of pieces at most: a title card, its credits
@@ -1587,7 +1616,7 @@ def classify(titles, fmt):
                 break
             parts.append(match)
             pos += len(content[match["id"]])
-        if pos == len(segs) and len(parts) >= 2 and film_of_pieces(t, parts):
+        if pos == len(segs) and len(parts) >= 2 and film_of_pieces(t, parts, uniq):
             # the film itself, built from pieces (seamless branching: Finding Nemo's 00800 plays its opening, a
             # language's title card, the 88-minute body 00822, its credits), each piece a playlist of its own: not
             # a Play All of independent titles (the user's, 2026-12-07). Its pieces are parts of it
