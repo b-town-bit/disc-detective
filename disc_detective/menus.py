@@ -6038,6 +6038,11 @@ def nice_name(text):
             text = text[:-1]
         if text.endswith(")") and "(" not in text:
             text = text[:-1]
+        # (a name all in one pair of quotes, out of them -- Aladdin's song buttons, each '"ARABIAN NIGHTS"', OCR
+        # reading the quotes on some, not others)
+        if len(text) > 2 and text[0] in "\"“" and text[-1] in "\"”" and \
+                text.count('"') + text.count("“") + text.count("”") == 2:
+            text = text[1:-1]
         text = text.strip()
         if text == was:
             break
@@ -7603,8 +7608,13 @@ COPY_ROLES = (Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT)
 # window's to give (core.submission_labels: a Promo sent as a Trailer). ----
 
 def sing_along(name):
-    """A sing-along's name, its kind first, as TheDiscDB's Music titles have theirs: "Sing-Along: <song>"."""
-    song = SING_RE.sub("", name or "").strip(" :-–—")
+    """A sing-along's name, its kind first, as TheDiscDB's Music titles have theirs: "Sing-Along: <song>" -- The Great
+    Mouse Detective's "The World's Greatest Criminal Mind Sing-Along Song", "Sing-Along: The World's Greatest Criminal
+    Mind"."""
+    song = SING_RE.sub("", re.sub(r"\b(sing\W{0,2}alongs?)\s+songs?\b", r"\1", name or "", flags=re.I))
+    song = " ".join(song.split()).strip(" :-–—")
+    if re.match(r"(?:with|to|for|of|and)\b", song, re.I):
+        return " ".join(name.split())         # (no song after it: "Sing-Along with the Movie", Aladdin's, as it reads)
     return "Sing-Along: %s" % song if song else None
 
 

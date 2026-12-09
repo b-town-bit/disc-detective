@@ -559,7 +559,11 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
     # film's); that menu is in its own video's clip (00080's clip is menu 00098's), or it plays next to nothing
     # (00027: 0 s, the menu then shows); it's short; and it's one chapter. A clip with a menu laid over it while it
     # plays, a Back button (the yearbook's 63 s character clips: 00083 plays 00107, its menu's 00108), or a
-    # title that ends in a menu, longer or in chapters: titles. {playlist: the menu it brings up}
+    # title that ends in a menu, longer or in chapters: titles. Or, however long, the scan's seen it loop (the same
+    # clip over and over): the menu's background, its video going round under it (Hoodwinked's 00004, 39 s twenty
+    # times under menu 00005, the pop-ups' Main Menu buttons playing it). A loop no menu sits on (Finding Nemo's
+    # Aquarium, a button's) is a title still. {playlist: the menu it brings up}
+    from .core import Role
     info = {t["id"]: t for t in titles}
     menu_pages = {}
     for k, m in loaded.items():
@@ -571,7 +575,8 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
                 continue
             own = [c for c in (info[t].get("clip_list") or "").split(",") if c][:1] == [k[0]]
             seconds = lengths.get(t) or 0
-            if (own or seconds <= MENU_PAGE_BLANK) and seconds <= MENU_PAGE_SECONDS and (info[t].get("chapters") or 1) <= 1:
+            if (own or seconds <= MENU_PAGE_BLANK) and seconds <= MENU_PAGE_SECONDS and (info[t].get("chapters") or 1) <= 1 \
+                    or info[t].get("role") == Role.LOOP:
                 menu_pages.setdefault(int(pl), k)
     if menu_pages:
         log(i18n.log("hdmv-menus: menu pages, not titles: {pages}", pages=", ".join(

@@ -677,8 +677,8 @@ def test_warners_menu_files_say_which_episode_each_playlist_is(tmp_path):
     root = wb_disc(tmp_path)
     menu = bdmenus.wb_menu(root, "SHOW_S3_D1")
     assert menu["season"] == 3
-    assert [(e["number"], e["playlist"]) for e in menu["episodes"]] == [(1, "00051.mpls"), (2, "00071.mpls")]
-    assert {x["playlist"]: x["of_episode"] for x in menu["extras"]} == {"00201.mpls": 1, "00202.mpls": None}   # (not disc 2's)
+    assert [(e["number"], e["num"]) for e in menu["episodes"]] == [(1, 51), (2, 71)]
+    assert {x["num"]: x["of_episode"] for x in menu["titles"]} == {201: 1, 202: None}   # (not disc 2's)
     assert bdmenus.wb_menu(root, "SHOW_S3_D2")["episodes"][0]["number"] == 3
     assert bdmenus.wb_menu(root, "SOME_OTHER_DISC") is None
     assert bdmenus.wb_menu(str(tmp_path / "nothing"), "SHOW_S3_D1") is None
@@ -706,6 +706,19 @@ def test_episodes_by_their_files_number_are_named_from_the_shows_list(tmp_path):
     labels = menus.detected_tv_labels(found, [dict(t, role="episode") for t in FILE_TITLES])
     assert labels["00051.mpls"]["note"] == "the disc's menu files"
     assert labels["00201.mpls"]["type"] == "DeletedScene" and labels["00201.mpls"]["episode"] == 1
+
+
+def test_a_tv_menus_card_is_not_one_of_its_extras(tmp_path):
+    """Its episodes as a film's menus have the film; an extra a few seconds long the menu's own card."""
+    root, cards = wb_disc(tmp_path), [dict(t, duration=8) if t["id"] == "00202.mpls" else t for t in FILE_TITLES]
+    tv = bdcrawl.from_files(root, "SHOW_S3_D1", cards, read=lambda image: "Info")["tv"]
+    assert [r["title"] for r in tv["readings"]] == ["00051.mpls", "00071.mpls", "00201.mpls"]
+    model ={"episodes": [{"num": 51, "number": 1, "words": "Pilot Light"}],
+             "titles": [{"num": 201, "kind": "extra", "words": "Gag Reel", "under": "Bonus"}]}
+    tv = bdcrawl.model_readings(model, FILE_TITLES)["tv"]
+    assert [(r["title"], r["text"], r["bonus"]) for r in tv["readings"]] == [("00051.mpls", "1) Pilot Light", False),
+                                                                           ("00201.mpls", "Gag Reel", True)]
+    assert bdcrawl.model_readings({"episodes": [{"num": 99, "number": 1}]}, FILE_TITLES, log=lambda m: None) is None
 
 
 def test_names_read_off_the_menu_check_it_is_the_right_show():
@@ -746,6 +759,8 @@ def test_each_title_gets_its_own_buttons_picture_from_the_menus_sheets(tmp_path)
     assert pic["alone"] and pic["text"] == "Pilot Light" and pic["rect"] == [0, 0, 10, 10]
     assert Image.open(pic["image"]).size == (10, 10)
     assert bdcrawl.from_files(root, "SHOW_S3_D1", FILE_TITLES, read=lambda image: "")["tv"]["readings"][0]["image"] is None
+    tv = bdcrawl.from_files(root, "SHOW_S3_D1", FILE_TITLES, read=lambda image: "01 Pilot Light")["tv"]
+    assert tv["readings"][0]["text"] == "1) Pilot Light"         # (its number on the button once, not twice)
 
 
 def test_a_scissor_buttons_episode_holds_with_a_picture_too():

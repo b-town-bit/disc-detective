@@ -269,12 +269,14 @@ def found_order(tid, was, detected, index=0):
     return (rank, not place and kind != Type.EPISODE, page, numbered, index, place or [], di._natural(tid))
 
 
-PIECE_RE = re.compile(r"^(?:part (\d+) of (\d+) of|a piece of) (\S+)")
+PIECE_RE = re.compile(r"^(?:part (\d+) of (\d+) of|a piece of|part of the film \(one piece of) ([^\s,)]+)")
 
 
 def piece_text(t):
     """A piece of a named title, in a word ("Part 2 of 3 of 00753.mpls", "Piece of 00746.mpls"), or "":
-    its note's (core.apply_labels, the menu project's pieces); not the film's own pieces."""
+    its note's (core.apply_labels, the menu project's pieces; core.mark_segments' and classify's film's
+    pieces, "part of the film (one piece of 00800.mpls)": Finding Nemo's 00820, 00822, 00825); not a piece of
+    no title named ("a piece of the ...")."""
     m = PIECE_RE.match(t.get("note") or "") if t.get("role") == Role.SEGMENT else None
     if not m or m.group(3) == "the":
         return ""
@@ -4249,7 +4251,21 @@ class TitlesDialog:
             return ""
         if self.lang is None:
             self.lang = di.rip_language(self.rep, self.app.original.get()) or ""
-        return ((t.get("spoken") or {}).get("language") or "") if di.language_aside(t, self.rep, self.lang) else ""
+        if not di.language_aside(t, self.rep, self.lang):
+            return ""
+        sp = t.get("spoken") or {}
+        if sp.get("unread"):        # (its own pieces not read, the credits scan off: scan.title_cards')
+            return _("Another language at {time}?", time=di.hms(sp.get("at") or 0))
+        # (a version whose own words are another language's, which isn't known: scan.title_cards')
+        return sp.get("language") or _("Another language")
+
+    def copy_shown(self, t):
+        """The title an ad in another language is a copy of (its "spoken"'s copy_of: scan.film_languages'), the one
+        shown where that's a copy itself (Finding Nemo's 277, the same video as 274)."""
+        tid = (t.get("spoken") or {}).get("copy_of") or ""
+        other = next((x for x in (self.rep or {}).get("titles") or [] if x["id"] == tid), None)
+        twin = re.match(r"same video as (.+?)\s*$", other.get("note") or "") if other and other.get("role") == Role.DUPLICATE else None
+        return twin.group(1) if twin else tid
 
     def pip(self, t):
         """The film a row is a picture-in-picture mode of (kinds.pip_of: Maximum Movie Mode), where nobody's named it
@@ -4293,7 +4309,11 @@ class TitlesDialog:
         if self.inert(t) and not self.review:     # a copy, a piece, a Play All: nothing to say of it but what it is
             twin = re.match(r"same video as (.+?)\s*$", t.get("note") or "") if t["role"] == Role.DUPLICATE else None
             said = _("Copy of {title}", title=twin.group(1)) if twin else piece_text(t) or (
-                _("The film in {language}", language=self.dub(t)) if self.dub(t) else
+                (self.dub(t) if (t.get("spoken") or {}).get("unread") else
+                 # (an ad in another language: a copy of the one in the film's -- Finding Nemo's Sneak Peeks)
+                 _("Copy of {title} in {language}", title=self.copy_shown(t), language=self.dub(t))
+                 if (t.get("spoken") or {}).get("copy_of") else _("The film in {language}", language=self.dub(t)))
+                if self.dub(t) else
                 _("Picture-in-picture mode of {title}", title=self.pip(t)) if self.pip(t) else play_all_text(t.get("note")))
             ttk.Label(g, text=said, style="Sub.TLabel").grid(row=r, column=col["TYPE"], columnspan=4, sticky="w", padx=(0, 6))
             # (to put right all the same: its type and name brought in)
@@ -4361,8 +4381,12 @@ class TitlesDialog:
         name, kind = play_all_named(t.get("note")) if t and t["role"] == Role.PLAY_ALL else (None, None)
         if s is not None and name and not (s["type"] or s["title"]):
             s["type"], s["title"] = (kind if kind in di.LABEL_TYPES else "Extra"), name
+        # (an ad in another language: as the one it's a copy of is labelled, else an ad -- Finding Nemo's Sneak Peeks)
+        if s is not None and t and self.dub(t) and (t.get("spoken") or {}).get("copy_of") and not s["title"]:
+            of = self.state.get(self.copy_shown(t)) or self.state.get(t["spoken"]["copy_of"]) or {}
+            s["type"], s["title"] = of.get("type") or Type.PROMO, of.get("title") or ""
         # (the film in a language not watched here: the film, by its language's name -- "Hungarian")
-        if s is not None and t and self.dub(t) and not s["title"] and s["type"] in ("", None, Type.MAIN_MOVIE):
+        elif s is not None and t and self.dub(t) and not s["title"] and s["type"] in ("", None, Type.MAIN_MOVIE):
             s["type"], s["title"] = Type.MAIN_MOVIE, self.dub(t)
         # (a picture-in-picture mode: an extra, as TheDiscDB has most -- its name yours to give)
         if s is not None and t and self.pip(t) and not s["title"] and s["type"] in ("", None, Type.MAIN_MOVIE):
@@ -4611,7 +4635,7 @@ class TitlesDialog:
             name = title_parts((self.state.get(tid) or {}).get("title"))[0]
             if not bdmenus.watch_playlist(self.rep["path"], tid, self.ffplay, title=_("{tid}  {name}", tid=tid, name=name) if name else tid,
                                           video=t.get("video_info"),
-                                          audio=spoken_pid(t, lang), forced=forced_pid(t)):
+                                          audio=spoken_pid(t, lang), forced=forced_pid(t), tracks=t.get("audio")):
                 self.show_outcome(_("ffmpeg's player (ffplay) wasn't found: install ffmpeg to watch Blu-ray titles"), th.WAX)
             return
         if place:

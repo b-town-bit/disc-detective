@@ -1984,6 +1984,22 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     assert (d.vars["Title 30"]["type"].get(), d.vars["Title 30"]["title"].get()) == ("MainMovie", "Hungarian")
     d.close(ask=False)
     rep["titles"].pop()
+    # (an ad in another language, a copy of one in the film's -- Finding Nemo's Sneak Peeks: a copy of that one, the
+    # one shown where that's a copy itself; its pencil an ad, not the film)
+    rep["titles"] += [{"id": "Title 32", "role": "promo", "duration": 85, "note": ""},
+                      {"id": "Title 33", "role": "duplicate", "duration": 85, "note": "same video as Title 32"},
+                      {"id": "Title 34", "role": "promo", "duration": 85, "note": "",
+                       "spoken": {"language": "Canadian French", "code": "fr", "audio": 1, "dub": True,
+                                  "copy_of": "Title 33"}}]
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    d.show_all.set(True)
+    d.refill()
+    texts = [w.cget("text") for w in d.area.inner.winfo_children() if w.winfo_class() == "TLabel"]
+    assert "Copy of Title 32 in Canadian French" in texts and not any("The film in Canadian" in x for x in texts), (texts, d.shown)
+    d.unlock("Title 34")
+    assert d.vars["Title 34"]["type"].get() == "Promo"
+    d.close(ask=False)
+    del rep["titles"][-3:]
     # (a picture-in-picture mode nobody names -- Maximum Movie Mode, Deathly Hallows Part 1's 00200, the user's
     # 2026-12-07: blank and up with the film before -- a greyed row under Show more as a copy's, its pencil an extra)
     rep["titles"].append({"id": "Title 31", "role": "version", "duration": 6300, "edition": "Picture-in-Picture",
@@ -2829,7 +2845,8 @@ def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
               "00745.mpls": {"type": "Extra", "title": "Cardshark Serenade", "exact": True},
               "00751.mpls": {"type": "Extra", "title": "Eyes Wide Shut", "exact": True},
               "00802.mpls": {"type": "Promo", "title": "Previews - Smurfs"},
-              "00002.mpls": {"type": "Extra", "title": "Easter Egg", "exact": False}}
+              "00002.mpls": {"type": "Extra", "title": "Easter Egg", "exact": False},
+              "00803.mpls": {"type": "Promo", "title": "Previews"}}
     monkeypatch.setattr(bdmenus, "project_labels", lambda *a, **k: dict(labels))
     monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
     con = core.library_open(str(tmp_path / "lib.sqlite"))
@@ -2838,12 +2855,16 @@ def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
     args = types.SimpleNamespace(library=con, imdb_dir=str(tmp_path))
     rep = {"format": "Blu-ray", "content_hash": h, "kind": "movie", "candidates": [],
            "labels": core.get_labels(con, h), "titles": [{"id": k, "role": "extra"} for k in labels]}
+    rep["titles"][-1].update(role="duplicate", note="same video as 00802.mpls")
     dd_scan.Scan().bd_menus("E:\\", args, rep)
     saved = core.get_labels(con, h)
     assert sorted(saved) == ["00004.mpls", "00745.mpls", "00751.mpls"]
     assert saved["00745.mpls"]["title"] == "Cardshark Serenade" and saved["00751.mpls"]["title"] == "Eyes Wide Shut (mine)"
     assert rep["labels"] == saved and rep["staked_out"]            # (the ad and the shorthand wait for you)
     assert {k for k in rep["detected"] if k not in saved} == {"00802.mpls", "00002.mpls"}
+    # (a copy the scan knows -- the same video as another title, Finding Nemo's 277 of 274 -- a copy still, its
+    # menus' uncertain word not waiting for you)
+    assert "00803.mpls" not in rep["detected"]
 
 
 def test_a_menu_projects_whole_or_its_pieces_whichever_has_buttons(monkeypatch, tmp_path):
@@ -4046,12 +4067,16 @@ def test_a_tool_whose_files_the_app_has_open_is_installed_after_a_restart(gui, m
 
 def test_a_piece_of_a_named_title_says_whose():
     """Edit titles and Choose titles: a piece of a named title says whose it is (as a copy does), not a
-    blank type; the film's own pieces and other titles say nothing of it."""
+    blank type -- the film's own pieces too, the film built of them (Finding Nemo's: the user's, 2026-12-07,
+    nothing to label there); a piece of no title named, and other titles, say nothing of it."""
     seg = lambda note: {"role": "segment", "note": note}
     assert dd_app.piece_text(seg("part 2 of 3 of 00753.mpls (Pepe's Pick Up Pointers), which plays it whole")) == \
         "Part 2 of 3 of 00753.mpls"
     assert dd_app.piece_text(seg("a piece of 00746.mpls (This Elevator), which plays it whole")) == "Piece of 00746.mpls"
     assert dd_app.piece_text(seg("a piece of the film")) == ""
+    # (the film's own pieces, the film built of them -- Finding Nemo's 00820: greyed as a piece, nothing to label)
+    assert dd_app.piece_text(seg("part of the film (one piece of 00800.mpls)")) == "Piece of 00800.mpls"
+    assert dd_app.piece_text(seg("part 2 of 5 of 00800.mpls, which plays it whole")) == "Part 2 of 5 of 00800.mpls"
     assert dd_app.piece_text({"role": "junk", "note": "part 1 of 2 of 00001.mpls"}) == ""
 
 

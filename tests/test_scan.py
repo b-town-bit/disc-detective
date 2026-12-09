@@ -663,6 +663,59 @@ def test_a_play_all_carries_its_menus_name_in_its_note():
                                            'plays Title 6, Title 7 -- the menus call it "Story With Intro" (Extra)', ""]
 
 
+def test_a_named_play_alls_one_unnamed_piece_first_or_last_is_its_intro():
+    """Toy Story's "Story With Intro" (00322): 00285, its 74-second intro, then three storyreels each named by a
+    button. The intro, no button of its own, a piece of it. Not one in its middle, not its longest, not with two
+    unnamed, nor a Play All its menus don't name."""
+    def titles(first=74, note=' -- the menus call it "Story With Intro" (Extra)'):
+        return [{"id": "00322.mpls", "role": core.Role.PLAY_ALL, "note": "plays ..." + note,
+                 "parts": ["00285.mpls", "00286.mpls", "00287.mpls", "00288.mpls"]},
+                {"id": "00285.mpls", "role": core.Role.EXTRA, "duration": first},
+                {"id": "00286.mpls", "role": core.Role.EXTRA, "duration": 283},
+                {"id": "00287.mpls", "role": core.Role.EXTRA, "duration": 282},
+                {"id": "00288.mpls", "role": core.Role.EXTRA, "duration": 202}]
+    named = {"00286.mpls", "00287.mpls", "00288.mpls"}
+    ts = titles()
+    scan.intro_pieces(ts, named)
+    assert (ts[1]["role"], ts[1]["note"]) == (core.Role.SEGMENT, "part 1 of 4 of 00322.mpls, which plays it whole")
+    for ts, mine in ((titles(first=300), named), (titles(note=""), named), (titles(), named - {"00288.mpls"}),
+                     (titles(), {"00285.mpls", "00286.mpls", "00288.mpls"})):
+        scan.intro_pieces(ts, mine)
+        assert all(t["role"] == core.Role.EXTRA for t in ts[1:])
+
+
+def test_an_extra_the_menus_list_is_one_however_short():
+    """Aladdin's Song Selection: its 85-second "Arabian Nights" (00711), the menu's code listing it but no name read,
+    an extra, yours to name, not junk; a card the menus' own (8 s), and a title they don't list, as they were."""
+    titles = [{"id": "00711.mpls", "role": core.Role.JUNK, "duration": 85},
+              {"id": "00809.mpls", "role": core.Role.JUNK, "duration": 8},
+              {"id": "00020.mpls", "role": core.Role.JUNK, "duration": 60},
+              {"id": "00713.mpls", "role": core.Role.JUNK, "duration": 40},
+              {"id": "00723.mpls", "role": core.Role.JUNK, "duration": 40},
+              {"id": "00040.mpls", "role": core.Role.JUNK, "duration": 59}]
+    entries = [{"name": "SF_Extra_00711", "playlist": "00711.mpls", "unnamed": True},
+               {"name": "SF_Extra_00809", "playlist": "00809.mpls", "unnamed": True},
+               {"name": "SF_Extra_00713", "playlist": "00713.mpls"},                       # (named: "One Jump Ahead Reprise")
+               {"name": "SF_Extra_00723", "playlist": "00723.mpls", "copy_of": "00713.mpls"},
+               {"name": "SF_Sneak_Peeks_00040", "playlist": "00040.mpls"}]                # (an ad: hidden, as it was)
+    scan.listed_extras(titles, entries)
+    assert [t["role"] for t in titles] == [core.Role.EXTRA, core.Role.JUNK, core.Role.JUNK, core.Role.EXTRA,
+                                           core.Role.EXTRA, core.Role.JUNK]
+    assert titles[0]["note"] == "its menu's code lists it among the extras"
+    assert titles[3]["note"] == "its menus list it among the extras"
+
+
+def test_a_disc_with_only_its_film_is_said_so():
+    """Mulan's 4K disc: the film, a copy of it, menu loops and short clips -- nothing for its menus to name, said so
+    in the log, not left looking like a menu not read. An extra, or a long title the scan calls junk, and it isn't."""
+    R = core.Role
+    t = lambda role, secs: {"id": "x", "role": role, "duration": secs}
+    disc = [t(R.FEATURE, 5271), t(R.DUPLICATE, 5271), t(R.LOOP, 14571), t(R.JUNK, 42), t(R.JUNK, 8)]
+    assert scan.film_only(disc)
+    assert not scan.film_only(disc + [t(R.EXTRA, 300)]) and not scan.film_only(disc + [t(R.JUNK, 600)])
+    assert not scan.film_only([t(R.JUNK, 42)]) and not scan.film_only([])
+
+
 def test_where_thediscdb_names_titles_otherwise_than_the_menus():
     """TheDiscDB and the disc's menus naming a title differently (Toy Story's): the film for one and not the other,
     or names that don't say the same; not TheDiscDB's section before the button's words, its own spelling, the
@@ -772,6 +825,13 @@ def test_the_film_in_each_of_its_menus_languages(monkeypatch):
     assert rep["plex_names"] == ["00150.mpls     -> Toy Story (1995) {imdb-tt0114709}/Toy Story (1995).mkv"]
     assert by["00150.mpls"]["spoken"] == {"language": "English", "code": "en", "audio": 0, "dub": False}
     assert [by[t]["spoken"]["audio"] for t in ("00152.mpls", "00035.mpls", "00036.mpls")] == [3, 5, 4]
+    # (an ad in a language, a Sneak Peeks list's copy -- Finding Nemo's: its language, aside as a dub is, still an ad)
+    rep["titles"].append(dict(title("00278.mpls", Role.JUNK), duration=85))
+    scan.film_languages(rep, [{"name": "SF_Sneak_Peeks_00278", "playlist": "00278.mpls", "language": "French",
+                               "spoken": "French", "under": "Sneak Peeks", "played": True}])
+    ad = rep["titles"][-1]
+    assert ad["role"] == Role.JUNK and ad["spoken"]["code"] == "fr" and core.language_aside(ad, rep, "en")
+    rep["titles"].pop()
     # (Hungarian: no stream from the menu, the playlist's one "hu" -- a language two share, none)
     assert [app.spoken_pid(by[t]) for t in ("00150.mpls", "00035.mpls", "00036.mpls")] == [0x1100, 0x1106, 0x1104]
     # one language in the rip plan: this computer's, as a player's settings -- English; the dubs under Show more,
@@ -803,6 +863,121 @@ def test_the_film_in_each_of_its_menus_languages(monkeypatch):
     assert [p["title_id"] for p in plan.plan_rip(rep, titles, False, original=True)] == ["00036.mpls"]
     del rep["original_language"]
     assert core.rip_language(rep, original=True) == "en"
+
+
+def test_the_films_language_versions_by_the_words_on_their_own_pieces(monkeypatch):
+    """Finding Nemo's Blu-ray: 00800, 00802 and 00803 the film but for their title cards and credits (core.own_pieces).
+    Each one's language the words only it shows (presents / présente, un film de / presenta una película de): the
+    film English, the others French and Spanish, aside on an English computer. The title itself needn't be read
+    (Toy Story's says Toy Story in every language). Words no language's, but words enough: another language, not
+    known; one language read, or none known: left as versions (the user's, 2026-12-07)."""
+    from disc_detective import i18n, scan
+    from disc_detective.kinds import Role
+    monkeypatch.setattr(scan, "menu_languages", lambda drive, rep: {})      # (no table in its menu's code)
+    assert scan.text_language({"presente", "un", "pixar", "nemo"}) == ("fr", ["presente", "un"])
+    assert scan.text_language({"pelicula", "presenta", "una"})[0] == "es"
+    assert scan.text_language({"pixar", "nemo"}) == (None, [])
+    assert scan.text_language({"la"}) == (None, [])                       # (French, Spanish, Italian alike)
+    assert scan.own_words({"presente", "un", "nemo"}, {"presents", "nemo"}) == {"presente", "un"}
+    assert scan.own_words({"pictvres", "zorglub"}, {"pictures"}, slips=True) == {"zorglub"}
+    au = [{"lang": "en", "pid": 0x1100}, {"lang": "en", "pid": 0x1101}, {"lang": "fr", "pid": 0x1103},
+          {"lang": "es", "pid": 0x1104}]
+
+    def disc(cards):
+        ts = [{"id": "00800.mpls", "role": Role.FEATURE, "audio": au, "own_pieces": [[1, 2, 1, "00872", 0, 45000 * 52, 0, 52]]},
+              {"id": "00802.mpls", "role": Role.VERSION, "audio": au, "local_of": "00800.mpls", "note": "",
+               "own_pieces": [[1, 2, 1, "00878", 0, 45000 * 52, 0, 52]]},
+              {"id": "00803.mpls", "role": Role.VERSION, "audio": au, "local_of": "00800.mpls", "note": "",
+               "own_pieces": [[1, 2, 1, "00879", 0, 45000 * 52, 0, 52]]}]
+        rep = {"path": "E:\\", "format": "Blu-ray", "titles": ts}
+        s = scan.Scan()
+        monkeypatch.setattr(s, "bd_disc", lambda rep: None)
+        monkeypatch.setattr(s, "piece_words", lambda rep, m, seg, *a: set(cards[seg[0]].split()))
+        s.title_cards("E:\\", None, rep)
+        return {t["id"]: t for t in ts}
+    by = disc({"00872": "walt disney pictures presents a pixar animation studios film finding nemo",
+               "00878": "walt disney pictures presente un film de pixar animation studios trouver nemo",
+               "00879": "walt disney pictures presenta una pelicula de pixar animation studios buscando nemo"})
+    assert [by[t]["spoken"]["code"] for t in ("00800.mpls", "00802.mpls", "00803.mpls")] == ["en", "fr", "es"]
+    assert by["00802.mpls"]["spoken"]["audio"] == 2 and by["00802.mpls"]["spoken"]["dub"]
+    assert by["00800.mpls"]["spoken"]["audio"] == 0 and not by["00800.mpls"]["spoken"]["dub"]
+    assert by["00800.mpls"]["role"] == Role.FEATURE and "French" in by["00802.mpls"]["note"]
+    rep = {"titles": list(by.values())}
+    monkeypatch.setattr(i18n, "system_languages", lambda: ["en_US"])
+    assert [core.language_aside(by[t], rep, core.rip_language(rep)) for t in
+            ("00800.mpls", "00802.mpls", "00803.mpls")] == [False, True, True]
+    # words of no language known on one: another language, unless one audio language is left for it
+    by = disc({"00872": "walt disney pictures presents a pixar film", "00878": "walt disney pictures zorglub vlaxt pixar",
+               "00879": "walt disney pictures presenta una pelicula pixar"})
+    # (its language the one audio language no version has: French)
+    assert by["00802.mpls"]["spoken"]["code"] == "fr" and "only audio language left" in by["00802.mpls"]["note"]
+    assert [by[t]["spoken"]["code"] for t in ("00800.mpls", "00803.mpls")] == ["en", "es"]
+    # none known: as they were
+    by = disc({"00872": "pixar nemo", "00878": "pixar zorglub vlaxt", "00879": "pixar nemo"})
+    assert not any(t.get("spoken") for t in by.values())
+    # a dub whose own piece is its credits' card after the film's credits (Toy Story's Hungarian: 22 s longer, its
+    # opening the English one): its card read, not the credits it shares with another dub
+    # (Toy Story's: the English opening shared by the film and the Hungarian, the Dutch its own; the dubs' credits
+    # one piece, their cards each its own; the Hindi card in English, a dub's: another language, not a second English)
+    au = [{"lang": "en", "pid": 0x1100}, {"lang": "nl", "pid": 0x1103}, {"lang": "hu", "pid": 0x1104},
+          {"lang": "nl", "pid": 0x1105, "name": "Flemish"}, {"lang": "hi", "pid": 0x1106}]
+    film = {"id": "00150.mpls", "role": Role.FEATURE, "audio": au,
+            "own_pieces": [[1, 2, 1, "00405", 0, 45000 * 134, 0, 134], [5, 6, 5, "00410", 0, 45000 * 25, 0, 25]]}
+    hu = {"id": "00036.mpls", "role": Role.VERSION, "audio": au, "local_of": "00150.mpls", "note": "",
+          "own_pieces": [[5, 6, 5, "00539", 0, 45000 * 24, 0, 24], [5, 6, 6, "00554", 0, 45000 * 24, 0, 24]]}
+    nl = {"id": "00152.mpls", "role": Role.VERSION, "audio": au, "local_of": "00150.mpls", "note": "",
+          "own_pieces": [[1, 2, 1, "00505", 0, 45000 * 134, 0, 134], [5, 6, 5, "00539", 0, 45000 * 24, 0, 24],
+                         [5, 6, 6, "00541", 0, 45000 * 24, 0, 24]]}
+    hi = {"id": "00037.mpls", "role": Role.VERSION, "audio": au, "local_of": "00150.mpls", "note": "",
+          "own_pieces": [[5, 6, 5, "00539", 0, 45000 * 24, 0, 24], [5, 6, 6, "00556", 0, 45000 * 22, 0, 22]]}
+    words = {"00405": "walt disney pictures presents a pixar animation studios film",
+             "00505": "walt disney pictures presenteert een film van pixar animation studios", "00410": "pixar",
+             "00539": "pixar animation studios", "00554": "magyar hangok szinkronrendezo forditas",
+             "00541": "nederlandse stemmen vertaling regie",
+             "00556": "cast woody kishore bhatt dub studio sound vision india director writer translator"}
+    s = scan.Scan()
+    monkeypatch.setattr(s, "bd_disc", lambda rep: None)
+    monkeypatch.setattr(s, "piece_words", lambda rep, m, seg, *a: set(words[seg[0]].split()))
+    rep = {"path": "E:\\", "format": "Blu-ray", "original_language": "en", "titles": [hu, film, nl, hi]}
+    hu["role"], film["role"], hu["local_of"] = Role.FEATURE, Role.VERSION, None      # (the scan's pick: the Hungarian)
+    for t in (film, nl, hi):
+        t["local_of"] = "00036.mpls"
+    hu["own_pieces"] = [[1, 2, 1, "00405", 0, 45000 * 134, 0, 134], [5, 6, 5, "00539", 0, 45000 * 24, 0, 24],
+                        [6, 7, 6, "00554", 0, 45000 * 24, 0, 24]]
+    film["own_pieces"] = [[5, 7, 5, "00410", 0, 45000 * 25, 0, 25]]
+    nl["own_pieces"] = [[1, 2, 1, "00505", 0, 45000 * 134, 0, 134], [6, 7, 6, "00541", 0, 45000 * 24, 0, 24]]
+    hi["own_pieces"] = [[6, 7, 6, "00556", 0, 45000 * 22, 0, 22]]
+    s.title_cards("E:\\", None, rep)
+    # (the Hindi card in English, a dub's: not a second English; its audio language the one no version has: Hindi)
+    assert [t["spoken"]["code"] for t in (film, hu, nl, hi)] == ["en", "hu", "nl", "hi"]
+    assert film["role"] == Role.FEATURE and hu["role"] == Role.VERSION          # (the film: its original language's)
+    assert hi["spoken"]["dub"] and "Hindi" in hi["note"] and hi["spoken"]["audio"] == 4
+    # a card that says Flemish ("Vlaamse cast"): the Flemish, its track the one named so
+    assert scan.card_spoken(nl, "nl", ["vlaamse"], "en", "Flemish")["audio"] == 3
+    assert scan.card_spoken(nl, "nl", ["vlaamse"], "en", "Flemish")["language"] == "Flemish"
+    assert scan.card_spoken(nl, "nl", ["nederlandse"], "en")["audio"] is None       # (two Dutch tracks: which unknown)
+    # the credits scan off: nothing read, each version another language where its own pieces play
+    for t in (film, hu, nl, hi):
+        t.pop("spoken", None)
+    hu["role"], film["role"], nl["own_at"] = Role.FEATURE, Role.VERSION, 4865
+    s = scan.Scan()
+    s.steps = s.steps - {"credits"}
+    monkeypatch.setattr(s, "piece_words", lambda *a: pytest.fail("read with the credits scan off"))
+    s.title_cards("E:\\", None, rep)
+    assert nl["spoken"]["unread"] and nl["spoken"]["at"] == 4865 and "another language at 1:21:05?" in nl["note"]
+    assert core.language_aside(nl, rep, "en") and not core.language_aside(hu, rep, "en")
+    # its menu's code's table naming each one's language (bdmenus.code_table: Finding Nemo's, Toy Story's): that,
+    # nothing read, the credits scan on or off; the stream its menu plays (Toy Story's Dutch and Flemish both "nl")
+    for t in (film, hu, nl, hi):
+        t.pop("spoken", None)
+    hu["role"], film["role"] = Role.FEATURE, Role.VERSION
+    monkeypatch.setattr(scan, "menu_languages", lambda drive, rep: {
+        "00150.mpls": ("English", 1), "00036.mpls": ("Hungarian", 3), "00152.mpls": ("Flemish", 4),
+        "00037.mpls": ("Hindi", 5)})
+    s.title_cards("E:\\", None, rep)
+    assert [t["spoken"]["language"] for t in (film, hu, nl, hi)] == ["English", "Hungarian", "Flemish", "Hindi"]
+    assert film["role"] == Role.FEATURE and hu["role"] == Role.VERSION          # (the film: its original language's)
+    assert nl["spoken"]["audio"] == 3 and nl["spoken"]["code"] == "nl" and "menu's code says" in nl["note"]
 
 
 def test_a_films_preview_is_heard_in_your_language_or_its_own_with_the_setting(monkeypatch, tmp_path):

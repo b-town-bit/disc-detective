@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-07 07:19-0600\n"
+"POT-Creation-Date: 2026-12-07 14:05-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1411,6 +1411,15 @@ msgid "Show {count} more: titles that go in blank"
 msgstr ""
 
 #: disc_detective/app.py
+#, python-brace-format
+msgid "Another language at {time}?"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Another language"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "The menu button that plays it"
 msgstr ""
 
@@ -1425,6 +1434,11 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Watch it"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "Copy of {title} in {language}"
 msgstr ""
 
 #: disc_detective/app.py

@@ -512,6 +512,10 @@ def test_other_films_trailers_are_ads_and_sing_alongs_music():
     assert menus.detected_labels(found, titles)["Title 3"]["type"] == "Trailer"
     assert menus.heading_kind("SING-ALONG SONGS") == "Music" and menus.heading_kind("Sing Along") == "Music"
     assert menus.sing_along("Sing-Along: Practice, Practice, Practice") == "Sing-Along: Practice, Practice, Practice"
+    # ("... Sing-Along Song": the song's name before its kind, the kind's words off as one)
+    assert menus.sing_along("The World's Greatest Criminal Mind Sing-Along Song") == \
+        "Sing-Along: The World's Greatest Criminal Mind"
+    assert menus.sing_along("Sing-Along with the Movie") == "Sing-Along with the Movie"     # (no song named: as it reads)
     # a show's disc: another show's trailer an ad, its own season's not
     tv = {"episodes": [], "extras": [{"title": 2, "name": "Monk", "kind": "Trailer", "seconds": 90},
                                      {"title": 3, "name": "Psych Season 2 Trailer", "kind": "Trailer", "seconds": 90},
@@ -2933,6 +2937,8 @@ def test_a_name_in_capitals_is_title_cased_letter_by_letter():
     assert [menus.nice_name(t) for t in ("L'OREAL", "D'ARTAGNAN", "YOU'RE ON", "WE'VE GOT IT", "THEY'LL COME", "FIVE O'CLOCK")] ==         ["L'Oreal", "D'Artagnan", "You're On", "We've Got It", "They'll Come", "Five O'clock"]
     # (a quote at either end kept where it pairs with one in the name, else dropped as a speck)
     assert menus.nice_name('MUSIC VIDEO- "SHINING STAR"') == 'Music Video- "Shining Star"'
+    # (a name all in one pair of quotes, out of them: Aladdin's songs, OCR reading the quotes on some only)
+    assert menus.nice_name('"ONE JUMP AHEAD"') == menus.nice_name("“PRINCE ALI”").replace("Prince Ali", "One Jump Ahead") == "One Jump Ahead"
     assert menus.nice_name('"HERO" BY CHAD KROEGER') == '"Hero" by Chad Kroeger' and menus.nice_name('DUMPED!"') == "Dumped!"
 
 
