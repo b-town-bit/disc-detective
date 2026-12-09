@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-05 18:26-0600\n"
+"POT-Creation-Date: 2026-12-09 11:04-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1217,6 +1217,11 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
+msgid "the disc's menu project couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
 msgid ""
 "{titles}: each as long as {films}, which is which unknown: settled by "
 "their menus and credits"
@@ -1225,6 +1230,47 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "the state handed in is another disc's ({disc}): not used"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{titles}: the film but for pieces of their own, another language's each; "
+"not read (the credits scan is off, or VLC isn't there for a DVD)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the versions' own pieces couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{titles}: one film, its own title cards and credits each; no two "
+"languages read on them: left as versions"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{title}: the film in {language} (its menu's code says)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{title}: the film in {language} (its own words: {words})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{titles}: the film but for pieces of their own; their language read off "
+"them"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "{clip} ({seconds:.0f} s, {frames} frames): {count} words read"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1270,11 +1316,6 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
-msgid "the disc's menu project couldn't be read ({name}: {error})"
-msgstr ""
-
-#: disc_detective/scan.py
-#, python-brace-format
 msgid "the disc's menu files name {count} of its titles: saved"
 msgstr ""
 
@@ -1283,6 +1324,25 @@ msgstr ""
 msgid ""
 "the disc's menu project names {count} of its titles ({entries} entries; "
 "{waiting} waiting for you)"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "couldn't look for these titles on your other discs ({error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{title} is {other_title} of another disc of yours ({disc}), clip for "
+"clip: labelled as it is there ({label})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"{title} is {other_title} of another disc of yours ({disc}), file for "
+"file, which its menu's files call their own: the menu's own here too"
 msgstr ""
 
 #: disc_detective/scan.py
@@ -1328,6 +1388,12 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "menus: the disc's menu files couldn't be looked at ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid ""
+"menus: nothing besides the film for them to name: no other title is long "
+"enough to be an extra"
 msgstr ""
 
 #: disc_detective/scan.py

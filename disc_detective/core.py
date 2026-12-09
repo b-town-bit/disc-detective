@@ -861,17 +861,18 @@ def parse_vts(data):
         if off + 0xEA > len(data):
             # a chain pointing past the end of the file (protection or bad authoring): skip it,
             # don't lose the whole title set over it
-            pgcs.append({"duration": 0.0, "programs": 0, "cells": []})
+            pgcs.append({"duration": 0.0, "programs": 0, "cells": [], "cell_secs": []})
             continue
         dur = dvd_time(data, off + 4)
         ncells = data[off + 3]
         cp = u16(data, off + 0xE8)   # cell playback information table
-        cells = []
+        cells, cell_secs = [], []
         for c in range(ncells):
             co = off + cp + c * 24
             if co + 24 <= len(data):
                 cells.append((u32(data, co + 8), u32(data, co + 20)))
-        pgcs.append({"duration": dur, "programs": data[off + 2], "cells": cells})
+                cell_secs.append(dvd_time(data, co + 4))      # (its playing time: a language's own piece measured)
+        pgcs.append({"duration": dur, "programs": data[off + 2], "cells": cells, "cell_secs": cell_secs})
 
     ptt = u32(data, 0xC8) * 2048
     ntitles = u16(data, ptt)
@@ -915,15 +916,17 @@ def parse_dvd(vts_dir):
                 vts_cache[vtsn] = None
         v = vts_cache[vtsn]
         vi = {"standard": v["standard"], "aspect": v["aspect"], "letterboxed": v["letterboxed"]} if v else {}
-        dur, cells = 0.0, []
+        dur, cells, cell_secs = 0.0, [], []
         if v and ttn <= len(v["title_pgcs"]):
             for pgcn in v["title_pgcs"][ttn - 1]:
                 dur += v["pgcs"][pgcn - 1]["duration"]
                 cells += v["pgcs"][pgcn - 1]["cells"]
+                cell_secs += v["pgcs"][pgcn - 1].get("cell_secs") or []
         titles.append({
             "id": "Title %d" % (i + 1), "source": "VTS %d / title %d" % (vtsn, ttn),
             "group": "VTS %d" % vtsn, "duration": dur, "chapters": nch,
             "segments": tuple((vtsn,) + c for c in cells),
+            **({"seg_secs": cell_secs} if len(cell_secs) == len(cells) else {}),
             "audio": v["audio"] if v else [], "subs": v["subs"] if v else [],
             "video": video_text(vi) if v else "?",
             "video_info": vi,
@@ -1168,7 +1171,7 @@ def apply_authoring_names(titles):
         nm = (t.get("authoring_name") or "").upper()
         for pat, role, what in AUTHORING_ROLES:
             if nm and re.search(pat, nm):
-                if role == Role.EPISODE and t["role"] in (Role.PLAY_ALL, Role.DUPLICATE, Role.JUNK, Role.LOOP):
+                if role == Role.EPISODE and t["role"] in (Role.PLAY_ALL, Role.DUPLICATE, Role.JUNK, Role.MENU, Role.LOOP):
                     break
                 if t["role"] in (Role.EPISODE, Role.EXTRA, Role.VERSION, Role.FEATURE) and t["role"] != role:
                     t["role"] = role
@@ -1283,11 +1286,17 @@ def parse_bluray(bdmv):
             p = parse_mpls(read_file(os.path.join(pl_dir, fn)))
         except (OSError, ValueError, struct.error, IndexError):
             continue
-        counts = {}
-        for c, _, _ in p["items"]:
-            counts[c] = counts.get(c, 0) + 1
-        top_clip, top_n = max(counts.items(), key=lambda kv: kv[1]) if counts else (None, 0)
-        loop = top_n >= 4 and top_n * 2 >= len(p["items"])   # one clip repeated: menu background loop
+        counts, spans = {}, {}
+        for c, t_in, t_out in p["items"]:
+            # (the same piece of a clip, over and over: not the clip's different pieces one after another --
+            # Robin Hood's Song Selection Play All, four songs out of the film's clip)
+            counts[(c, t_in, t_out)] = counts.get((c, t_in, t_out), 0) + 1
+            spans[(c, t_in, t_out)] = spans.get((c, t_in, t_out), 0) + max(0, t_out - t_in) / 45000
+        top_piece, top_n = max(counts.items(), key=lambda kv: kv[1]) if counts else (None, 0)
+        top_clip = top_piece[0] if top_piece else None
+        # (one piece repeated, most of its running time: a menu background loop -- not a 1-second blank between
+        # songs, Aladdin's Song Selection's)
+        loop = top_n >= 4 and top_n * 2 >= len(p["items"]) and spans.get(top_piece, 0) * 2 >= (p["duration"] or 0)
         v = dict(p["video"])
         bd_audio, bd_subs = v.pop("audio", []), v.pop("subs", [])
         if p["items"]:
@@ -1348,6 +1357,8 @@ def parse_bluray(bdmv):
 STUB_SECTORS = 512
 PART_MIN = 10           # a junk title this long (seconds) can still be a play-all's part
 PLAY_ALL_INTRO = 0.03   # a play-all's own first or last piece (its intro) is at most this much of it
+PLAY_ALL_TRIM = 0.1     # a Blu-ray play-all may play a piece's clip less this much of it, its start or end
+PLAY_ALL_BUMPERS = 0.1  # a play-all's bumpers between its pieces (stubs of their own) at most this much of it
 
 
 def content_cells(segments):
@@ -1386,6 +1397,117 @@ def kind_said(rep):
                                       if v["kind"] in ("movie", "tv") else "", v["weight"])
                       for v in rep.get("kind_votes") or [])
     return "%s: %s" % (word.get(rep.get("kind"), rep.get("kind")), votes or "no evidence")
+
+
+def film_of_pieces(whole, parts, others=()):
+    """Whether a title made of others' pieces is the film built from them (seamless branching), not a Play All: a
+    Play All is made entirely of other titles, none of them a film (the user's, 2026-12-07). One film-length piece
+    makes it the film: Finding Nemo's 00800, its opening, a title card, the 88-minute body 00822, its credits. Or,
+    its pieces all short, another version of it among others (branched_film): Beauty and the Beast's 25th
+    anniversary Blu-ray, three cuts of 18-19 pieces of 1-12 minutes each."""
+    return any(p["duration"] >= FEATURE_MIN for p in parts) or branched_film(whole, others)
+
+
+BRANCH_SHARED = 0.5      # another version of a film shares at least this much of it, its pieces in the same order
+
+
+def branched_film(whole, others):
+    """Whether a film-length title is one version of a film built from pieces: another film-length title among
+    others plays most of the same pieces (BRANCH_SHARED of it) in the same order, and in one place at least plays a
+    piece of its own as long as whole's there (MIDDLE_SLACK) -- the same scene, a branch's other take, its title,
+    its credits. Beauty and the Beast's 25th anniversary Blu-ray: 00800 and 00220 the same 19 pieces but for nine
+    swapped like for like, 00801 the special edition, its opening swapped and a song's scene added. A Play All
+    of independent titles is never so: another of it adds pieces (intros) but swaps none like for like."""
+    import difflib
+    a, sa = [tuple(x) for x in whole.get("segments") or ()], piece_secs(whole)
+    if whole["duration"] < FEATURE_MIN or len(a) < 2 or sa is None:
+        return False
+    for o in others:
+        b, sb = [tuple(x) for x in o.get("segments") or ()], piece_secs(o)
+        if o is whole or o["duration"] < FEATURE_MIN or len(b) < 2 or sb is None or a == b:
+            continue
+        ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+        shared = sum(sum(sa[i1:i2]) for op, i1, i2, _j1, _j2 in ops if op == "equal")
+        swapped = any(op == "replace" and abs(sum(sa[i1:i2]) - sum(sb[j1:j2])) <= MIDDLE_SLACK
+                      for op, i1, i2, j1, j2 in ops)
+        if shared >= BRANCH_SHARED * whole["duration"] and swapped:
+            return True
+    return False
+
+
+LOCAL_PIECE = 10 * 60     # (s) a language's own run of pieces at most: a title card, its credits
+MIDDLE_SLACK = 3.0        # (s) a run in the film's middle as long as the film's there, to this: a language's card or
+                          # sign, not a cut's longer scene (The Iron Giant's Signature Edition, 3:20 longer)
+END_TAIL = 120            # (s) a run with at most this after it is the film's end: its credits, free in length
+
+
+def piece_secs(t):
+    """Each of a title's pieces' playing time, s: a Blu-ray clip's by its in and out times, a DVD cell's by its own
+    (parse_dvd's "seg_secs"). None where they aren't known."""
+    segs = t.get("segments") or ()
+    if t.get("seg_secs") and len(t["seg_secs"]) == len(segs):
+        return [float(x) for x in t["seg_secs"]]
+    if segs and all(len(x) == 3 and isinstance(x[0], str) and isinstance(x[1], int) for x in segs):
+        return [(x[2] - x[1]) / 45000.0 for x in segs]
+    return None
+
+
+def own_pieces(t, ref):
+    """Where a title is ref but for short pieces of its own in ref's place, the rest the same pieces in the same
+    order: [(ref's places i1:i2, its places j1:j2)], each run of its own; else []. Lined up by their pieces, not
+    their places (difflib). In the film's middle a run puts pieces of the same length (MIDDLE_SLACK) in place of
+    ref's, never a scene only one has: a language's title card or signs, not a cut's scene (the user's,
+    2026-12-07). At its end (END_TAIL after it at most) a run differs as it will, at most LOCAL_PIECE each side:
+    a dub's own cast, both its credits and the film's (an anime's English dub). Its own pieces none of ref's
+    elsewhere, nor ref's there its: a DVD decoy's reordered cells aren't a language's. Blu-ray clips and DVD
+    cells (their times known): Finding Nemo's 00802 beside 00800, [(1, 2, 1, 2), (3, 4, 3, 4)]; Toy Story's
+    Hungarian, its end two pieces for the film's one, [(10, 11, 10, 12)]."""
+    import difflib
+    a, b = [tuple(x) for x in t.get("segments") or ()], [tuple(x) for x in ref.get("segments") or ()]
+    sa, sb = piece_secs(t), piece_secs(ref)
+    if len(a) < 2 or len(b) < 2 or sa is None or sb is None:
+        return []
+    ops = difflib.SequenceMatcher(None, b, a, autojunk=False).get_opcodes()
+    runs = [(i1, i2, j1, j2) for op, i1, i2, j1, j2 in ops if op != "equal"]
+    if not runs or not any(op == "equal" for op, *_ in ops):
+        return []
+    for i1, i2, j1, j2 in runs:
+        mine, theirs = sum(sa[j1:j2]), sum(sb[i1:i2])
+        if mine > LOCAL_PIECE or theirs > LOCAL_PIECE or set(a[j1:j2]) & set(b) or set(b[i1:i2]) & set(a):
+            return []
+        end = sum(sa[j2:]) <= END_TAIL and sum(sb[i2:]) <= END_TAIL
+        if not end and (i1 == i2 or j1 == j2 or abs(mine - theirs) > MIDDLE_SLACK):
+            return []
+    return runs
+
+
+def mark_language_versions(titles, main, roles=(Role.VERSION, Role.FEATURE)):
+    """The film's other titles that are it but for short pieces of their own in its places (own_pieces: its title
+    card, its credits, a dub's credits after them): another language's version, maybe (Finding Nemo's 00802:
+    "Trouver Nemo", French credits; Toy Story's Hungarian, 22 s longer). Their language read off those pieces
+    later (scan's title_cards); till then each a version of it ("local_of"). Each run's pieces kept with the
+    film's places it takes and their own: [film's from, film's to, place, (its piece: clip, in, out or VTS,
+    first sector, last), where it plays (s), how long]; the film's pieces there on it, one place each (the report
+    keeps no segments). roles: the titles' it looks at, by the role they have (as_movie's: its Play Alls too, Toy
+    Story's six films each a run of scene clips)."""
+    for t in titles:
+        runs = own_pieces(t, main) if t is not main and t.get("role") in roles else []
+        if not runs:
+            continue
+        t["local_of"], t["role"] = main["id"], Role.VERSION
+        st, sm = piece_secs(t), piece_secs(main)
+        at = lambda secs, i: round(sum(secs[:i]), 2)
+        t["own_pieces"] = [[i1, i2, j] + list(t["segments"][j]) + [at(st, j), st[j]]
+                           for i1, i2, j1, j2 in runs for j in range(j1, j2)]
+        # (where in it its first own piece plays, s: "another language at 1:21:05?" while it isn't read)
+        t["own_at"] = round(at(st, runs[0][2]))
+        have = {p[2] for p in main.get("own_pieces") or ()}
+        main["own_pieces"] = sorted((main.get("own_pieces") or []) + [[i, i + 1, i] + list(main["segments"][i]) + [at(sm, i), sm[i]]
+                                    for i1, i2, j1, j2 in runs for i in range(i1, i2) if i not in have])
+        t.pop("edition", None)              # (no screen of its own: its very clips but a few)
+        t["note"] = "same film as %s but for short pieces of its own (%s): another language's version?" % (
+            main["id"], ", ".join(str(p[3]) if isinstance(p[3], str) else "cell %d-%d" % (p[4], p[5])
+                                  for p in t["own_pieces"]))
 
 
 def classify(titles, fmt):
@@ -1436,8 +1558,36 @@ def classify(titles, fmt):
         whole = sum(sectors(x) or 0 for x in segs)
         return sectors(s) is not None and bool(whole) and sectors(s) <= PLAY_ALL_INTRO * whole and \
             holders.get(s, set()) <= {tid}
+    by_id = {t["id"]: t for t in titles}
+    # (a Blu-ray's piece by its clip, a title of one clip: a Play All playing a little less of it -- Toy Story's
+    # Trailers, each trailer from 5.5 s in)
+    by_clip = {}
+    if fmt == "Blu-ray":
+        for owners in seg_owner.values():
+            for cand in owners:
+                if len(content[cand["id"]]) == 1:
+                    by_clip.setdefault(content[cand["id"]][0][0], []).append(cand)
+
+    def trimmed(s, t):
+        """The one-clip title whose clip s plays but for a little of its start and end (PLAY_ALL_TRIM), or None."""
+        if len(s) != 3 or not isinstance(s[1], int):
+            return None
+        fits = []
+        for cand in by_clip.get(s[0], ()):
+            c = content[cand["id"]][0]
+            if cand is not t and cand["role"] != Role.PLAY_ALL and c[1] <= s[1] and s[2] <= c[2] and \
+                    (s[1] - c[1]) + (c[2] - s[2]) <= PLAY_ALL_TRIM * (c[2] - c[1]):
+                fits.append(cand)
+        return fits[0] if len(fits) == 1 else None
+
+    def bumper(s):
+        """How long s plays, s, where it's a stub of a title of its own, too short to be anything (under PART_MIN:
+        a bumper between a Play All's trailers -- Toy Story's 7-second 226 and 228); else None."""
+        stubs = [by_id[h] for h in holders.get(s, ()) if h in by_id and content[h] == (s,)
+                 and by_id[h]["role"] == Role.JUNK and by_id[h]["duration"] < PART_MIN]
+        return stubs[0]["duration"] if stubs else None
     for t in sorted(uniq, key=lambda x: -x["duration"]):
-        parts, pos, segs = [], 0, content[t["id"]]
+        parts, pos, segs, skipped = [], 0, content[t["id"]], 0.0
         if len(segs) > 2 and own_piece(segs[0], segs, t["id"]):
             pos = 1
         if len(segs) > 2 and own_piece(segs[-1], segs, t["id"]):
@@ -1450,11 +1600,32 @@ def classify(titles, fmt):
                 n = len(content[cand["id"]])
                 if segs[pos:pos + n] == content[cand["id"]] and (match is None or n > len(content[match["id"]])):
                     match = cand
+            if not match and by_clip:
+                match = trimmed(segs[pos], t)
+                if match:
+                    parts.append(match)
+                    pos += 1
+                    continue
+            stub = bumper(segs[pos]) if not match else None
+            if stub is not None and skipped + stub <= PLAY_ALL_BUMPERS * t["duration"]:
+                # (a bumper between its pieces, none of them: its pieces still each other title's, back to back)
+                skipped += stub
+                pos += 1
+                continue
             if not match:
                 break
             parts.append(match)
             pos += len(content[match["id"]])
-        if pos == len(segs) and len(parts) >= 2:
+        if pos == len(segs) and len(parts) >= 2 and film_of_pieces(t, parts, uniq):
+            # the film itself, built from pieces (seamless branching: Finding Nemo's 00800 plays its opening, a
+            # language's title card, the 88-minute body 00822, its credits), each piece a playlist of its own: not
+            # a Play All of independent titles (the user's, 2026-12-07). Its pieces are parts of it
+            for k, part in enumerate(parts, 1):
+                if part["role"] is None:
+                    # (its place in it, as a named title's parts say: "part 3 of 5 of 00800.mpls")
+                    part["role"], part["note"] = Role.SEGMENT, "part %d of %d of %s, which plays it whole" % (
+                        k, len(parts), t["id"])
+        elif pos == len(segs) and len(parts) >= 2:
             t["role"] = Role.PLAY_ALL
             t["note"] = "plays " + ", ".join(p["id"] for p in parts)
             t["parts"] = [p["id"] for p in parts]        # (in its order: its episodes', play_titles_order)
@@ -1662,6 +1833,7 @@ def classify(titles, fmt):
                                                                     main["video"], round(gap / 60))
             else:
                 t["role"] = Role.FEATURE
+        mark_language_versions(long_, main)
         for t in eps:
             t["role"] = Role.EXTRA
     else:
@@ -1681,6 +1853,10 @@ def classify(titles, fmt):
                 m = re.match(r"same video as (.+)$", t.get("note") or "")
                 if t["role"] == Role.DUPLICATE and m and role.get(m.group(1)) == Role.DECOY:
                     t["role"], t["note"] = Role.DECOY, "decoy title (copy protection)"
+    for t in titles:                      # (a decoy's not another language's version of the film)
+        if t["role"] == Role.DECOY:
+            t.pop("local_of", None)
+            t.pop("own_pieces", None)
     return kind, obfuscated
 
 
@@ -1787,7 +1963,10 @@ def original_language(con, imdb_id, key=None, online=True):
 LANG_NAMES = {"en": "English", "es": "Spanish", "fr": "French", "de": "German", "it": "Italian",
               "ja": "Japanese", "pt": "Portuguese", "nl": "Dutch", "zh": "Chinese", "ko": "Korean",
               "ru": "Russian", "pl": "Polish", "sv": "Swedish", "da": "Danish", "no": "Norwegian",
-              "fi": "Finnish", "cs": "Czech", "hu": "Hungarian", "tr": "Turkish", "th": "Thai"}
+              "fi": "Finnish", "cs": "Czech", "hu": "Hungarian", "tr": "Turkish", "th": "Thai", "hi": "Hindi",
+              "ar": "Arabic", "he": "Hebrew", "el": "Greek", "ro": "Romanian", "uk": "Ukrainian", "sk": "Slovak",
+              "sl": "Slovenian", "hr": "Croatian", "bg": "Bulgarian", "is": "Icelandic", "ca": "Catalan",
+              "id": "Indonesian", "ms": "Malay", "vi": "Vietnamese", "ta": "Tamil", "te": "Telugu"}
 
 
 def dvd_mbps(t):
@@ -1898,7 +2077,7 @@ def as_movie(titles, own=()):
         whole = set(t.get("segments") or ())
         return sum(1 for o in titles if o is not t and o["id"] in own and o.get("segments")
                    and set(o["segments"]) <= whole) >= 2
-    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE) and t.get("segments")
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE) and t.get("segments")
                 and not (own and play_all(t))]
     if not playable:
         return False
@@ -1910,7 +2089,7 @@ def as_movie(titles, own=()):
         t.pop("episode_index", None)
         if t is main:
             continue
-        if t.get("role") in (Role.JUNK, Role.LOOP, Role.DUPLICATE):
+        if t.get("role") in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE):
             continue
         if t.get("segments") and set(t["segments"]) <= whole:
             t["role"], t["note"] = Role.PART, "part of the feature (%s)" % main["id"]
@@ -1921,7 +2100,62 @@ def as_movie(titles, own=()):
     main["role"] = Role.FEATURE
     main["note"] = "the film" + (" (plays %s)" % ", ".join(t["id"] for t in titles if t.get("role") == Role.PART)
                                  if any(t.get("role") == Role.PART for t in titles) else "")
+    for t in titles:
+        t.pop("local_of", None)
+        t.pop("own_pieces", None)
+    mark_language_versions(titles, main, (Role.VERSION, Role.FEATURE, Role.PLAY_ALL, Role.EXTRA))
     return True
+
+
+def pieces_spoken(titles):
+    """A piece of the film only one language's versions play (Finding Nemo's 00827, its Canadian French title card,
+    in 00802 alone) in that language, as they are ("spoken": scan.film_languages', title_cards'): its audio
+    label, its preview's language, aside with them. Its stream the one theirs is, by its PID. A piece in versions
+    of several languages, or of none with one, as it was. titles changed in place."""
+    films = [f for f in titles if f.get("role") in (Role.FEATURE, Role.VERSION) and f.get("spoken")]
+    clips_of = lambda x: [c for c in (x.get("clip_list") or "").split(",") if c]
+    for t in titles:
+        mine = clips_of(t)
+        if t.get("role") != Role.SEGMENT or t.get("spoken") or not mine:
+            continue
+        holders = [f for f in films if set(mine) <= set(clips_of(f))]
+        if not holders or len({f["spoken"].get("code") or f["spoken"].get("language") for f in holders}) != 1:
+            continue
+        sp, theirs = holders[0]["spoken"], holders[0].get("audio") or []
+        pid = theirs[sp["audio"]].get("pid") if sp.get("audio") is not None and sp["audio"] < len(theirs) else None
+        place = next((k for k, a in enumerate(t.get("audio") or []) if pid is not None and a.get("pid") == pid), None)
+        t["spoken"] = {k: v for k, v in dict(sp, audio=place).items() if k != "copy_of"}
+
+
+def piece_note(t, whole):
+    """A piece of the film's note: a clip of its own, its place in the film's -- "part 2 of 9 of 00800.mpls, which
+    plays it whole", as a named title's parts are; more clips, or one the film plays more than once, "part of the
+    film (one piece of 00800.mpls)"."""
+    clips = [c for c in (t.get("clip_list") or "").split(",") if c]
+    order = [c for c in (whole.get("clip_list") or "").split(",") if c]
+    at = [i for i in range(len(order)) if order[i] == clips[0]] if len(clips) == 1 else []
+    return ("part %d of %d of %s, which plays it whole" % (at[0] + 1, len(order), whole["id"]) if len(at) == 1
+            else "part of the film (one piece of %s)" % whole["id"])
+
+
+def repoint_film_pieces(titles, film):
+    """The film's pieces (the scan's "part of the feature (...)", as_movie's, its pick then) pieces of the film as it
+    is now, by its menus (film: its id) -- Toy Story's, the scan's pick 00035 Flemish, the film 00150 English: "part 2
+    of 12 of 00150.mpls", aside as any piece of the film is; one only its versions play, theirs (the first's: 00328,
+    Flemish 00035's alone). A piece none plays as it was. Returns how many."""
+    clips_of = lambda t: [c for c in (t.get("clip_list") or "").split(",") if c]
+    wholes = sorted((t for t in titles if t["id"] == film or t.get("role") == Role.VERSION),
+                    key=lambda t: (t["id"] != film, t["id"]))
+    if not wholes or wholes[0]["id"] != film:
+        return 0
+    n = 0
+    for t in titles:
+        clips = clips_of(t)
+        whole = next((w for w in wholes if clips and set(clips) <= set(clips_of(w))), None)
+        if whole and t.get("role") == Role.PART:
+            t["role"], t["note"] = Role.SEGMENT, piece_note(t, whole)
+            n += 1
+    return n
 
 
 def mark_film_pieces(titles):
@@ -1939,7 +2173,7 @@ def mark_film_pieces(titles):
         whole = next((f for f in films if set(clips) <= set(f["clip_list"].split(","))
                       and len(clips) < len(f["clip_list"].split(","))), None)
         if whole:
-            t["role"], t["note"] = Role.SEGMENT, "part of the film (one piece of %s)" % whole["id"]
+            t["role"], t["note"] = Role.SEGMENT, piece_note(t, whole)
             n += 1
     return n
 
@@ -1950,7 +2184,7 @@ def as_tv(titles):
     finale). Reread it as episodes: every title of at least 40% of the longest (and at least
     18 minutes) is an episode, shorter ones stay extras; play-alls and copies keep their role.
     Returns False if nothing on the disc looks like an episode."""
-    keep = (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
+    keep = (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
     cands = [t for t in titles if t.get("role") not in keep and not t.get("interactive")]
     if not cands:
         return False
@@ -3636,7 +3870,7 @@ def label_double_feature(con, query, titles, facts):
                 if n not in found or found[n][0] < len(span):
                     found[n] = (len(span), span, (n, ttype, title, year, runtime, votes))
     films = sorted(found.values(), key=lambda x: (-x[0], -x[2][5]))
-    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
                 and t.get("duration", 0) >= 10 * 60]
     fits = lambda t, rt: rt * 0.8 - 3 <= t["duration"] / 60 <= rt * 1.25 + 3 or abs(t["duration"] / 60 - rt) <= 3
     best = None
@@ -4076,7 +4310,7 @@ def special_on_disc(con, queries, titles, facts):
     (Rudolph the Red-Nosed Reindeer, 1964: 47 minutes). Searches those kinds of title; the match
     has to be confident, and its runtime has to fit one title on the disc (+-3 min or 10%),
     which becomes the feature and the rest extras. Returns the candidates, or None."""
-    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
                 and t.get("duration", 0) >= 10 * 60]
     if not playable:
         return None
@@ -4110,7 +4344,7 @@ def as_short_film(titles, film, main=None):
     French, the featurette English stereo only. main: the title tried for it, if none's that long. False if nothing
     on the disc is."""
     rt = film.get("runtime")
-    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
+    playable = [t for t in titles if t.get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)
                 and t.get("duration", 0) >= 10 * 60]
     if not rt or not playable:
         return False
@@ -6083,7 +6317,7 @@ def play_titles_order(titles, runs=()):
     seconds = {t["id"]: t.get("duration") or 0 for t in titles}
     parts = {t["id"]: list(t.get("parts") or []) for t in titles if t.get("role") == Role.PLAY_ALL}
     # (not what the scan knows isn't an episode: the menu's loop, Chuck's 00120, 78 minutes of its backdrop)
-    not_one = {t["id"] for t in titles if t.get("role") in (Role.LOOP, Role.JUNK, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)}
+    not_one = {t["id"] for t in titles if t.get("role") in (Role.LOOP, Role.JUNK, Role.MENU, Role.DUPLICATE, Role.PLAY_ALL, Role.DECOY, Role.SEGMENT)}
     long_enough = lambda n: seconds.get(n, 0) >= PLAY_ALL_PART_MIN and n not in not_one
 
     def expanded(run):
@@ -6509,7 +6743,7 @@ def discdb_promos(titles, hit, film=None, known_film=None):
         if m:
             keys += ["%02d" % int(m.group(1)), m.group(1)]
         it = next((items[k] for k in keys if items.get(k)), {})
-        if t.get("role") in (Role.JUNK, Role.LOOP, Role.SEGMENT, Role.PROMO):
+        if t.get("role") in (Role.JUNK, Role.MENU, Role.LOOP, Role.SEGMENT, Role.PROMO):
             continue
         if it.get("type") == Type.PROMO and it.get("discdb"):      # (named already, the hit judged before)
             t["role"], t["note"] = Role.PROMO, "TheDiscDB: Trailer \"%s\", a trailer for another film" % it["discdb"]["title"]
@@ -7043,7 +7277,7 @@ def identify(root, args):
                             rep["candidates"].insert(0, coll)
                     if kind == "tv" and not is_probable(rep["candidates"]) and not anchor:
                         longest = max((t["duration"] for t in titles
-                                       if t.get("role") not in (Role.JUNK, Role.LOOP, Role.DUPLICATE)), default=0)
+                                       if t.get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE)), default=0)
                         if longest >= FEATURE_MIN * 0.75:
                             mf = dict(movie_facts(titles, facts), feature_minutes=round(longest / 60), feature_cuts=None)
                             mc = imdb_candidates(con, queries, "movie", mf)
@@ -7549,7 +7783,7 @@ def apply_program_map(rep, pmap):
         more = [moved.get("Title %s" % x, "Title %s" % x) for x in
                 (chain.get("after") or []) + ([chain["into"]] if chain.get("into") else []) if x in only]
         more = [x for x in more if x not in held and x in byid and
-                byid[x].get("role") not in (Role.JUNK, Role.LOOP, Role.PLAY_ALL, Role.DECOY)]
+                byid[x].get("role") not in (Role.JUNK, Role.MENU, Role.LOOP, Role.PLAY_ALL, Role.DECOY)]
         if more:
             t["note"] = "plays " + ", ".join(held + more)
     # what a player plays before the menu and no button plays: its previews, ads (The Lego
@@ -7589,7 +7823,7 @@ def film_check(rep, pmap):
     if not unplayed or not played:
         return []
     film_length = lambda tid: (byid.get(tid) or {}).get("duration", 0) >= SEVERAL_FILMS_MIN and \
-        (byid.get(tid) or {}).get("role") not in (Role.DECOY, Role.DUPLICATE, Role.JUNK, Role.LOOP, Role.PROMO)
+        (byid.get(tid) or {}).get("role") not in (Role.DECOY, Role.DUPLICATE, Role.JUNK, Role.MENU, Role.LOOP, Role.PROMO)
     start = list(pmap.get("start") or [])
     on_start = {"Title %s" % n for n, ws in pmap["plays"].items() for w in ws
                 if list(w["page"]) == start and w.get("chapter", 1) == 1 and film_length("Title %s" % n)}
@@ -8249,20 +8483,26 @@ CREATE TABLE IF NOT EXISTS credits (imdb_id TEXT, person TEXT, character TEXT, j
 CREATE INDEX IF NOT EXISTS ix_credits_film ON credits(imdb_id);
 CREATE TABLE IF NOT EXISTS credits_fetched (imdb_id TEXT PRIMARY KEY, source TEXT, fetched TEXT);
 CREATE TABLE IF NOT EXISTS film_language (imdb_id TEXT PRIMARY KEY, lang TEXT, fetched TEXT);
+CREATE TABLE IF NOT EXISTS clip_prints (hash TEXT, clip TEXT, encode TEXT, file TEXT, plain INT, seconds REAL,
+    PRIMARY KEY (hash, clip));
+CREATE INDEX IF NOT EXISTS ix_clip_prints_encode ON clip_prints(encode);
 """
 # credits: the people of the films your discs are (cast, the characters they play, crew), from
 # the IMDb credits index or TMDB, once a film's identified; credits_fetched: whose are in (even
 # none). Searchable later, and words for reading their menus ("Hogarth Hughes").
 # titles: rewritten at every scan of the disc (tracks: its video / audio / subtitle tracks, JSON).
+# clip_prints: each Blu-ray clip's fingerprint from its clip info (clip_print), rewritten with the titles: the same
+# clip on another disc found by it (seen_elsewhere), its label carried over.
 # labels: what you say a title is (TheDiscDB's types and names); kept across rescans, used by
 # submission packets and to find what TheDiscDB could label better.
 DISCDB_ITEM_TYPES = (Type.MAIN_MOVIE, Type.EPISODE, Type.EXTRA, Type.FEATURETTE, Type.DELETED_SCENE, Type.TRAILER, Type.INTERVIEW,
                      Type.SHORT, Type.MUSIC, Type.SCENE, Type.OTHER)
 # Disc Detective's own: an ad for something else ("coming soon to DVD", other releases'
 # previews). Not ripped unless ticked; TheDiscDB files these as trailers, so packets say Trailer.
-LABEL_TYPES = DISCDB_ITEM_TYPES + (Type.PROMO,)
+LABEL_TYPES = DISCDB_ITEM_TYPES + (Type.PROMO, Type.MENU)
 # Other (logos, warnings) goes with the promos: not an extra, so not ripped unless ticked
-LABEL_ROLES = {Type.MAIN_MOVIE: Role.FEATURE, Type.EPISODE: Role.EPISODE, Type.PROMO: Role.PROMO, Type.OTHER: Role.PROMO}  # the rest: extras
+LABEL_ROLES = {Type.MAIN_MOVIE: Role.FEATURE, Type.EPISODE: Role.EPISODE, Type.PROMO: Role.PROMO, Type.OTHER: Role.PROMO,
+               Type.MENU: Role.MENU}  # the rest: extras
 
 
 def label_role(kind, scan_role=None):
@@ -8333,7 +8573,8 @@ def apply_labels(titles, labels):
         if t["role"] != role:
             t["scan_role"], t["scan_note"] = t["role"], t.get("note")
             t["role"], t["note"] = role, my.get("note") or (
-                "from the menus: %s" if my.get("source") == LABEL_MENUS else "your label: %s") % my["type"]
+                "from the menus: %s" if my.get("source") == LABEL_MENUS else
+                "as on another disc: %s" if my.get("source") == LABEL_SEEN else "your label: %s") % my["type"]
             changed.append(t)
     # what a named title plays in pieces, each a title of its own no menu names (Muppets from Space's
     # "Pepe's Pick Up Pointers (Versions 1, 2 & 3)", its three versions; reached only through it, as a
@@ -8443,6 +8684,131 @@ SUGGESTED_DAYS = 30        # submitted this long ago and still not in TheDiscDB'
 
 
 LABEL_MENUS = "menus"      # a label's source: read off the disc's menu files, exactly (the scan's, not yours)
+LABEL_SEEN = "seen"        # ... or another disc's label for the very same clips (seen_elsewhere): the scan's too
+LABEL_SCANS = (LABEL_MENUS, LABEL_SEEN)        # the scan's sources: a later scan may put them right, never yours
+CLIP_PRINT_VARIED = 3      # keyframe gaps of this many lengths or more: a pattern of its own (scene cuts), not
+                           # just a length (a still, a loop: every gap alike)
+SEEN_SLACK = 1.0           # seconds two titles of the same clips may differ by (their in and out points)
+
+
+def clip_print(data):
+    """A Blu-ray clip's fingerprint, from its clip info (CLPI) alone -- no video read: {"encode": its keyframes'
+    timing (the gaps between them, an encoder's own: the same however the disc packs it), "file": that and where
+    each sits in the file (the same file), "plain": whether its gaps are too alike to say more than its length
+    (CLIP_PRINT_VARIED), "seconds"}. Disney's "Magic in HD" the same encode on Robin Hood, Toy Story and WALL-E;
+    its Disney Movie Rewards ad the same file on Finding Nemo and Robin Hood. None for a clip with no keyframe map."""
+    try:
+        eps = clpi_entry_points(data)
+    except (ValueError, IndexError, struct.error):
+        return None
+    if len(eps) < 2:
+        return None
+    gaps = [round((b[0] - a[0]) * 90000) for a, b in zip(eps, eps[1:])]
+    steps = [b[1] - a[1] for a, b in zip(eps, eps[1:])]
+    sha = lambda x: hashlib.sha1(repr(x).encode()).hexdigest()[:20]
+    # (the last gap left out of plainness: a clip's end falls where it falls)
+    return {"encode": sha(gaps), "file": sha((gaps, steps)), "plain": len(set(gaps[:-1])) < CLIP_PRINT_VARIED,
+            "seconds": round(eps[-1][0] - eps[0][0], 3)}
+
+
+def record_clip_prints(con, h, base, titles):
+    """Each clip of a Blu-ray's titles fingerprinted (clip_print) and kept for the disc h (base: its BDMV folder),
+    the disc's earlier ones replaced. How many were kept."""
+    clips = sorted({c for t in titles or [] for c in re.findall(r"\d{5}", str(t.get("clip_list") or ""))})
+    folder = find_child(base, "CLIPINF") if base else None
+    if not clips or not folder:
+        return 0
+    try:
+        names = {f.upper(): f for f in os.listdir(folder)}
+    except OSError:
+        return 0
+    rows = []
+    for c in clips:
+        try:
+            p = clip_print(read_file(os.path.join(folder, names[c + ".CLPI"])))
+        except (OSError, KeyError):
+            continue
+        if p:
+            rows.append((h, c, p["encode"], p["file"], int(p["plain"]), p["seconds"]))
+    con.execute("DELETE FROM clip_prints WHERE hash=?", (h,))
+    con.executemany("INSERT INTO clip_prints VALUES (?,?,?,?,?,?)", rows)
+    return len(rows)
+
+
+def _seen_discs(con, h):
+    """This disc's clip prints ({clip: its row}) and, for each other disc sharing any of their encodes, its prints
+    and its titles: (mine, [(other hash, {clip: row}, {title id: row})])."""
+    mine = {r["clip"]: r for r in con.execute("SELECT * FROM clip_prints WHERE hash=?", (h,))}
+    if not mine:
+        return mine, []
+    encodes = sorted({r["encode"] for r in mine.values()})
+    theirs = {}                                         # (other disc: {its clip: its row}, where any encode's ours)
+    for k in range(0, len(encodes), 500):
+        chunk = encodes[k:k + 500]
+        for r in con.execute("SELECT * FROM clip_prints WHERE hash != ? AND encode IN (%s)" % ",".join("?" * len(chunk)),
+                             [h] + chunk):
+            theirs.setdefault(r["hash"], {})[r["clip"]] = r
+    return mine, [(other, prints, {r["title_id"]: r for r in con.execute(
+        "SELECT title_id, role, note, duration, clips FROM titles WHERE hash=?", (other,))})
+        for other, prints in sorted(theirs.items())]
+
+
+def _same_title(mine, prints, t, r, files_only=False):
+    """Whether this disc's title t is the other disc's title r (its titles row), clip for clip: each clip the same
+    file, or the same encode saying more than a length (not "plain"; files_only: the same file only), in order,
+    their lengths agreeing (SEEN_SLACK)."""
+    ours = re.findall(r"\d{5}", str(t.get("clip_list") or ""))
+    cl = re.findall(r"\d{5}", str(r["clips"] or "")) if r else []
+    if not ours or len(cl) != len(ours) or abs((r["duration"] or 0) - (t.get("duration") or 0)) > SEEN_SLACK:
+        return False
+    same = lambda a, b: a is not None and b is not None and (a["file"] == b["file"] or (
+        not files_only and a["encode"] == b["encode"] and not a["plain"] and not b["plain"]))
+    return all(same(mine.get(a), prints.get(b)) for a, b in zip(ours, cl))
+
+
+def seen_elsewhere(con, h, titles):
+    """This disc's titles that are another disc's labelled title, clip for clip (clip_prints, _same_title): {title
+    id: (the label, the other disc's hash, its title id)}. Two clips are the same where their files are (one file
+    packed the same way), or their encodes are and say more than a length (not "plain"); two titles where their
+    clips are, in order, and their lengths agree (SEEN_SLACK: a playlist of the same clips cut otherwise isn't).
+    Only a label you gave or the menus read (not one itself seen elsewhere: a slip isn't passed on and on)."""
+    mine, others = _seen_discs(con, h)
+    out = {}
+    for other, prints, rows in others:
+        labels = get_labels(con, other)
+        if not labels:
+            continue
+        for t in titles or []:
+            if t["id"] in out:
+                continue
+            for tid, lab in sorted(labels.items()):
+                if lab.get("source") not in (None, LABEL_MENUS) or not (lab.get("type") or lab.get("title")):
+                    continue
+                if _same_title(mine, prints, t, rows.get(tid)):
+                    out[t["id"]] = (lab, other, tid)
+                    break
+    return out
+
+
+MENU_OWN_NOTE = "the menu's own"      # how a note starts where a disc's menu files said a title is theirs (Role.MENU)
+
+
+def menus_own_elsewhere(con, h, titles):
+    """This disc's titles that are, file for file (_same_title, files only), a title another disc's menu files
+    called their own (Role.MENU; an older scan's: junk, its note saying so) -- Toy Story 3's audio set-up, Toy
+    Story's "maximizerSpeaker": {title id: (the other disc's hash, its title id, its note)}. Not from a disc
+    where it was only seen elsewhere in turn."""
+    mine, others = _seen_discs(con, h)
+    out = {}
+    for other, prints, rows in others:
+        for tid, r in sorted(rows.items()):
+            note = r["note"] or ""
+            if not (r["role"] in (Role.MENU, Role.JUNK) and note.startswith(MENU_OWN_NOTE)) or "another disc" in note:
+                continue
+            for t in titles or []:
+                if t["id"] not in out and _same_title(mine, prints, t, r, files_only=True):
+                    out[t["id"]] = (other, tid, note)
+    return out
 
 
 def set_label(con, h, title_id, type_=None, title=None, season=None, episode=None, source=None):
@@ -8543,6 +8909,8 @@ def record_disc(con, rep, fp, root, fmt, base, keep_evidence):
                 src, _, name = n.partition(" -> ")
                 names[src.strip()] = name.strip()
         con.execute("DELETE FROM titles WHERE hash=?", (fp["hash"],))
+        if fmt == "Blu-ray":
+            record_clip_prints(con, fp["hash"], base, rep.get("titles"))
         con.executemany("INSERT INTO titles (hash, title_id, role, duration, chapters, episode_index, note, "
                         "name, clips, tracks) VALUES (?,?,?,?,?,?,?,?,?,?)", [
             (fp["hash"], t["id"], t.get("scan_role", t["role"]), t["duration"], t["chapters"], t.get("episode_index"),
@@ -9311,7 +9679,7 @@ def lab_short_titles(log_text, titles, fmt):
     for m in mk:
         t, how = pairs.get(m["index"], (None, None))
         if not t or how not in ("source", "clip") or not m["duration"] or not t["duration"] or \
-                t["role"] in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT):
+                t["role"] in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT):
             continue
         short = t["duration"] - m["duration"]
         if short >= LAB_SHORT_SECONDS and short >= LAB_SHORT_SHARE * t["duration"]:
@@ -9346,7 +9714,7 @@ def map_makemkv(mk_titles, our_titles, fmt):
             continue
         best = None
         for t in our_titles:
-            if t["title_id"] in used or t["role"] in (Role.JUNK, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT):
+            if t["title_id"] in used or t["role"] in (Role.JUNK, Role.MENU, Role.LOOP, Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT):
                 continue
             d = abs((t["duration"] or 0) - m["duration"])
             if d <= 2 and (best is None or d < best[0]):
@@ -9380,7 +9748,9 @@ def title_wholes(titles, wholes):
         if t["id"] not in wholes or len(cs) < 2 or len(set(cs)) < len(cs) or not all(c in single for c in cs):
             continue
         parts = [single[c] for c in cs]
-        if abs(sum(p.get("duration") or 0 for p in parts) - (t.get("duration") or 0)) <= 1.0:
+        together, mine = sum(p.get("duration") or 0 for p in parts), t.get("duration") or 0
+        # (or a little less, each piece from a little in: PLAY_ALL_TRIM -- Toy Story's Trailers, 268 s of 280)
+        if abs(together - mine) <= 1.0 or 0 <= together - mine <= PLAY_ALL_TRIM * together:
             out[t["id"]] = [p["id"] for p in parts]
     return out
 
@@ -9428,7 +9798,7 @@ def packet_labels(con, h, log_text):
                  "note": ""}
         if role in (Role.FEATURE, Role.VERSION, Role.EPISODE, Role.EXTRA):
             entry["note"] = "not labelled: leave it blank"
-        elif role in (Role.PLAY_ALL, Role.DUPLICATE, Role.JUNK, Role.LOOP, Role.SEGMENT):
+        elif role in (Role.PLAY_ALL, Role.DUPLICATE, Role.JUNK, Role.MENU, Role.LOOP, Role.SEGMENT):
             entry["note"] = "leave unlabeled (%s)" % ("a piece of the film" if role == Role.SEGMENT else role)
         elif not t and plays_alone(our, m["source"]):
             entry["note"] = "leave unlabeled (a copy of %s)" % plays_alone(our, m["source"])
@@ -9440,10 +9810,13 @@ def packet_labels(con, h, log_text):
         piece = pieces.get(t["title_id"]) if t and not my else None
         if piece:                                # (named, it would be ripped twice by those who go by TheDiscDB's names)
             entry["note"] = "leave unlabeled (part %d of %d of %s, which plays it whole)" % (piece[1], piece[2], piece[0])
-        if my:                                   # what you said this title is, in TheDiscDB's terms
+        if my and my["type"] == Type.MENU:       # (the menu's own: nothing TheDiscDB files)
+            entry["note"] = "leave unlabeled (the menu's own, your label says)"
+        elif my:                                 # what you said this title is, in TheDiscDB's terms
             kind, name = discdb_label(my["type"], my["title"])
             # (or what the disc's menu files said, saved by the scan: not looked over by you yet)
-            whose = "read off its menus" if my.get("source") == LABEL_MENUS else "your label"
+            whose = "read off its menus" if my.get("source") == LABEL_MENUS else \
+                "as labelled on another disc of yours" if my.get("source") == LABEL_SEEN else "your label"
             if my.get("source") == LABEL_MENUS:
                 entry["from_menus"] = True
             entry.update(type=kind, title=name or (pt["title"] if kind == Type.MAIN_MOVIE else None),
@@ -9817,7 +10190,7 @@ def packet_checklist(pk, pt=None):
 # a title's role in the command line's report, in the interface's words
 ROLE_WORDS = {Role.FEATURE: N_("feature"), Role.EPISODE: N_("episode"), Role.VERSION: N_("version"), Role.EXTRA: N_("extra"),
               Role.PLAY_ALL: N_("play-all"), Role.DUPLICATE: N_("duplicate"), Role.SEGMENT: N_("segment"), Role.PROMO: N_("promo"),
-              Role.DECOY: N_("decoy"), Role.JUNK: N_("junk"), Role.LOOP: N_("loop"), Role.LONGEST: N_("longest"),
+              Role.DECOY: N_("decoy"), Role.JUNK: N_("junk"), Role.MENU: N_("menu"), Role.LOOP: N_("loop"), Role.LONGEST: N_("longest"),
               Role.PART: N_("part")}
 
 
@@ -9927,7 +10300,7 @@ def print_report(rep):
     if rep.get("structure_error"):
         fact(N_("structure"), ui("could not parse: {error}", error=rep["structure_error"]))
 
-    shown = without_lost_copies([t for t in rep["titles"] if t["role"] not in (Role.JUNK, Role.LOOP)])
+    shown = without_lost_copies([t for t in rep["titles"] if t["role"] not in (Role.JUNK, Role.MENU, Role.LOOP)])
     loops = [t for t in rep["titles"] if t["role"] == Role.LOOP]
     junk = len(rep["titles"]) - len(shown)
     if shown:

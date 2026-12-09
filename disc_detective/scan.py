@@ -14,6 +14,7 @@ an earlier step gave (--state FILE). The same disc's: its stakeout kept, its gue
 not used. Each step runs alone too (Scan.command: identify, menus, detect, credits), doing first what it needs.
 """
 import argparse
+import collections
 import contextlib
 import os
 import re
@@ -78,7 +79,7 @@ def save_menu_label(con, h, mine, tid, lab, rep=None):
     title the menus don't name, and one the menus saved before goes. mine (your labels
     and the menus', as get_labels has them) brought up to date. True where it was saved."""
     old = mine.get(tid)
-    if old and old.get("source") != di.LABEL_MENUS:
+    if old and old.get("source") not in di.LABEL_SCANS:
         return False                                    # (yours)
     t = next((x for x in (rep or {}).get("titles") or [] if x["id"] == tid), None)
     if t and lab.get("type") != Type.MAIN_MOVIE and discdb_says_more(rep, t, lab.get("title")):
@@ -164,15 +165,68 @@ def name_play_alls(titles, names):
             t["note"] = note + PLAY_ALL_NAME % (name, kind or "Extra")
 
 
+INTRO_PARTS_MIN = 3     # a named Play All's pieces, at least, for its one unnamed one to be its intro
+
+
+def intro_pieces(titles, named):
+    """A Play All its menus name whose pieces are each named (named: ids with a name, the menus' or yours) but one,
+    its first or last and the shortest of them: its intro (or its outro), no button its own -- Toy Story's "Story
+    With Intro", 00285 before its three named storyreels: a piece of it, aside, as any. titles changed in place."""
+    by = {t["id"]: t for t in titles}
+    for whole in titles:
+        if whole.get("role") != Role.PLAY_ALL or ' -- the menus call it "' not in (whole.get("note") or ""):
+            continue
+        parts = [by.get(p) for p in whole.get("parts") or ()]
+        if len(parts) < INTRO_PARTS_MIN or not all(parts):
+            continue
+        bare = [p for p in parts if p["id"] not in named]
+        if len(bare) != 1 or bare[0].get("role") not in (Role.EXTRA, None):
+            continue
+        p, k = bare[0], parts.index(bare[0])
+        if k in (0, len(parts) - 1) and p.get("duration", 0) < min(q.get("duration", 0) for q in parts if q is not p):
+            p["role"], p["note"] = Role.SEGMENT, "part %d of %d of %s, which plays it whole" % (k + 1, len(parts), whole["id"])
+
+
+FILM_ONLY_ROLES = (Role.FEATURE, Role.VERSION, Role.DUPLICATE, Role.LOOP, Role.JUNK, Role.MENU, Role.DECOY, Role.SEGMENT)
+
+
+def film_only(titles):
+    """Whether a disc holds its film and nothing else to name: a feature, and every other title the film again (a
+    copy, a dub, a piece of it), the menu's loop, or too short to be an extra (core.JUNK_MAX) -- Mulan's 4K disc,
+    its extras on the Blu-ray in its case: its menus' silence not a menu not read."""
+    titles = titles or []
+    return any(t.get("role") == Role.FEATURE for t in titles) and all(
+        t.get("role") in FILM_ONLY_ROLES and (t.get("role") != Role.JUNK or (t.get("duration") or 0) < di.JUNK_MAX)
+        for t in titles)
+
+
+def listed_extras(titles, entries):
+    """The menus' extras (bdmenus' entries: "SF_" names, not a Play All nor ads) that the scan took for junk by their
+    length: extras -- Aladdin's 85-second "Arabian Nights" in Song Selection, its copy in French and Spanish too;
+    one whose name wasn't read ("unnamed") yours to name. A card the menus' own (bdmenus.MENU_CARD_MAX), as it was.
+    titles changed in place."""
+    from . import bdmenus
+    by = {t["id"]: t for t in titles}
+    for e in entries:
+        name = e.get("name") or ""
+        if not name.startswith("SF_") or re.search(r"(?i)sneak_peeks|play_all", name) or e.get("played") or \
+                e.get("machinery") or (e.get("under") and bdmenus.menus_ad_text(e["under"])):
+            continue
+        t = by.get(e.get("playlist"))
+        if t and t.get("role") == Role.JUNK and (t.get("duration") or 0) >= bdmenus.MENU_CARD_MAX:
+            t["role"], t["note"] = Role.EXTRA, "its menu's code lists it among the extras" if e.get("unnamed") else \
+                "its menus list it among the extras"
+
+
 def film_languages(rep, entries):
     """The film in each language a Blu-ray's menus offer it in (bdmenus' entries with "spoken": its language and
     the audio stream the menu plays it with), on its title as "spoken" ({language, code, audio: its place in the
     title's audio, dub}): to preview it, rip it with its own audio first, and keep the film in languages not
     watched here under Show more (core.foreign_dub). The menus' film the feature, the rest versions of it -- Toy
     Story's six features: 00150 English, the scan's pick 00035 Flemish -- the name it'd be saved as moving with
-    it (as program_seen's). rep's titles changed in place."""
+    it (as program_seen's); its pieces (as_movie's parts) the film's pieces. rep's titles changed in place."""
     by = {t["id"]: t for t in rep.get("titles") or []}
-    was = {tid for tid, t in by.items() if t.get("role") == Role.FEATURE}
+    was ={tid for tid, t in by.items() if t.get("role") == Role.FEATURE}
     film = None
     for e in entries:
         t = by.get(e.get("playlist"))
@@ -185,8 +239,10 @@ def film_languages(rep, entries):
             mine = [k for k, a in enumerate(audio) if code and a.get("lang") == code]
             place = mine[0] if len(mine) == 1 else None
         dub = bool(e.get("language"))
-        t["spoken"] = {"language": e["spoken"], "code": code, "audio": place, "dub": dub}
-        if t.get("role") in (Role.DUPLICATE, Role.LOOP, Role.DECOY):
+        t["spoken"] = {"language": e["spoken"], "code": code, "audio": place, "dub": dub,
+                       **({"copy_of": e["copy_of"]} if e.get("copy_of") else {})}   # (an ad's: the one it's a copy of)
+        # (an ad in a language, not the film: aside as its dubs are, as it was -- Finding Nemo's Sneak Peeks)
+        if t.get("role") in (Role.DUPLICATE, Role.LOOP, Role.DECOY) or not e.get("name", "").startswith("FPL_"):
             continue
         if dub:
             t["role"], t["note"] = Role.VERSION, "the film in %s (its menu's code says)" % e["spoken"]
@@ -194,14 +250,156 @@ def film_languages(rep, entries):
             film = t["id"]
             if t.get("role") != Role.FEATURE:
                 t["role"], t["note"] = Role.FEATURE, "the film (its menu's code says)"
-    gone = [tid for tid in was if by[tid].get("role") != Role.FEATURE]
+    film_named(rep, was, film)
+    if film:
+        # (the scan's pieces of its pick, pieces of the film as it is now, aside as any: "part 2 of 12 of 00150.mpls")
+        di.repoint_film_pieces(rep.get("titles") or [], film)
+
+
+def film_named(rep, was, film):
+    """The name the scan gave its pick for the film (was: the titles that were the feature), the film's own, moved
+    to the film as it is now (film: its id), where one feature gave way to it and the film had none."""
+    by = {t["id"]: t for t in rep.get("titles") or []}
+    gone = [tid for tid in was if tid in by and by[tid].get("role") != Role.FEATURE]
     named = {n.partition(" -> ")[0].strip() for n in rep.get("plex_names") or []}
     if film and len(gone) == 1 and film not in named:
-        # (the name the scan gave its pick, the film's own, the menus' film's now)
         for key in ("plex_names", "scan_plex_names"):
             if rep.get(key):
                 rep[key] = ["%-14s -> %s" % (film, n.partition(" -> ")[2]) if n.partition(" -> ")[0].strip() == gone[0]
                             else n for n in rep[key]]
+
+
+CARD_FRAMES = 30        # a version's own piece read at most this many frames (its title card: every 2 s of 52)
+CARD_STEP = 2.0         # (s) between them at least
+CARD_SHORT = 60         # (s) a piece this long at most read first in its run (a title card, a dub's card)
+
+# Words of a film's title cards and credits that say their language (credits.norm's: lower case, no accents; two
+# letters or more): its small words, "presents", and the crew's jobs and a dub's credits as films' end credits give
+# them, any film's. A version's own words (none of the others') counted against each; the language with the most,
+# ahead of every other, is theirs: "presente", "un", "de" French over Spanish's "un", "de". A word two languages
+# share counts for both.
+LANGUAGE_WORDS = {
+    "en": "the of and presents present by with from directed director produced producer producers executive written "
+          "screenplay starring voices voice music composed score story based original special thanks edited editor "
+          "editing supervising supervisor associate cast casting cinematography photography production design designer "
+          "animation animators sound mixer mixing visual effects lighting technical characters artists dubbing "
+          "translation translated recorded recording studio version english",
+    "fr": "le la les du des de un une et presente presentent par avec realise realisateur realisation produit "
+          "producteur producteurs executif scenario musique originale compose montage monteur photographie decors "
+          "directeurs directeur artistiques artistique superviseur supervision animation animateurs son mixage effets "
+          "visuels eclairage voix personnages histoire remerciements speciaux doublage adaptation francaise "
+          "enregistrement traduction dialogues francais francaise francaises au aux est",
+    "es": "el la los las del de un una presenta presentan pelicula por con dirigida dirigido direccion director "
+          "producida producido productor productores ejecutivo guion musica compuesta montaje edicion fotografia "
+          "diseno produccion supervisor animacion animadores sonido mezcla efectos visuales iluminacion camara voces "
+          "personajes historia agradecimientos especiales doblaje traduccion adaptacion version espanol castellano "
+          "grabacion estudio reparto al",
+    "de": "der die das und ein eine von mit prasentiert prasentieren produziert regie regisseur produzent "
+          "ausfuhrender drehbuch musik komponiert schnitt kamera aufsicht ton mischung effekte visuelle beleuchtung "
+          "stimmen figuren geschichte dank besonderer synchronisation synchronregie dialogbuch deutsche fassung "
+          "sprecher aufnahme im",
+    "it": "il lo la gli le di del della un una presenta con regia regista prodotto produttore produttori esecutivo "
+          "sceneggiatura musica musiche originale composta montaggio fotografia scenografia supervisore animazione "
+          "animatori suono missaggio effetti visivi illuminazione voci personaggi storia ringraziamenti speciali "
+          "doppiaggio dialoghi italiani edizione italiana direttore traduzione",
+    "pt": "os as do da dos das de um uma apresenta filme por com realizacao realizado direcao dirigido produzido "
+          "produtor produtores executivo argumento roteiro musica original composta montagem fotografia animacao "
+          "animadores som mistura efeitos visuais iluminacao vozes personagens historia agradecimentos especiais "
+          "dobragem dobrado dublagem versao portuguesa brasileira traducao gravacao",
+    "nl": "de het een en van presenteert met door regie geregisseerd producent geproduceerd uitvoerend scenario muziek "
+          "gecomponeerd montage productieontwerp animatie geluid effecten visuele belichting stemmen personages "
+          "verhaal dank speciale nederlandse vlaamse versie vertaling nasynchronisatie opname",
+    "sv": "en ett och av presenterar med regi regissor producent producerad exekutiv manus musik komponerad klippning "
+          "ljud mixning effekter visuella roster rollfigurer berattelse tack sarskilt svensk oversattning dubbning "
+          "inspelning",
+    "da": "en et og af praesenterer med instruktor instrueret produceret manuskript musik komponeret klipning lyd "
+          "effekter stemmer figurer historie tak saerlig dansk oversaettelse indspilning",
+    "no": "og av med presenterer regi regissor produsent produsert manus musikk komponert klipping animasjon lyd "
+          "effekter stemmer figurer historie takk spesiell norsk versjon oversettelse innspilling",
+    "fi": "ja esittaa ohjaus ohjannut tuottaja tuottanut kasikirjoitus musiikki saveltanyt leikkaus kuvaus animaatio "
+          "aani tehosteet aanet hahmot tarina kiitokset suomenkielinen versio kaannos dubbaus aanitys",
+    "hu": "es bemutatja rendezte rendezo producer forgatokonyv zene zeneszerzo vago operator animacio hang hangmernok "
+          "effektusok hangok szereplok tortenet koszonet kulonleges magyar szinkron szinkronrendezo forditas "
+          "forditotta valtozat hangfelvetel",
+    "pl": "przedstawia rezyseria rezyser producent wyprodukowal scenariusz muzyka montaz zdjecia animacja dzwiek "
+          "efekty glosow glosy postacie historia podziekowania polska wersja jezykowa tlumaczenie udzial wystapili",
+    "cs": "uvadi rezie reziser producent scenar hudba strih kamera animace zvuk efekty hlasy postavy pribeh "
+          "podekovani ceska verze ceske zneni preklad dabing",
+    "tr": "sunar yonetmen yapimci senaryo muzik kurgu animasyon ses efektler seslendirme karakterler hikaye "
+          "tesekkurler turkce versiyon ceviri",
+}
+LANGUAGE_WORDS = {k: frozenset(v.split()) for k, v in LANGUAGE_WORDS.items()}
+# A dub's own credits (its voices' studio, translator), any language's: a version whose own words have one is a dub,
+# whatever language its card is written in (Toy Story's Hindi card is in English: "dub studio", "writer/translator")
+DUB_WORDS = frozenset("""dub dubbing dubbed translator translation translated doublage traduction doblaje traduccion
+    synchronisation synchronregie dialogbuch doppiaggio dobragem dublagem traducao nasynchronisatie vertaling vertaler
+    dubbning oversattning oversaettelse oversettelse dubbaus kaannos szinkron szinkronrendezo forditas forditotta
+    tlumaczenie dabing preklad seslendirme ceviri""".split())
+
+
+# A language's regional name, its own words say (a card's "Vlaamse cast": Flemish), the audio track it goes with
+# its language's: Toy Story's two Dutch tracks, one the Flemish dub's
+REGION_WORDS = {"vlaamse": ("nl", "Flemish"), "vlaams": ("nl", "Flemish"), "quebecoise": ("fr", "Canadian French"),
+                "quebecois": ("fr", "Canadian French"), "brasileira": ("pt", "Brazilian Portuguese"),
+                "brasileiro": ("pt", "Brazilian Portuguese"), "latinoamericano": ("es", "Latin American Spanish"),
+                "castellano": ("es", "Castilian Spanish")}
+
+
+def text_language(words, among=None):
+    """The language words are in (LANGUAGE_WORDS': the most of its words among them, ahead of every other
+    language), and those words: ("fr", ["de", "presente", "un"]), or (None, []). among: the languages it can be
+    (a version's audio tracks': a studio changing a film's pictures for a language dubs it too), else any."""
+    words = set(words)
+    hits = sorted(((sorted(words & w), lang) for lang, w in LANGUAGE_WORDS.items() if among is None or lang in among),
+                  key=lambda x: -len(x[0]))
+    if hits and hits[0][0] and (len(hits) < 2 or len(hits[0][0]) > len(hits[1][0])):
+        return hits[0][1], hits[0][0]
+    return None, []
+
+
+def own_words(mine, others, slips=False):
+    """A version's own words beside the others' at the same place (credits.norm's, two letters or more): none of
+    theirs; slips, nor a misreading of one ("pictvres": pictures) -- for words that name no language, where a
+    misreading would pass for another language's. Not for a language's words: "presente" is a slip from "presents"."""
+    from . import credits
+    return {w for w in mine if len(w) >= 2 and w not in others
+            and not (slips and any(credits.word_like(w, x) for x in others if abs(len(x) - len(w)) <= 2))}
+
+
+def card_spoken(t, code, words, main_code, region=None):
+    """A version's "spoken" (film_languages' shape: {language, code, audio: its place in the title's audio, dub})
+    for the language its own words are in (title_cards'; code None: another language, which isn't known; region:
+    its regional name, REGION_WORDS'): its own audio its only track in it, or its first when that's in it, or the
+    one a track's name says is the region's; a dub when another language than the film's (main_code)."""
+    audio = t.get("audio") or []
+    mine = [k for k, a in enumerate(audio) if code and a.get("lang") == code]
+    named = [k for k in mine if region and region.lower() in (audio[k].get("name") or "").lower()]
+    place = named[0] if len(named) == 1 else 0 if mine and mine[0] == 0 else mine[0] if len(mine) == 1 else None
+    return {"language": region or (di.LANG_NAMES.get(code, code) if code else ""), "code": code, "audio": place,
+            "dub": code is None or code != main_code, "words": list(words), **({"region": region} if region else {})}
+
+
+def menu_languages(drive, rep):
+    """The language each of a Blu-ray's playlists is in, as its menu's code's table of them says (bdmenus.code_table:
+    Finding Nemo's 00802 "Canadian French", Toy Story's six), and the audio stream the menu plays it with, its
+    number in the playlist: {"00802.mpls": ("Canadian French", 4)}. Read off its files in a moment, before anything
+    is played (title_cards'); {} for none, or another kind of disc."""
+    from . import bdmenus
+    if rep.get("format") != "Blu-ray" or not rep.get("path"):
+        return {}
+    languages, audio = {}, {}
+    try:
+        bdmenus.code_table(drive, languages, audio)
+    except Exception as exc:          # (a nicety: never fail a scan over it)
+        di.logger.info(i18n.log("the disc's menu project couldn't be read ({name}: {error})", name=type(exc).__name__, error=exc))
+        return {}
+    return {"%05d.mpls" % num: (lang, audio.get(num)) for num, lang in languages.items()}
+
+
+def unread_spoken(t):
+    """A version's "spoken" while its own pieces aren't read (the credits scan off, title_cards'): another language,
+    not known, where its own pieces play ("own_at") -- set aside, with the question."""
+    return {"language": "", "code": None, "audio": None, "dub": True, "unread": True, "at": t.get("own_at") or 0}
 
 
 def menu_play_alls(titles, found):
@@ -397,6 +595,8 @@ def _names_agree(ours, theirs, film=None):
         return True
     if not a or not b:
         return False
+    if collections.Counter(a.split()) == collections.Counter(b.split()):
+        return True                              # (the same words in another order: "Sing-Along: Oo-De-Lally", Robin Hood's)
     if " %s " % a in " %s " % b or " %s " % b in " %s " % a:
         return True
     if name_fit(ours, theirs, film) or name_fit(theirs, ours, film):
@@ -423,9 +623,9 @@ def discdb_says_more(rep, t, name):
     return theirs
 
 
-def discdb_disagreements(rep):
+def discdb_disagreements(rep, detail=False):
     """The titles TheDiscDB and this disc's menus name differently: [(title id, ours, theirs)], each a type and a
-    name. The menus' word: saved from their files, or Detect titles' found. A disagreement: the film for one and not
+    name ("Extra Hobbies"; detail: each {"type", "title"}). The menus' word: saved from their files, or Detect titles' found. A disagreement: the film for one and not
     the other, or names that don't say the same (_names_agree); a name one side leaves out, or another type for an
     extra, not one. Toy Story's: 287 "Andy's New Toy Storyreel" ("The Chase" Storyreel), 00036 Hungarian (the film,
     to TheDiscDB)."""
@@ -448,10 +648,16 @@ def discdb_disagreements(rep):
         # (the film: its name aside, nothing more said -- a version or a dub its own word, "Hungarian")
         both = main(mine) and main(theirs)
         named = (mine.get("title") or "").strip() and (theirs.get("title") or "").strip()
+        if both and not (mine.get("title") or "").strip():
+            continue                    # (the film, the menus naming it no more than that: TheDiscDB's name its own)
         if main(mine) != main(theirs) or ((both or named) and not _names_agree(mine.get("title"), theirs.get("title"), film)) or \
                 (named and not both and _fits_another(rep, items, t, mine.get("title"), theirs.get("title"), film)):
-            out.append((t["id"], "%s %s" % (mine["type"], mine.get("title") or ""), "%s %s" % (theirs.get("type") or "",
-                                                                                              theirs.get("title") or "")))
+            if detail:
+                out.append((t["id"], {"type": mine["type"], "title": (mine.get("title") or "").strip()},
+                            {"type": theirs.get("type") or "", "title": (theirs.get("title") or "").strip()}))
+            else:
+                out.append((t["id"], "%s %s" % (mine["type"], mine.get("title") or ""), "%s %s" % (
+                    theirs.get("type") or "", theirs.get("title") or "")))
     return out
 
 
@@ -582,6 +788,7 @@ class Scan:
         out ends it (SystemExit, "the disc was removed")."""
         with self.session(args) as args:
             rep = self.identify(drive, args, state)
+            self.title_cards(drive, args, rep)
             # (--menus-again: Detect titles found several films, the menus read again for the name)
             self.menus_again = menus_again or (rep.get("content_hash") if getattr(args, "menus_again", False) else None)
             pmap = self.program_map(drive, rep)
@@ -590,6 +797,9 @@ class Scan:
             self.files_saved(args, rep)
             self.program_seen(rep, pmap)
             self.bd_menus(drive, args, rep)
+            self.seen_before(args, rep)
+            # (a piece only one language's versions play in that language, as they are: its audio, its preview)
+            di.pieces_spoken(rep.get("titles") or [])
             return self.credits(drive, args, rep)
 
     @contextlib.contextmanager
@@ -635,6 +845,238 @@ class Scan:
         self.events("found", what="match", status=rep.get("status"), best_guess=rep.get("best_guess"),
                     content_hash=rep.get("content_hash"), format=rep.get("format"), kind=rep.get("kind"))
         return rep
+
+    def title_cards(self, drive, args, rep):
+        """The film's versions that are it but for short pieces of their own (core.own_pieces: a title card,
+        credits, a dub's card after them -- Finding Nemo's 00802 and 00803 beside 00800, Toy Story's six), each
+        one's language its menu's code's table of playlists names (menu_languages: nothing read, the credits scan
+        on or off -- Finding Nemo's), else read off those pieces (read_cards: the words only it shows there, their language), or
+        another one, not known (words enough but no language's; a dub whose card is in the film's own language).
+        Kept as its "spoken", as the menus' languages are (film_languages): in the rip plan's language the one
+        kept, the rest under Show more; the film the one in its original language (TMDB's) where one is. Only
+        where two languages are read, one of them known (the user's, 2026-12-07: then they're the film's language
+        versions); else as they were. A Blu-ray's; read once a disc (its state's kept). Never a scan's failure."""
+        if rep.get("from_sample") or not rep.get("path") or rep.get("format") not in ("Blu-ray", "DVD"):
+            return
+        by = {t["id"]: t for t in rep.get("titles") or []}
+        groups = {}
+        for t in by.values():
+            if t.get("local_of") in by:
+                groups.setdefault(t["local_of"], [by[t["local_of"]]]).append(t)
+        kept = {t["id"]: t["spoken"] for t in (self.before or {}).get("titles") or [] if "words" in (t.get("spoken") or {})}
+        orig_code = rep.get("original_language")
+        said = menu_languages(drive, rep) if groups else {}
+        for members in groups.values():
+            # (its menu's code names each one's language: that, nothing read -- Finding Nemo's Canadian French)
+            by_menu = all(m["id"] in said and di.language_code(said[m["id"]][0]) for m in members)
+            if by_menu:
+                named = {}
+                for m in members:
+                    lang = said[m["id"]][0]
+                    code = di.language_code(lang)
+                    named[m["id"]] = (code, [], False, None if lang == di.LANG_NAMES.get(code) else lang)
+            elif any(m["id"] in kept for m in members):        # (read before, this disc's: as it was)
+                named = {m["id"]: (kept[m["id"]]["code"], kept[m["id"]]["words"], kept[m["id"]].get("dubbed", False),
+                                   kept[m["id"]].get("region")) for m in members if m["id"] in kept}
+            elif "credits" not in self.steps or (rep.get("format") == "DVD" and not self.credits_vlc()):
+                # (the credits scan off, or a DVD with no VLC to play it: nothing read, each version another
+                # language, where its own pieces play)
+                for m in members[1:]:
+                    m["spoken"] = unread_spoken(m)
+                    m["note"] = "another language at %s? (the film but for pieces of its own; not read)" % \
+                        di.hms(m["spoken"]["at"])
+                di.logger.info(i18n.log("{titles}: the film but for pieces of their own, another language's each; "
+                                        "not read (the credits scan is off, or VLC isn't there for a DVD)",
+                                        titles=", ".join(m["id"] for m in members)))
+                continue
+            else:
+                try:
+                    named = self.read_cards(drive, rep, members)
+                except SystemExit:
+                    raise
+                except Exception as exc:          # (a nicety: never fail a scan over it)
+                    di.logger.info(i18n.log("the versions' own pieces couldn't be read ({name}: {error})",
+                                            name=type(exc).__name__, error=exc))
+                    continue
+                # (a dub's card in the film's own language, or in a language another version is in undubbed: the
+                # dub's language isn't that one, nor known -- Toy Story's Hindi, credited in English)
+                plain = {code for code, _, dub, _ in named.values() if code and not dub}
+                named = {tid: (None if dub and (code == orig_code or code in plain) else code, words, dub, region)
+                         for tid, (code, words, dub, region) in named.items()}
+                # (one version's language unknown, one of their audio languages no version's: its -- Toy Story's
+                # Hindi, its card in English; a studio dubs each version it makes)
+                left = {a.get("lang") for m in members for a in m.get("audio") or [] if a.get("lang")} - \
+                    {code for code, *_ in named.values() if code}
+                unknown = [m for m in members if not (named.get(m["id"]) or (None,))[0]]
+                if len(unknown) == 1 and len(left) == 1 and any(code for code, *_ in named.values()):
+                    m, code = unknown[0], left.pop()
+                    was = named.get(m["id"]) or (None, [], True, None)
+                    named[m["id"]] = (code, list(was[1]) + ["(its only audio language left)"], True, None)
+            ids = ", ".join(m["id"] for m in members)
+            if len({code or "?" for code, *_ in named.values()}) < 2 or not any(code for code, *_ in named.values()):
+                di.logger.info(i18n.log("{titles}: one film, its own title cards and credits each; no two languages "
+                                        "read on them: left as versions", titles=ids))
+                continue
+            # (the film the one in its original language, TMDB's, where one is: Toy Story's English, not the longest)
+            code_of = lambda m: (named.get(m["id"]) or (None,))[0]
+            first = members[0]
+            orig = next((m for m in members if orig_code and code_of(m) == orig_code and not named[m["id"]][2]), None)
+            if orig is not None and orig is not first:
+                first["role"], orig["role"] = Role.VERSION, Role.FEATURE
+                orig["note"] = "the film (in its original language)"
+                members = [orig] + [m for m in members if m is not orig]
+                film_named(rep, {first["id"]}, orig["id"])
+            main_code = code_of(members[0])
+            for m in members:
+                if m["id"] not in named:
+                    continue
+                code, words, dub, region = named[m["id"]]
+                m["spoken"] = dict(card_spoken(m, code, words, main_code, region), dubbed=dub)
+                language = m["spoken"]["language"] or "another language"
+                if by_menu:
+                    stream = said[m["id"]][1]
+                    if stream and 0 < stream <= len(m.get("audio") or []):
+                        m["spoken"]["audio"] = stream - 1        # (the menu's own: Toy Story's Dutch and Flemish)
+                    m["spoken"]["menu"] = True
+                    if m is not members[0]:
+                        m["role"], m["note"] = Role.VERSION, "the film in %s (its menu's code says)" % language
+                    di.logger.info(i18n.log("{title}: the film in {language} (its menu's code says)",
+                                            title=m["id"], language=language))
+                    continue
+                if m is not members[0]:
+                    m["role"] = Role.VERSION
+                    m["note"] = "the film in %s (its own words: %s)" % (language, ", ".join(words))
+                di.logger.info(i18n.log("{title}: the film in {language} (its own words: {words})",
+                                        title=m["id"], language=language, words=", ".join(words)))
+
+    def read_cards(self, drive, rep, members):
+        """Each version's language (title_cards'), run by run where the versions differ (core.own_pieces': the
+        film's places they take), shortest runs first (title cards before credits). A version's language its
+        most particular pieces' (held by the fewest versions): Toy Story's Hungarian its dub's card, not the English
+        opening it shares with the film and the Hindi; the film's own, nothing on its last piece but logos, the
+        English opening. A piece's words those of no piece there the version hasn't (own_words), their language
+        text_language's; a dub's credits (DUB_WORDS) mark it dubbed. Done once each has a language and its own pieces
+        are read. A language only one of its audio tracks' (text_language's among). {title: (code, its own words,
+        dubbed, region)}: code None, words enough on its own pieces but none."""
+        # (the film's places where any differs, in runs: overlapping ones one -- Toy Story's Flemish ends in two
+        # pieces, the English one in one, the Hungarian in the first of those two and its own. In each, each
+        # version's pieces: its own where it has them (core.classify's [film's from, to, place, piece..., where it
+        # plays, how long]), the film's elsewhere; (title, piece, where, how long) each)
+        piece = lambda p: (tuple(p[3:6]), p[6], p[7])
+        film_at = {p[2]: piece(p) for p in members[0].get("own_pieces") or ()}
+        spans = sorted({(p[0], p[1]) for m in members[1:] for p in m.get("own_pieces") or ()})
+        merged = []
+        for a, b in spans:
+            if merged and a < merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        runs = {}
+        for m in members:
+            own = [p for p in m.get("own_pieces") or () if m is not members[0]]
+            runs[m["id"]] = {}
+            for a, b in merged:
+                mine = [p for p in own if a <= p[0] and p[1] <= b]
+                covered = {i for p in mine for i in range(p[0], p[1])}
+                runs[m["id"]][a] = [(members[0],) + film_at[i] for i in range(a, b) if i not in covered and i in film_at] + \
+                    [(m,) + piece(p) for p in mine]
+        main_runs = runs[members[0]["id"]]
+        holders = {}
+        for m in members:
+            for k, pieces in runs[m["id"]].items():
+                for _, seg, _, _ in pieces:
+                    holders.setdefault(seg, set()).add(m["id"])
+        size = lambda pieces: sum(x[3] for x in pieces)
+        order = sorted(main_runs, key=lambda k: min(size(runs[m["id"]][k]) for m in members))
+        alone = {m["id"]: {x[1] for pieces in runs[m["id"]].values() for x in pieces if len(holders[x[1]]) == 1}
+                 for m in members}
+        readings = {m["id"]: [] for m in members}   # ((how many hold it, its language, dubbed, words, its run, region))
+        check, read, sources = self.gone_check(drive), {}, {}
+
+        def best(tid):
+            said = sorted((r for r in readings[tid] if r[1] or r[2]), key=lambda r: (r[0], -len(r[3])))
+            return said[0] if said else None
+
+        def settled(tid):
+            # (a language off a piece of its own: nothing can outweigh it; else every piece of its own read)
+            b = best(tid)
+            return b is not None and (b[0] == 1 and bool(b[1]) or alone[tid] <= set(read))
+        di.logger.info(i18n.log("{titles}: the film but for pieces of their own; their language read off them",
+                                titles=", ".join(m["id"] for m in members)))
+        try:
+            self.read_runs(rep, members, order, runs, holders, readings, read, sources, check, settled)
+        finally:
+            for src in sources.values():
+                src.close()
+            sources.clear()
+        named = {}
+        for m in members:
+            r = best(m["id"]) or next((r for r in readings[m["id"]] if r[0] == 1), None)
+            if r:
+                named[m["id"]] = (r[1], r[3], r[2], r[5])
+        return named
+
+    def read_runs(self, rep, members, order, runs, holders, readings, read, sources, check, settled):
+        """read_cards' reading, run by run (its order), each one's words beside the others' there (readings')."""
+        for k in order:
+            if all(settled(m["id"]) for m in members):
+                break
+            there = {}                          # (each piece in this run: whose title it's read off, where, how long)
+            for m in members:
+                for title, seg, start, secs in runs[m["id"]][k]:
+                    there.setdefault(seg, (title, start, secs))
+            if len(there) < 2:
+                continue
+            # (its short pieces first, its long ones only for a version still unsettled: Toy Story's dubs' cards
+            # are read, not the three credits beside them)
+            short = {seg for seg in there if there[seg][2] <= CARD_SHORT}
+            for tier in (short, set(there) - short):
+                if not tier or (tier is not short and all(settled(m["id"]) for m in members)):
+                    continue
+                for seg in sorted(tier):        # (in the disc's order)
+                    if seg not in read:
+                        read[seg] = self.piece_words(rep, there[seg][0], seg, there[seg][1], there[seg][2], sources, check)
+                for m in members:
+                    readings[m["id"]] = [r for r in readings[m["id"]] if r[4] != k]
+                    mine = {x[1] for x in runs[m["id"]][k] if x[1] in read}
+                    others = set().union(*[read[seg] for seg in there if seg not in mine and seg in read])
+                    among = {a.get("lang") for a in m.get("audio") or [] if a.get("lang")} or None
+                    for n in sorted({len(holders[seg]) for seg in mine}):
+                        words = set().union(*[read[seg] for seg in mine if len(holders[seg]) == n])
+                        code, hits = text_language(own_words(words, others), among)
+                        dub = bool(own_words(words, others) & DUB_WORDS)
+                        own = own_words(words, others, slips=True)
+                        region = next((REGION_WORDS[w][1] for w in sorted(own_words(words, others))
+                                       if w in REGION_WORDS and REGION_WORDS[w][0] == code), None)
+                        if code or dub or (n == 1 and sum(1 for w in own if len(w) >= 3) >= 2):
+                            readings[m["id"]].append((n, code, dub, hits[:8] if code else sorted(own)[:6], k, region))
+
+    def piece_words(self, rep, m, seg, start, secs, sources, check):
+        """The words read off one piece of a title (credits.norm's: where it plays, start, for secs), every CARD_STEP s
+        or so (CARD_FRAMES at most): a Blu-ray's off the disc itself (credits.DiscSource), a DVD's played in VLC
+        (credits.DvdSource: its decryption), each title opened once (sources)."""
+        from . import credits
+        src = sources.get(m["id"])
+        if src is None:
+            if rep.get("format") == "DVD":
+                for other in list(sources):     # (one title played at a time: the drive's one reader, VLC's one player)
+                    sources.pop(other).close()
+                src = credits.DvdSource(rep["path"], m["id"], self.credits_vlc(),
+                                        aspect=(m.get("video_info") or {}).get("aspect"), check=check)
+            else:
+                src = credits.DiscSource(rep["path"], m["id"], disc=self.bd_disc(rep), check=check)
+            sources[m["id"]] = src
+        step = max(CARD_STEP, secs / CARD_FRAMES)
+        words, k = set(), 0
+        while k * step < secs:
+            f = src.frame(start + (k + 0.5) * step, small=True)
+            if f is not None:
+                words.update(w for r in credits.rows_of(f) for w in credits.norm(r))
+            k += 1
+        di.logger.info(i18n.log("{clip} ({seconds:.0f} s, {frames} frames): {count} words read",
+                                clip=seg[0] if isinstance(seg[0], str) else "%s cell %d-%d" % (m["id"], seg[1], seg[2]),
+                                seconds=secs, frames=k, count=len(words)))
+        return words
 
     @staticmethod
     def film_language(args, rep):
@@ -873,6 +1315,10 @@ class Scan:
             if not entries:               # (a template's streams.xml alone, its authors' notes: Enchanted's)
                 entries, texts = bdmenus.streams_film(drive)
                 shorthand = bool(entries)
+            if not entries:               # (its menu laid out in XML, its buttons' art read: The Great Mouse Detective's)
+                from . import menus
+                entries, texts = bdmenus.layout_film(drive, lambda image: "\n".join(
+                    t for t, _x, _x in (menus.rapid_lines(image) or [])), crops)
             if not entries:               # (a table of its playlists by name and role, its buttons' art read: Toy Story 3's)
                 from . import menus
                 entries, texts = bdmenus.table_film(drive, lambda image: "\n".join(
@@ -909,6 +1355,10 @@ class Scan:
                 by[whole]["role"], by[whole]["note"] = Role.PLAY_ALL, "plays %s (its menu's buttons play each)" % ", ".join(parts)
                 for p in parts:
                     del pieces[p]
+        for tid in [tid for tid, lab in labels.items() if not lab.get("exact") and (by.get(tid) or {}).get("role") == Role.DUPLICATE]:
+            # (a copy the scan knows, the same video as another title, its menus' word not certain: a copy still,
+            # under Show more, nothing waiting for you -- Finding Nemo's 277, its Sneak Peeks' 274 before the menu)
+            labels.pop(tid)
         for piece, whole in pieces.items():
             # (a piece of another named title: not ripped twice, nor its label waiting for you)
             labels.pop(piece, None)
@@ -917,11 +1367,28 @@ class Scan:
         for pid in bdmenus.project_play_alls(rep.get("titles") or [], entries):
             if by[pid].get("role") in (Role.EXTRA, Role.JUNK, None):
                 by[pid]["role"], by[pid]["note"] = Role.PLAY_ALL, "the menus' Play All (its menu project says)"
+        for e in entries:
+            # (the menu's own -- a logo, a card, a set-up picture -- the scan took for an extra by its length: Toy
+            # Story's five-minute "maximizerGamma", a test pattern)
+            t = by.get(e["playlist"]) if e.get("machinery") else None
+            was = (rep.get("labels") or {}).get(t["id"]) if t else None
+            if was and was.get("source") == di.LABEL_MENUS and getattr(args, "library", None) is not None \
+                    and rep.get("content_hash"):
+                # (the menus' own earlier word on it, read better now: cleared -- never yours)
+                di.set_label(args.library, rep["content_hash"], t["id"])
+                rep["labels"] = {k: v for k, v in rep["labels"].items() if k != t["id"]}
+                t.pop("scan_role", None)
+                t.pop("scan_note", None)
+                was = None
+            if t and not was and t.get("role") in (Role.EXTRA, Role.JUNK, None):
+                t["role"], t["note"] = Role.MENU, "the menu's own \"%s\", not an extra (its menu's files say)" % e["machinery"]
+        listed_extras(rep.get("titles") or [], entries)
         # (each Play All's name by its page's heading, the one namer's, for its row: "Deleted Scenes", "Story With Intro")
         from . import menus
         name_play_alls(rep.get("titles") or [], menus.play_all_names(
             {e["playlist"]: {"name": e.get("said") or "", "heading": e["under"]}
              for e in entries if e.get("under") and re.search(r"play[ _]?all", e["name"], re.I)}, film))
+        intro_pieces(rep.get("titles") or [], set(labels) | set(rep.get("labels") or {}))
         film_languages(rep, entries)
         # (a name off its menu button, linked to its playlist through the project: known, not a
         # guess; saved as yours are, for TheDiscDB too. What rests on a judgement (an ad by its
@@ -960,6 +1427,64 @@ class Scan:
             di.logger.info(i18n.log("the disc's menu project names {count} of its titles ({entries} entries; {waiting} waiting for you)", count=len(labels), entries=len(entries), waiting=len(waiting)))
         self.recount_films(drive, args, rep)
 
+    @staticmethod
+    def seen_before(args, rep):
+        """A Blu-ray's titles that are, clip for clip, titles you or the menus labelled on another disc of yours
+        (core.seen_elsewhere: the same files, or the same encodes -- Disney's ads and intros, shared by its discs of
+        those years): that label saved for each as the scan's (LABEL_SEEN), where nothing else names it (yours,
+        the menus'); one saved so before brought up to date. In a moment: the clips' info the scan read already."""
+        con, h = getattr(args, "library", None), rep.get("content_hash")
+        if con is None or not h or rep.get("format") != "Blu-ray":
+            return
+        try:
+            found = di.seen_elsewhere(con, h, rep.get("titles"))
+        except Exception as e:                      # (a nicety: never a scan lost over it)
+            di.logger.info(i18n.log("couldn't look for these titles on your other discs ({error})", error=e))
+            return
+        mine = dict(rep.get("labels") or {})
+        saved = []
+        for tid, (lab, other, their_id) in sorted(found.items()):
+            old = mine.get(tid)
+            if old and old.get("source") != di.LABEL_SEEN:
+                continue                            # (yours, or the menus' own word on it)
+            new = {k: lab.get(k) for k in ("type", "title", "season", "episode")}
+            new["source"] = di.LABEL_SEEN
+            if lab.get("description"):
+                new.update(description=lab["description"], text=lab.get("text"))
+            if old and all(old.get(k) == new.get(k) for k in ("type", "title", "season", "episode", "description")):
+                continue
+            di.set_label(con, h, tid, new["type"], lab.get("text") or lab.get("title"), new["season"], new["episode"],
+                         source=di.LABEL_SEEN)
+            mine[tid] = new
+            saved.append(tid)
+            di.logger.info(i18n.log("{title} is {other_title} of another disc of yours ({disc}), clip for clip: labelled "
+                                    "as it is there ({label})", title=tid, other_title=their_id, disc=other[:8],
+                                    label=" ".join(x for x in (new["type"], new["title"]) if x)))
+        if saved:
+            rep["labels"] = mine
+            di.apply_labels(rep.get("titles") or [], mine)
+        # (and what another disc's menu files call their own, file for file -- Toy Story 3's audio set-up, Toy
+        # Story's "maximizerSpeaker": the menu's own here too, where nothing names it and its own menus said nothing)
+        try:
+            own = di.menus_own_elsewhere(con, h, rep.get("titles") or [])
+        except Exception as e:
+            di.logger.info(i18n.log("couldn't look for these titles on your other discs ({error})", error=e))
+            return
+        moved = []
+        for t in rep.get("titles") or []:
+            if t["id"] not in own or t["id"] in mine or t.get("role") not in (Role.EXTRA, Role.JUNK, None):
+                continue
+            other, their_id, note = own[t["id"]]
+            t["role"], t["note"] = Role.MENU, "%s on another disc of yours (%s's %s): %s" % (
+                di.MENU_OWN_NOTE, other[:8], their_id, note)
+            moved.append((t["role"], t["note"], h, t["id"]))
+            di.logger.info(i18n.log("{title} is {other_title} of another disc of yours ({disc}), file for file, which "
+                                    "its menu's files call their own: the menu's own here too", title=t["id"],
+                                    other_title=their_id, disc=other[:8]))
+        if moved:
+            with con:
+                con.executemany("UPDATE titles SET role=?, note=? WHERE hash=? AND title_id=?", moved)
+
     def recount_films(self, drive, args, rep):
         """A title counted as maybe one of the disc's films, named now as something else (by the menus, saved or
         waiting for you): the disc identified again, its films counted without it -- Spider-Man's E! special
@@ -984,7 +1509,7 @@ class Scan:
         finally:
             args.menu_named = None
         kept = {k: rep[k] for k in ("detected", "bd_project", "menu_pictures", "staked_out", "menu_raw", "menu_found", "unreadable",
-                                    "discdb_disagrees")
+                                    "discdb_disagrees", "discdb_differs")
                 if k in rep and k not in again}
         # (each title's language as its menus play it: scan.film_languages', read once)
         spoken = {t["id"]: t["spoken"] for t in rep.get("titles") or [] if t.get("spoken")}
@@ -1005,14 +1530,20 @@ class Scan:
         """Where TheDiscDB names this disc's titles otherwise than its menus (discdb_disagreements): each in the log;
         DISCDB_DISAGREE_MIN or more, kept as rep["discdb_disagrees"] for Edit titles' warning (the user's,
         2026-12-05: worth checking, and maybe corrections for TheDiscDB)."""
-        found = discdb_disagreements(rep)
+        found = discdb_disagreements(rep, detail=True)
+        said = lambda lab: ("%s %s" % (lab["type"], lab["title"])).strip()
         for tid, ours, theirs in found:
             di.logger.info(i18n.log("TheDiscDB names {title} otherwise than the menus: {theirs} (the menus: {ours})",
-                                    title=tid, theirs=theirs.strip(), ours=ours.strip()))
+                                    title=tid, theirs=said(theirs), ours=said(ours)))
         if len(found) >= DISCDB_DISAGREE_MIN:
             rep["discdb_disagrees"] = [tid for tid, _, _ in found]
         else:
             rep.pop("discdb_disagrees", None)
+        # (each one's names, however many: a warning by the title in Edit titles, both names on it)
+        if found:
+            rep["discdb_differs"] = {tid: {"ours": ours, "theirs": theirs} for tid, ours, theirs in found}
+        else:
+            rep.pop("discdb_differs", None)
 
     def program_seen(self, rep, pmap):
         """The program map on the scan (core.apply_program_map): the title each button plays the
@@ -1096,6 +1627,8 @@ class Scan:
                 di.logger.info(i18n.log("menus: {line}", line=line))
         except Exception as exc:        # (a nicety: never fail a scan over it)
             di.logger.info(i18n.log("menus: the disc's menu files couldn't be looked at ({name}: {error})", name=type(exc).__name__, error=exc))
+        if film_only(rep.get("titles")):
+            di.logger.info(i18n.log("menus: nothing besides the film for them to name: no other title is long enough to be an extra"))
 
     @staticmethod
     def menu_files(rep):

@@ -222,6 +222,7 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
             self.open = False
     monkeypatch.setattr(subprocess, "Popen", Player)
     monkeypatch.setattr(bdmenus, "decryption_dirs", lambda: [r"C:\Program Files (x86)\MakeMKV"])
+    monkeypatch.setattr(bdmenus, "playlist_part", lambda source, playlist: None)    # (no disc read: a whole playlist)
     ffplay = str(tmp_path / "ffplay.exe")
     assert bdmenus.watch_playlist("E:\\", "00745.mpls", ffplay, title="Cardshark Serenade")
     cmd = ran[0].cmd
@@ -242,13 +243,25 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
     # a dub its menus offer: in its own audio (Toy Story's Hungarian, 0x1104: app.spoken_pid)
     assert bdmenus.watch_playlist("E:\\", "00036.mpls", ffplay, audio=0x1104)
     assert ran[2].cmd[ran[2].cmd.index("-ast") + 1] == "i:0x1104"
+    # a TrueHD track: its AC3 core (ffplay plays the TrueHD slow, adrift: Finding Nemo's), by its place among the
+    # audio streams ffmpeg lists, each TrueHD followed by its core; no PID asked for: the title's first, a player's pick
+    nemo = [{"lang": "en", "codec": "TrueHD", "pid": 0x1100}, {"lang": "en", "codec": "AC3", "pid": 0x1101},
+            {"lang": "fr", "codec": "AC3", "pid": 0x1103}]
+    assert bdmenus.audio_stream(0x1100, nemo) == "a:1"
+    assert bdmenus.audio_stream(0x1101, nemo) == "i:0x1101"
+    assert bdmenus.audio_stream(0x1102, [{"codec": "AC3", "pid": 0x1101}, {"codec": "TrueHD", "pid": 0x1100},
+                                         {"codec": "TrueHD", "pid": 0x1102}]) == "a:4"
+    assert bdmenus.audio_stream(None, nemo) is None
+    assert bdmenus.audio_stream(0x1100) == "i:0x1100"            # (its tracks unknown: by PID)
+    assert bdmenus.watch_playlist("E:\\", "00822.mpls", ffplay, tracks=nemo)
+    assert ran[3].cmd[ran[3].cmd.index("-ast") + 1] == "a:1"
     # subtitles in your language: only their forced lines (app.forced_pid), as a player with subtitles off
     assert bdmenus.watch_playlist("E:\\", "00036.mpls", ffplay, forced=0x1201)
-    cmd = ran[3].cmd
+    cmd = ran[4].cmd
     assert cmd[cmd.index("-sst") + 1] == "i:0x1201" and cmd[cmd.index("-forced_subs_only") + 1] == "1"
     assert "-sn" not in cmd
     menus.stop_watching()
-    assert not ran[3].open
+    assert not ran[4].open
     assert not bdmenus.watch_playlist("E:\\", "00745.mpls", None)  # (no ffplay: no link)
     (tmp_path / "ffplay.exe").write_bytes(b"")
     assert bdmenus.find_ffplay(str(tmp_path)) == ffplay
@@ -401,6 +414,56 @@ def test_a_clips_units_are_decrypted_in_order_into_the_player_and_the_disc_close
     assert w.failed is None
 
 
+def test_a_playlists_part_of_a_clip_is_read_alone(tmp_path):
+    """A playlist playing a piece deep in a clip (Robin Hood's songs, out of the film's clip): only its units fed, from
+    the one its start's in to the one its end's in, decrypted as they come."""
+    FakeAacs.opened, FakeAacs.closed = [], []
+    units = [unit(0xC0, k) for k in range(8)]
+    root = clip_disc(tmp_path, units)
+    player = FakePlayer()
+    w = bdmenus.ClipWatch(["ffplay"], bdmenus.clip_path(root, "00016"), root, "lib", opener=FakeAacs, popen=player,
+                          part=(3 * bdmenus.UNIT, 5 * bdmenus.UNIT)).start()
+    w._thread.join(timeout=5)
+    assert bytes(player.fed) == FakeAacs.decrypt(None, units[3]) + FakeAacs.decrypt(None, units[4])
+
+
+def test_a_playlist_playing_a_piece_deep_in_a_clip_is_that_part_of_it(tmp_path, monkeypatch):
+    """Which part of a clip a playlist plays, by the clip's entry points: from the one at or before its start, to
+    the first after its end, whole units; a bumper after it no matter; a piece from the clip's start, or two pieces,
+    a playlist as ever."""
+    from disc_detective import core
+    T, U = 45000, bdmenus.UNIT
+    (tmp_path / "BDMV" / "PLAYLIST").mkdir(parents=True)
+    (tmp_path / "BDMV" / "CLIPINF").mkdir(parents=True)
+    for name in ("00800.clpi",):
+        (tmp_path / "BDMV" / "CLIPINF" / name).write_bytes(b"HDMV")
+    items = {307: [("00800", 2950 * T, 3060 * T), ("00004", 0, T // 5)], 304: [("00800", 12 * T, 140 * T)],
+             306: [("00800", 224 * T, 293 * T), ("00800", 2950 * T, 3060 * T)]}
+    for n in items:
+        (tmp_path / "BDMV" / "PLAYLIST" / ("%05d.mpls" % n)).write_bytes(b"MPLS%d" % n)
+    monkeypatch.setattr(core, "parse_mpls", lambda data: {"items": items[int(data[4:])]})
+    monkeypatch.setattr(core, "clpi_entry_points", lambda data: [(11.7 + s, s * 1000 * 192) for s in range(0, 5000, 2)])
+    clip, (start, stop) = bdmenus.playlist_part(str(tmp_path), "00307.mpls")
+    assert clip == "00800.m2ts" and start % U == 0 and stop % U == 0
+    assert start <= (2950 - 11.7) // 2 * 2 * 1000 * 192 and stop >= (3060 - 11.7) * 1000 * 192
+    assert stop - start < 120 * 1000 * 192                  # (its part, not the clip up to it)
+    assert bdmenus.playlist_part(str(tmp_path), "00304.mpls") is None
+    assert bdmenus.playlist_part(str(tmp_path), "00306.mpls") is None
+
+
+def test_watching_a_playlist_of_a_piece_deep_in_a_clip_reads_that_part(monkeypatch):
+    """The preview of such a playlist (Robin Hood's songs): its clip's part, read straight (watch_clip), not ffplay's
+    bluray: input, which reads the clip up to it -- the outcome told as watch_clip's."""
+    got = []
+    monkeypatch.setattr(bdmenus, "playlist_part", lambda source, playlist: ("00800.m2ts", (6144, 12288)))
+    monkeypatch.setattr(bdmenus, "watch_clip", lambda source, clip, ffplay, **kw: got.append(
+        (clip, kw["part"], kw["audio"], kw["forced"])) or "opening")
+    english = [{"pid": 0x1100, "lang": "en", "codec": "DTS-HD MA"}, {"pid": 0x1103, "lang": "es", "codec": "AC3"}]
+    assert bdmenus.watch_playlist("E:\\", "00308.mpls", "ffplay.exe", title="Love", tracks=english) == "opening"
+    # (its audio the title's first, as the film's: not ffplay's own pick, Spanish)
+    assert got == [("00800.m2ts", (6144, 12288), "i:0x1100", None)]
+
+
 def test_a_clip_stops_being_read_when_its_window_closes(tmp_path):
     FakeAacs.closed = []
     root = clip_disc(tmp_path, [unit(0xC0, k) for k in range(20)])
@@ -511,7 +574,7 @@ def test_a_menu_templates_files_name_each_title_by_its_button(tmp_path):
         ("FPL_MainFeature", "00001.mpls", None),
         ("SF_Play_All_behind_0", "00345.mpls", "Behind the Scenes of Spider-Man"),
         ("SF_behind_1", "00306.mpls", "Behind the Scenes of Spider-Man"),
-        ("SF_SF_3", "00317.mpls", ""), ("SF_tv_1", "00331.mpls", "TV Spots"), ("SF_t00", "00009.mpls", "")]
+        ("SF_SF_3", "00317.mpls", None), ("SF_tv_1", "00331.mpls", "TV Spots"), ("SF_t00", "00009.mpls", None)]
     assert texts["00306.mpls"] == "Costume Design" and texts["00317.mpls"] == "Gags & Outtakes"
     titles = [{"id": i, "duration": d, "role": r} for i, d, r in (
         ("00001.mpls", 7272, "feature"), ("00345.mpls", 1940, "extra"), ("00306.mpls", 508, "extra"),
@@ -576,7 +639,7 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     monkeypatch.setattr(bdmenus, "_sheet_reader", lambda folder, read: (lambda name: said.get(name, ""), lambda name: None))
     entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
     assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
-    assert [e.get("under") for e in entries] == [None, "FOCUS POINTS", "FOCUS POINTS"]
+    assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
 
 
 def test_a_discs_menu_files_are_logged_with_the_playlists_they_name(tmp_path):
@@ -690,6 +753,67 @@ def test_a_table_of_the_discs_playlists_names_its_film_extras_ads_and_play_all(t
     assert bdmenus.table_film(str(tmp_path / "none")) == ([], {})
 
 
+def test_a_table_discs_buttons_are_linked_to_its_rows_by_its_code_not_their_runtimes(tmp_path, monkeypatch):
+    """Toy Story 3's Bonus page, as its code has it: its page class made with the page's name ("BonusMenu"), its
+    button switch handing a list an item ("case 1: 0, jh.p"), the relay calling the list's switch on its parent
+    ("fi.b"), the list naming rows ("case 1: 'BuzzMission'"), or a name less its language number in a method it
+    calls (case 0, gr.b: "DayNight" -- DayNight0 in English). Each button its row, whatever runtime it shows: here
+    Day & Night's and Toys!' swapped, the link the code's; the runtimes alone would have swapped their names."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, secs in ((800, 6153), (259, 362), (251, 266), (257, 400), (290, 362)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, secs * T)], 1))
+    folder = tmp_path / "BDMV" / "JAR" / "00001"
+    (folder / "0").mkdir(parents=True)
+    (folder / "Disc.prp").write_text("Menu.default = 0\n")
+    (folder / "Playlist.prp").write_text(
+        "Playlist.1 = FEATURE_ENG 800 feature true 0 0 0\nPlaylist.3 = DayNight0 259 vam true 0 3 1\n"
+        "Playlist.4 = BuzzMission 251 vam true 0 1 2\nPlaylist.5 = Toys 257 vam true 0 1 2\n"
+        "Playlist.8 = DayNight3 290 vam true 3 3 1\n")
+    pics = ["bf_scroll01_title_pos", "bf_scroll02_title_pos", "bf_scroll03_title_pos", "bf_scroll08_title_pos"]
+    (folder / "0" / "Menus.prp").write_text("BonusMenu.0 = header 0 bonus_features_text\n" + "".join(
+        "BonusMenu.%d = button %d %s\n" % (k + 2, k + 2, p) for k, p in enumerate(pics)))
+    (folder / "0" / "Regions.prp").write_text("image1=Sheet1.png\n" + "".join(
+        "region%d=%s,1,%d,0,10,10\n" % (k + 1, p, 10 * k) for k, p in enumerate(pics)))
+    sheet = Image.new("RGBA", (40, 10))
+    for i in range(4):
+        sheet.paste((i * 60, 0, 0, 255), (i * 10, 0, i * 10 + 10, 10))
+    sheet.save(folder / "0" / "Sheet1.png")
+    words = {0: "Play All Bonus 18:10", 60: "Day & Night 6:40", 120: "Buzz Logs 4:26", 180: "Toys! 6:02"}
+    read = lambda im: words[im.getpixel((0, 0))[0]]
+    with zipfile.ZipFile(tmp_path / "BDMV" / "JAR" / "00000.jar", "w") as z:
+        z.writestr("gu.class", _class({"b": [("switch", 3), ("case", 0), ("call", "gr.b"), ("case", 1),
+                                             ("str", "BuzzMission"), ("case", 2), ("str", "Toys")]}, "gu", "fi"))
+        z.writestr("gr.class", _class({"b": [("str", "DayNight"), ("call", "ga.a")],
+                                       "a": [("new", "hw"), ("str", "BonusMenu"), ("call", "hw.<init>")]}, "gr"))
+        z.writestr("jh.class", _class({"p": [("call", "fi.b")]}, "jh"))
+        z.writestr("hw.class", _class({"a": [("switch", 4), ("case", 0), ("call", "gr.c"), ("case", 1), ("int", 0),
+                                             ("call", "jh.p"), ("case", 2), ("int", 1), ("call", "jh.p"), ("case", 3),
+                                             ("int", 2), ("call", "jh.p")]}, "hw"))
+    monkeypatch.setattr(bdmenus, "menu_languages", lambda root: ["English", "Italian", "Hindi", "Dutch"])
+    entries, texts = bdmenus.table_film(str(tmp_path), read)
+    assert texts == {"00259.mpls": "Day & Night", "00251.mpls": "Buzz Logs", "00257.mpls": "Toys!", "00290.mpls": "Day & Night"}
+    # (DayNight0 built from the language's number: DayNight3, 290, its copy in Dutch)
+    copy = next(e for e in entries if e["playlist"] == "00290.mpls")
+    assert (copy["copy_of"], copy["language"]) == ("00259.mpls", "Dutch")
+    # (a button showing another runtime than its linked playlist's: its name kept, the slip said in its note)
+    titles = [{"id": "%05d.mpls" % n, "duration": d} for n, d in ((800, 6153), (259, 362), (251, 266), (257, 400), (290, 362))]
+    labels = bdmenus.project_labels(titles, entries, "Toy Story 3", None, texts)
+    assert labels["00259.mpls"]["title"] == "Day & Night" and "its button shows 6:40, it runs 6:02: worth a look" in labels["00259.mpls"]["note"]
+    assert labels["00257.mpls"]["title"] == "Toys!" and "worth a look" in labels["00257.mpls"]["note"]
+    assert "worth a look" not in labels["00251.mpls"]["note"]
+    rows = ["FEATURE_ENG", "DayNight0", "BuzzMission", "Toys", "DayNight3"]
+    menus_prp = (folder / "0" / "Menus.prp").read_text()
+    assert bdmenus._table_links(str(tmp_path), menus_prp, rows, 3)["bf_scroll02_title_pos"] == "DayNight3"
+    (tmp_path / "BDMV" / "JAR" / "00000.jar").unlink()         # (no code: the runtimes alone, swapped as shown)
+    assert bdmenus.table_film(str(tmp_path), read)[1] == {"00259.mpls": "Toys!", "00251.mpls": "Buzz Logs",
+                                                          "00257.mpls": "Day & Night"}
+
+
 def _class_file(rows):
     """A class file whose one method pushes each row's index and playlist (sipush) and loads its role (ldc), as
     Disney's framework sets up its table of playlists: "0 23 'topMenu'"."""
@@ -732,16 +856,138 @@ def test_a_table_of_playlists_compiled_into_the_menus_code_gives_their_kinds_and
     assert bdmenus.code_table(str(tmp_path))[:3] == [(23, "topMenu"), (11, "studioLogo"), (200, "feature")]
     entries, texts = bdmenus.code_table_film(str(tmp_path))
     assert [e["name"] for e in entries] == ["FPL_MainFeature", "SF_Play_All_00378", "SF_Extra_00375", "SF_Extra_00376",
-                                            "SF_Extra_00390", "SF_Sneak_Peeks_00275"] and texts == {}
-    titles = [{"id": "%05d.mpls" % n, "duration": d} for n, d in ((200, 5545), (378, 135), (375, 47), (376, 88), (390, 120), (275, 379))]
+                                            "SF_Extra_00390", "SF_Sneak_Peeks_00275", "TMPL_00023", "TMPL_00011"] and texts == {}
+    # (the menu's own -- its menu, its logo -- by the table's word: never an extra, nor labelled)
+    assert [e.get("machinery") for e in entries[-2:]] == ["topMenu", "studioLogo"]
+    titles = [{"id": "%05d.mpls" % n, "duration": d} for n, d in ((200, 5545), (378, 135), (375, 47), (376, 88), (390, 120), (275, 379),
+                                                                  (23, 600), (11, 20))]
     labels = bdmenus.project_labels(titles, entries, "Toy Story 2", None, texts)
     assert labels["00200.mpls"]["type"] == Type.MAIN_MOVIE and "00378.mpls" not in labels
+    assert "00023.mpls" not in labels and "00011.mpls" not in labels
     assert labels["00390.mpls"] == {"type": Type.EXTRA, "title": None, "note": "its menu's code lists it among the extras"}
     assert labels["00275.mpls"]["type"] == Type.PROMO
     assert bdmenus.project_play_alls(titles, entries) == ["00378.mpls"]
     assert bdmenus.files_lines(str(tmp_path)) == [
         "no plain text menu files (1 .jar under BDMV/JAR): its menu's content likely inside its code; "
         "6 titles read from it (its code's table of its playlists)"]
+
+
+def test_a_menus_extras_in_another_language_are_copies_of_their_own(tmp_path, monkeypatch):
+    """Aladdin's Song Selection: 720 to 727 French and Spanish, 710 to 717 English -- the same clip lengths one for
+    one, each its own clips, no audio language in common: copies, in the French and Spanish its audio has, of the
+    one in the film's language; a Play All's copy a Play All. Not one with words of its own (731, "Sing-Along with
+    the Movie", as long as 730, "Original Theatrical Version"), nor one sharing a language."""
+    from disc_detective import core
+    plays = {710: ([84, 1, 126, 1], ["en"]), 711: ([84, 1], ["en"]), 712: ([126, 1], ["en"]),
+             720: ([84, 1, 126, 1], ["fr", "es"]), 721: ([84, 1], ["fr", "es"]), 722: ([126, 1], ["fr", "es"]),
+             730: ([33, 5408], ["en"]), 731: ([33, 5408], ["fr", "es"]), 740: ([50], ["en"]), 741: ([50], ["en", "fr"])}
+    (tmp_path / "PLAYLIST").mkdir()
+    for n in plays:
+        (tmp_path / "PLAYLIST" / ("%05d.mpls" % n)).write_bytes(b"%d" % n)
+
+    def parse(data):
+        secs, langs = plays[int(data)]
+        return {"items": [("%05d" % k, 0, s * 45000) for k, s in enumerate(secs)],
+                "video": {"audio": [{"lang": c} for c in langs]}}
+    monkeypatch.setattr(core, "parse_mpls", parse)
+    words = {730: "Original Theatrical Version", 731: "Sing-Along with the Movie"}
+    titles = [{"num": n, "kind": "extra", "words": words.get(n)} for n in plays]
+    got = {t["num"]: t.get("copies") for t in bdmenus.language_copies(titles, str(tmp_path / "PLAYLIST"), "English")}
+    fr_es = lambda n: [{"num": n, "language": "French, Spanish"}]
+    assert got == {710: fr_es(720), 711: fr_es(721), 712: fr_es(722), 730: None, 731: None, 740: None, 741: None}
+    model = {"film": {"num": 800}, "titles": [{"num": 710, "kind": "extra", "whole": True, "copies": fr_es(720)},
+                                              {"num": 711, "kind": "extra", "copies": fr_es(721)}]}
+    entries, _texts = bdmenus.model_entries(model, lambda num: [])
+    assert [(e["name"], e.get("copy_of")) for e in entries[1:]] == [
+        ("SF_Play_All_00710", None), ("SF_Play_All_00720", "00710.mpls"), ("SF_Extra_00711", None),
+        ("SF_Extra_00721", "00711.mpls")]
+
+
+def test_a_switch_case_playing_one_playlist_by_language_is_one_button(tmp_path):
+    """Aladdin's PLAY page: case 0 the film (its own routine, none of the list), case 1 Sing-Along, "730 if English,
+    else 731" -- one button, 730 its playlist, 731 its copy; its Song Selection's cases each a song's English and
+    French-Spanish playlists. Several playlists of different lengths in a case: not a language's pick, nothing."""
+    length = {730: 5441, 731: 5441, 710: 801, 720: 801, 711: 85, 721: 85, 600: 90, 601: 300}.get
+    play = [("switch", 2), ("case", 0), ("call", "hc.bi"), ("case", 1), ("get", "bv.a"), ("call", "bv.equals"),
+            ("int", 730), ("call", "hc.q"), ("int", 731), ("call", "hc.q")]
+    songs = [("switch", 2), ("case", 0), ("int", 710), ("int", 720), ("case", 1), ("int", 711), ("int", 721)]
+    odd = [("switch", 2), ("case", 0), ("call", "x.y"), ("case", 1), ("int", 600), ("int", 601)]
+    methods = [("fn.class", "a", play), ("an.class", "a", songs), ("zz.class", "a", odd)]
+    got = bdmenus._code_switches(methods, {730, 731, 710, 720, 711, 721, 600, 601}, length)
+    assert got == [("fn", {1: 730}, {730: [731]}), ("an", {0: 710, 1: 711}, {710: [720], 711: [721]})]
+    assert bdmenus._code_switches(methods, {730, 731}) == []          # (no lengths to tell a language's pick by)
+
+
+def test_two_buttons_paired_by_runtimes_alike_are_left_unnamed(tmp_path):
+    """A page's buttons paired with its list's playlists by runtimes alone: two playlists as long as each other
+    (Aladdin's 730 and 731, both 1:30:41), which button is which isn't known -- neither named; told apart, both."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    for name, secs in (("tie", (90, 90)), ("apart", (90, 150))):
+        root = tmp_path / name
+        pl = root / "BDMV" / "PLAYLIST"
+        pl.mkdir(parents=True)
+        for n, s in ((200, 5545), (600, secs[0]), (601, secs[1])):
+            (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, s * 45000)], 1))
+        said = {"b_one_n": "Alpha (1:30)", "b_two_n": "Beta (%d:%02d)" % divmod(secs[1], 60)}
+        names = list(said)
+        sheet = Image.new("RGBA", (200, 40), (0, 0, 0, 0))
+        layout = []
+        for k, nm in enumerate(names):
+            sheet.paste((40 + 60 * k, 40 + 60 * k, 40 + 60 * k, 255), (0, 20 * k, 200, 20 * k + 20))
+            layout += [("str", nm), ("int", 0), ("int", 20 * k), ("int", 200), ("int", 20), ("put", "hk.f%d" % k)]
+        jar = root / "BDMV" / "JAR"
+        (jar / "00001").mkdir(parents=True)
+        sheet.save(jar / "00001" / "GBR_ENComposite1.png")
+        page = [("int", 2), ("int", 0), ("int", 0), ("get", "hk.f0"), ("int", 800), ("int", 300), ("int", 1),
+                ("int", 1), ("int", 0), ("get", "hk.f1"), ("int", 800), ("int", 350), ("int", 1)]
+        with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+            z.writestr("fc.class", _class_file([(200, "feature"), (600, "vam"), (601, "vam")]))
+            z.writestr("hk.class", _class({"c": [("str", "GBR_ENComposite1.png")], "d": layout}))
+            z.writestr("a.class", _class({"<init>": page}))
+            z.writestr("ic.class", _class({"a": [("int", 600), ("int", 601)]}))
+        shade = {40 + 60 * k: said[nm] for k, nm in enumerate(names)}
+        read = lambda image: shade.get(image.convert("L").getpixel((1, 1)), "")
+        _entries, texts = bdmenus.code_table_film(str(root), read)
+        assert texts == ({} if name == "tie" else {"00600.mpls": "Alpha", "00601.mpls": "Beta"}), name
+
+
+def test_a_playlist_of_songs_with_a_blank_between_isnt_a_menu_loop(tmp_path):
+    """Aladdin's Song Selection (00710): seven songs, a 1-second blank after each -- the blank its most repeated clip,
+    but a few seconds of thirteen minutes: not a menu loop. One clip repeated, most of its running time: one."""
+    from tests.fixtures import _bluray, T45
+    from disc_detective import core
+    songs = [("%05d" % (917 + k), 0, s * T45) for k, s in enumerate((84, 126, 39, 147, 164, 162, 70))]
+    blank = ("00933", 0, T45)
+    _bluray(str(tmp_path), {"00710.mpls": ([x for song in songs for x in (song, blank)], 1),
+                            "00020.mpls": ([("00050", 0, 60 * T45)] * 6 + [("00051", 0, 5 * T45)], 1)},
+            dict({c: t / T45 for c, _, t in songs}, **{"00933": 1, "00050": 60, "00051": 5}))
+    loops = {t["id"]: t["loop"] for t in core.parse_bluray(str(tmp_path / "BDMV"))["titles"]}
+    assert loops == {"00710.mpls": None, "00020.mpls": "clip 00050 repeated 6 times"}
+
+
+def test_songs_cut_from_the_films_clip_are_neither_a_loop_nor_each_others_play_all(tmp_path):
+    """Robin Hood's Song Selection: each song its own part of the film's clip (00800), a 0.2-second bumper after it
+    (00004); their Play All (306) the four parts, a short blank of the film's clip between -- the film's clip eight
+    times, but different parts: no menu loop. Each song no Play All of the others (the same two clips, not the same
+    parts); 306, all four whole in it, theirs."""
+    from tests.fixtures import _bluray, T45
+    from disc_detective import core
+    parts = [(224, 293), (2950, 3060), (3081, 3249), (3360, 3472)]
+    film = lambda a, b: ("00800", a * T45, b * T45)
+    gap = ("00800", int(11.7 * T45), int(12.6 * T45))
+    bumper = ("00004", int(11.7 * T45), int(11.9 * T45))
+    lists = {"00306.mpls": ([x for a, b in parts for x in (film(a, b), gap)], 1)}
+    lists.update({"%05d.mpls" % (307 + k): ([film(a, b), bumper], 1) for k, (a, b) in enumerate(parts)})
+    _bluray(str(tmp_path), lists, {"00800": 5000, "00004": 12})
+    loops = {t["id"]: t["loop"] for t in core.parse_bluray(str(tmp_path / "BDMV"))["titles"]}
+    assert not any(loops.values())
+    pieces = bdmenus.playlist_pieces(str(tmp_path))
+    clips = lambda num: [c for c, *_ in pieces(num)]
+    model = {"film": {"num": 800}, "titles": [{"num": n, "kind": "extra"} for n in range(306, 311)]}
+    entries, _texts = bdmenus.model_entries(model, clips, pieces=pieces)
+    assert [e["name"] for e in entries[1:]] == ["SF_Play_All_00306"] + ["SF_Extra_%05d" % n for n in range(307, 311)]
 
 
 def _class(methods, this="", parent=""):
@@ -885,6 +1131,205 @@ def test_a_compiled_tables_extras_are_named_by_their_pages_buttons_lined_up_by_r
     assert texts == {} and sum(1 for e in entries if e.get("unnamed")) == 9
 
 
+def test_a_pages_buttons_by_their_states_pictures_are_named_by_the_switch_that_plays_them(tmp_path):
+    """Finding Nemo's Bonus Features: its page sets each button up as its pictures by state ("3 0 hf.o 1 hf.p 2
+    hf.n": en_bf_knick_nor, _sel, _act), then how many ("9"); the switch its code makes with that page plays a
+    playlist per button ("case 0: 254", "case 1: 256", case 2 its Cine-Explore, none) -- each button its own
+    playlist's name, no order list or runtimes needed. The pages and their switches made one after another, nothing
+    kept between ("base.a(); base.e(); base.b(); base.c()"): each switch the page got just before it. Its main
+    menu's Sneak Peeks button plays a list per language one after another ("case 2: ga.ar()", ga.ar calling the
+    disc's class's e, a list for Canadian French, one for Latin Spanish, one for the rest): each an ad under it;
+    the same trailer in each language (a clip of its own, as long) that ad in that language, aside as the film's
+    dubs are; one every list has one copy for all; a playlist playing an ad's clips that ad too (274, before the
+    menu: 277's); a bumper no button plays left alone."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, secs in ((800, 6054), (254, 218), (256, 300), (255, 1057), (277, 85), (278, 85.1), (279, 85), (267, 85),
+                    (272, 20), (250, 7)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, int(secs * T))], 1))
+    (pl / "00274.mpls").write_bytes(_mpls([("00277", 0, 85 * T)], 1))
+    (pl / "00275.mpls").write_bytes(_mpls([("00278", 0, int(85.1 * T))], 1))
+    said = {"en_mm_play_nor": "Play", "en_mm_bf_nor": "Bonus Features", "en_mm_sp_nor": "Sneak Peeks",
+            "en_bf_knick_nor": "Knick Knack",
+            "en_bf_aquarium_nor": "Aquarium", "en_bf_cine_nor": "Cine-Explore", "en_bf_nemo_nor": "Roundtable"}
+    names = list(said)
+    sheet = Image.new("RGBA", (200, 20 * len(names)), (0, 0, 0, 0))
+    layout = []
+    for k, name in enumerate(names):
+        sheet.paste((20 + 15 * k, 20 + 15 * k, 20 + 15 * k, 255), (0, 20 * k, 200, 20 * k + 20))
+        layout += [("str", name), ("int", 0), ("int", 20 * k), ("int", 200), ("int", 20), ("put", "hf.f%d" % k)]
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "00001").mkdir(parents=True)
+    sheet.save(jar / "00001" / "EnglishComposite1.png")
+
+    def page(rows):
+        ops = []
+        for name in rows:
+            f = "hf.f%d" % names.index(name)
+            ops += [("int", 3), ("int", 0), ("get", f), ("int", 1), ("get", f + "s"), ("int", 2), ("get", f + "a")]
+        ops += [("int", len(rows))] + [op for k in range(len(rows)) for op in (("int", k), ("int", 2), ("int", 0),
+                                                                              ("int", 1400), ("int", 1), ("int", 250 + 90 * k))]
+        return _class({"<init>": ops})
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("fc.class", _class_file([(800, "feature"), (254, "vam"), (256, "vam"), (255, "vam"), (277, "vam"),
+                                            (278, "vam"), (279, "vam"), (267, "vam"), (272, "vam"), (274, "ptbs"),
+                                            (275, "ptbs"), (250, "ptbs")]))
+        z.writestr("be.class", _class({"<clinit>": [op for k, name in enumerate(LANGUAGES[:-1] + ["Canadian French",
+                                                                                               "Latin Spanish"])
+                                                    for op in (("str", name), ("put", "be.f%d" % k))]}, "be"))
+        lists = [("get", "be.f23"), ("call", "be.equals"), ("int", 2), ("int", 0), ("int", 278), ("int", 1), ("int", 267),
+                 ("get", "be.f24"), ("call", "be.equals"), ("int", 2), ("int", 0), ("int", 279), ("int", 1), ("int", 267),
+                 ("int", 3), ("int", 0), ("int", 277), ("int", 1), ("int", 267), ("int", 2), ("int", 272)]
+        z.writestr("xl.class", _class({"e": lists}, "xl", "ga"))
+        z.writestr("ga.class", _class({"ar": [("call", "ga.V"), ("call", "ga.e"), ("call", "ga.c")]}, "ga"))
+        z.writestr("db.class", _class({"a": [("switch", 3), ("case", 0), ("call", "ga.aL"), ("case", 1), ("call", "dq.f"),
+                                             ("case", 2), ("call", "ga.ar")]}, "db"))
+        z.writestr("hf.class", _class({"c": [("str", "EnglishComposite1.png")], "d": layout}))
+        z.writestr("an.class", page(names[:3]))
+        z.writestr("jg.class", page(names[3:]))
+        z.writestr("pages.class", _class({"a": [("new", "an"), ("call", "an.<init>")],
+                                          "b": [("new", "jg"), ("call", "jg.<init>")],
+                                          "e": [("new", "db"), ("call", "db.<init>")],
+                                          "c": [("new", "cn"), ("call", "cn.<init>")]}, "pages", "base"))
+        z.writestr("dq.class", _class({"a": [("call", "base.a"), ("int", -1), ("call", "base.e"),
+                                             ("call", "base.b"), ("int", 1), ("call", "base.c")]}, "dq"))
+        z.writestr("cn.class", _class({"a": [("switch", 4), ("case", 0), ("int", 254), ("call", "ga.n"),
+                                             ("case", 1), ("int", 256), ("call", "ga.n"), ("case", 2), ("int", 4),
+                                             ("case", 3), ("int", 255), ("call", "ga.n")]}, "cn"))
+    shade = {20 + 15 * k: said[name] for k, name in enumerate(names)}
+    read = lambda image: shade.get(image.convert("L").getpixel((1, 1)), "")
+    entries, texts = bdmenus.code_table_film(str(tmp_path), read)
+    assert texts == {"00254.mpls": "Knick Knack", "00256.mpls": "Aquarium", "00255.mpls": "Roundtable"}
+    assert not any(e.get("unnamed") for e in entries)
+    ads = {e["playlist"][:5]: e for e in entries if e.get("under") == "Sneak Peeks"}
+    assert sorted(ads) == ["00267", "00272", "00274", "00275", "00277", "00278", "00279"]   # (not the bumper, 250)
+    assert [ads[n].get("language") for n in ("00277", "00278", "00279", "00267", "00272", "00274", "00275")] == [
+        None, "Canadian French", "Latin Spanish", None, None, None, "Canadian French"]
+    # (each copy of the one in the film's language; one before the menu, of the one before the menu)
+    assert [ads[n].get("copy_of") for n in ("00278", "00279", "00275")] == ["00277.mpls", "00277.mpls", "00274.mpls"]
+    from disc_detective.core import Type
+    titles = [{"id": e["playlist"], "duration": 85} for e in entries]
+    labels = bdmenus.project_labels(titles, entries, "Finding Nemo", None, texts)
+    assert labels["00278.mpls"] == {"type": Type.PROMO, "title": "Sneak Peeks",
+                                    "note": "its menu's \"Sneak Peeks\" button plays it, one after another"}
+
+
+def test_a_button_its_switch_gives_another_job_is_no_heading(tmp_path):
+    """Robin Hood's Bonus Features: its switch plays an extra for most buttons ("case 0: 300", "case 2: 302"...);
+    "Disney Song Selection" opens another page, "Sing Along With The Movie" plays the film a way -- buttons of their
+    own, no playlist from the list, but not headings over the buttons after them: each extra its own words alone."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, secs in ((800, 4982), (300, 454), (302, 531), (304, 129), (305, 498)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, int(secs * T))], 1))
+    said = {"bf_01_N": "Love Letters", "bf_03_N": "Disney Song Selection", "bf_04_N": "Art Gallery",
+            "bf_06_N": "Sing Along With The Movie", "bf_07_N": "Oo-De-Lally Sing-Along Song", "bf_08_N": "Bonus Short"}
+    names = list(said)
+    sheet = Image.new("RGBA", (200, 20 * len(names)), (0, 0, 0, 0))
+    layout = []
+    for k, name in enumerate(names):
+        sheet.paste((20 + 15 * k, 20 + 15 * k, 20 + 15 * k, 255), (0, 20 * k, 200, 20 * k + 20))
+        layout += [("str", name), ("int", 0), ("int", 20 * k), ("int", 200), ("int", 20), ("put", "hf.f%d" % k)]
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "00001").mkdir(parents=True)
+    sheet.save(jar / "00001" / "EnglishComposite1.png")
+    ops = []
+    for name in names:
+        f = "hf.f%d" % names.index(name)
+        ops += [("int", 3), ("int", 0), ("get", f), ("int", 1), ("get", f + "s"), ("int", 2), ("get", f + "a")]
+    ops += [("int", len(names))] + [op for k in range(len(names)) for op in (("int", k), ("int", 2), ("int", 0),
+                                                                            ("int", 1400), ("int", 1), ("int", 250 + 90 * k))]
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("fc.class", _class_file([(800, "feature"), (300, "vam"), (302, "vam"), (304, "vam"), (305, "vam")]))
+        z.writestr("hf.class", _class({"c": [("str", "EnglishComposite1.png")], "d": layout}))
+        z.writestr("jg.class", _class({"<init>": ops}))
+        z.writestr("pages.class", _class({"b": [("new", "jg"), ("call", "jg.<init>")],
+                                          "c": [("new", "cn"), ("call", "cn.<init>")]}, "pages", "base"))
+        z.writestr("dq.class", _class({"a": [("call", "base.b"), ("int", 1), ("call", "base.c")]}, "dq"))
+        z.writestr("cn.class", _class({"a": [("switch", 6), ("case", 0), ("int", 300), ("call", "ga.n"),
+                                             ("case", 1), ("call", "jk.bB"), ("call", "ga.a"),
+                                             ("case", 2), ("int", 302), ("call", "ga.n"),
+                                             ("case", 3), ("call", "jk.bx"), ("call", "ga.aB"),
+                                             ("case", 4), ("int", 304), ("call", "ga.n"),
+                                             ("case", 5), ("int", 305), ("call", "ga.n")]}, "cn"))
+    shade = {20 + 15 * k: said[name] for k, name in enumerate(names)}
+    read = lambda image: shade.get(image.convert("L").getpixel((1, 1)), "")
+    _entries, texts = bdmenus.code_table_film(str(tmp_path), read)
+    assert texts == {"00300.mpls": "Love Letters", "00302.mpls": "Art Gallery", "00304.mpls": "Oo-De-Lally Sing-Along Song",
+                     "00305.mpls": "Bonus Short"}
+
+
+def test_a_sneak_peeks_button_playing_one_list_for_every_language_plays_ads(tmp_path):
+    """Robin Hood's main menu: its Sneak Peeks button plays one list, no language's own ("7 0 260 1 261 ... 6 266"),
+    of the table's extras: each an ad under it. A list of other playlists (the film, a card) a button calls isn't one:
+    only the table's extras make a list."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, secs in ((800, 4982), (300, 454), (260, 20), (261, 32), (262, 61), (50, 10)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, int(secs * T))], 1))
+    said = {"mm_play_n": "Play", "mm_bf_n": "Bonus Features", "mm_sp_n": "Sneak Peeks", "bf_love_n": "Love Letters"}
+    names = list(said)
+    sheet = Image.new("RGBA", (200, 20 * len(names)), (0, 0, 0, 0))
+    layout = []
+    for k, name in enumerate(names):
+        sheet.paste((20 + 15 * k, 20 + 15 * k, 20 + 15 * k, 255), (0, 20 * k, 200, 20 * k + 20))
+        layout += [("str", name), ("int", 0), ("int", 20 * k), ("int", 200), ("int", 20), ("put", "hf.f%d" % k)]
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "00001").mkdir(parents=True)
+    sheet.save(jar / "00001" / "EnglishComposite1.png")
+
+    def page(rows):
+        ops = []
+        for name in rows:
+            f = "hf.f%d" % names.index(name)
+            ops += [("int", 3), ("int", 0), ("get", f), ("int", 1), ("get", f + "s"), ("int", 2), ("get", f + "a")]
+        ops += [("int", len(rows))] + [op for k in range(len(rows)) for op in (("int", k), ("int", 2), ("int", 0),
+                                                                              ("int", 1400), ("int", 1), ("int", 250 + 90 * k))]
+        return _class({"<init>": ops})
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("fc.class", _class_file([(800, "feature"), (300, "vam"), (260, "vam"), (261, "vam"), (262, "vam"),
+                                            (50, "staytuned")]))
+        z.writestr("be.class", _class({"<clinit>": [op for k, name in enumerate(LANGUAGES[:-1])
+                                                    for op in (("str", name), ("put", "be.f%d" % k))]}, "be"))
+        z.writestr("xl.class", _class({"b": [("int", 3), ("int", 0), ("int", 260), ("int", 1), ("int", 261), ("int", 2),
+                                             ("int", 262)],
+                                       "c": [("int", 2), ("int", 0), ("int", 800), ("int", 1), ("int", 50)]}, "xl", "ga"))
+        z.writestr("ga.class", _class({"ar": [("call", "ga.b")], "aq": [("call", "ga.c")]}, "ga"))
+        z.writestr("db.class", _class({"a": [("switch", 3), ("case", 0), ("call", "ga.aq"), ("case", 1), ("call", "dq.f"),
+                                             ("case", 2), ("call", "ga.ar")]}, "db"))
+        z.writestr("hf.class", _class({"c": [("str", "EnglishComposite1.png")], "d": layout}))
+        z.writestr("an.class", page(names[:3]))
+        z.writestr("jg.class", page(names[3:]))
+        z.writestr("pages.class", _class({"a": [("new", "an"), ("call", "an.<init>")],
+                                          "b": [("new", "jg"), ("call", "jg.<init>")],
+                                          "e": [("new", "db"), ("call", "db.<init>")],
+                                          "c": [("new", "cn"), ("call", "cn.<init>")]}, "pages", "base"))
+        z.writestr("dq.class", _class({"a": [("call", "base.a"), ("int", -1), ("call", "base.e"),
+                                             ("call", "base.b"), ("int", 1), ("call", "base.c")]}, "dq"))
+        z.writestr("cn.class", _class({"a": [("switch", 1), ("case", 0), ("int", 300), ("call", "ga.n")]}, "cn"))
+    shade = {20 + 15 * k: said[name] for k, name in enumerate(names)}
+    read = lambda image: shade.get(image.convert("L").getpixel((1, 1)), "")
+    entries, texts = bdmenus.code_table_film(str(tmp_path), read)
+    ads = {e["playlist"][:5]: e for e in entries if e.get("under") == "Sneak Peeks"}
+    assert sorted(ads) == ["00260", "00261", "00262"]          # (not the film nor the card the Play button's list has)
+    from disc_detective.core import Type
+    titles = [{"id": e["playlist"], "duration": 30} for e in entries]
+    labels = bdmenus.project_labels(titles, entries, "Robin Hood", None, texts)
+    assert all(labels["%s.mpls" % n]["type"] == Type.PROMO for n in ads)
+
+
 LANGUAGES = ["English", "French", "Spanish", "Dutch", "Norwegian", "Danish", "Swedish", "Finnish", "Icelandic", "German",
              "Italian", "Japanese", "Chinese", "Thai", "Korean", "Indonesian", "Malaysian", "Polish", "Russian", "Arabic",
              "Ukranian", "Czech", "Hungarian", "Parisian French"]
@@ -953,6 +1398,59 @@ def test_the_films_dubs_are_named_by_the_menus_languages(tmp_path):
         ("00150.mpls", None, "English"), ("00801.mpls", "Dutch", "Dutch")]
 
 
+def test_a_tables_roles_by_number_are_named_by_the_codes_own_checks(tmp_path):
+    """A table of playlists whose roles are numbers, not words (Finding Nemo's: "2 800 1 bl.a be.a ...", "23 256
+    3 ..."): each number's word the code's own check says ("3 ... 'There are no Vam Playlists specified'": vam);
+    the film's, which no check names, the one role all of whose playlists are a film's length and none a loop (its
+    top menu, 2: two clips over and over for hours). Each row's language and audio set as a worded table's: 802 the
+    film in Canadian French, its fourth stream."""
+    import zipfile
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    (pl / "00020.mpls").write_bytes(_mpls([("%05d" % (21 + k % 2), 0, 91 * T) for k in range(300)], 1))
+    for n in (800, 802):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("00801", 0, 286 * T), ("%05d" % (n + 72), 0, 5266 * T)], 1))
+    for n in (252, 253):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, 300 * T)], 1))
+    # (its audio set-up: one clip played through in minute-long pieces, a role no check names)
+    (pl / "00307.mpls").write_bytes(_mpls([("00307", k * 60 * T, (k + 1) * 60 * T) for k in range(7)], 1))
+    jar = tmp_path / "BDMV" / "JAR"
+    jar.mkdir()
+    fields = "abcdefghijklmnopqrstuvwx"
+    names = LANGUAGES[:-1] + ["Canadian French"]
+    languages = [op for k, name in enumerate(names) for op in (("str", name), ("put", "be." + fields[k]))]
+    table = [("int", 2)]
+    for i, (lang, coding) in enumerate((("a", "DTS_AUDIO"), ("x", "DOLBY_AC3_AUDIO"))):
+        table += [("int", i), ("int", (1, 4)[i]), ("get", "be." + lang), ("get", "gi.a"), ("int", 0),
+                  ("get", "org.bluray.ti.CodingType." + coding)]
+    table += [("put", "eb.f"), ("int", 5)]
+    for i, (n, role, lang) in enumerate(((20, 2, "a"), (800, 1, "a"), (802, 1, "x"), (252, 3, "a"), (253, 3, "a"),
+                                           (307, 38, "a"))):
+        table += [("int", i), ("int", n), ("int", role), ("get", "bl.a"), ("get", "be." + lang),
+                  ("get", "eb.f"), ("get", "aa.b")]
+    checks = [("get", "java.lang.System.out"), ("str", "There is no Feature Playlist specified"),
+              ("int", 3), ("get", "java.lang.System.out"), ("str", "There are no Vam Playlists specified"),
+              ("int", 9), ("get", "java.lang.System.out"), ("str", "There are no DubCard Playlists specified")]
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        z.writestr("be.class", _class({"<clinit>": languages}, "be"))
+        z.writestr("eb.class", _class({"<clinit>": table}, "eb"))
+        z.writestr("hl.class", _class({"p": checks}, "hl"))
+    said, audio = {}, {}
+    assert bdmenus.code_table(str(tmp_path), said, audio) == [(20, "role2"), (800, "feature"), (802, "feature"),
+                                                               (252, "vam"), (253, "vam"), (307, "role38")]
+    assert (said[800], said[802], audio[802]) == ("English", "Canadian French", 4)
+    entries, _ = bdmenus.code_table_film(str(tmp_path))
+    assert [(e["playlist"], e.get("language")) for e in entries][:2] == [("00800.mpls", None),
+                                                                         ("00802.mpls", "Canadian French")]
+    # (a role it has no word for, its extras' named: the menu's own, not an extra -- Finding Nemo's audio set-up)
+    assert {e["playlist"]: e.get("machinery") for e in entries}["00307.mpls"] == "role38"
+    # (no role all film-long: no film, no table)
+    (pl / "00802.mpls").write_bytes(_mpls([("00874", 0, 60 * T)], 1))
+    assert bdmenus.code_table(str(tmp_path)) == []
+
+
 def test_a_compiled_tables_play_alls_are_named_by_their_pages_headings(tmp_path, monkeypatch):
     """Each Play All of the table in the menu's code named by its page's heading (the user's, 2026-12-05: "Play All"
     says nothing away from its page): Toy Story's Deleted Scenes; its Story page's "Play All With Intro" (an intro
@@ -978,7 +1476,7 @@ def test_a_compiled_tables_play_alls_are_named_by_their_pages_headings(tmp_path,
              381: "Story Reel", 382: "Storyboard", 600: "Trailers", 601: "TV Spots"}
     unders = {378: "Deleted Scenes", 375: "Deleted Scenes", 376: "Deleted Scenes", 390: "Story", 380: "Story",
               381: "Story", 382: "Story", 600: "Publicity", 601: "Publicity"}
-    monkeypatch.setattr(bdmenus, "code_names", lambda root, nums, read, cut: (named, unders))
+    monkeypatch.setattr(bdmenus, "code_names", lambda root, nums, read, cut, played=None: (named, unders))
     entries, texts = bdmenus.code_table_film(str(tmp_path), lambda image: "")
     from disc_detective import menus
     # (the readings: its button's words and its page's heading; the one namer names it, as scan does for its row)
@@ -1006,6 +1504,10 @@ def test_a_page_of_columns_and_its_buttons_panels_are_read_from_the_code():
     assert bdmenus._code_pages([("ct.class", "<init>", seq)], fields) == [
         ("ct", ["BF_01_S", "BF_02_S", "BF_03_S"], {0: "PU_BF_01", 2: "PU_BF_03"})]
     assert bdmenus._runtime_words("A Candidate In Calcutta\nRuntime: 1:10") == ("A Candidate In Calcutta", 70)
+    # (a dash ending a line before a capital: a separator, its space lost -- Finding Nemo's Roundtable; a word broken
+    # over two lines not)
+    assert bdmenus._runtime_words("Finding Nemo-\nA Filmmakers'\nRoundtable")[0] == "Finding Nemo - A Filmmakers' Roundtable"
+    assert bdmenus._runtime_words("Behind-\nthe-Scenes")[0] == "Behind- the-Scenes"
 
 
 def test_a_page_the_code_ties_to_its_list_is_paired_by_place_its_runtimes_the_check():
@@ -1026,3 +1528,142 @@ def test_a_page_the_code_ties_to_its_list_is_paired_by_place_its_runtimes_the_ch
     # (no runtimes anywhere: in order, a Play All first that the list leaves out)
     page = [("Play All", None), ("A", None), ("B", None)]
     assert bdmenus._by_code(page, [1, 2], lengths) == [(1, 0), (2, 1)]
+
+
+def test_a_menu_laid_out_in_xml_names_its_titles_by_its_buttons_pictures(tmp_path, monkeypatch):
+    """The Great Mouse Detective's Blu-ray: its playlists by name in disc_<language>.xml, its pages and buttons in
+    layout_<language>.xml (a button's "play,BF_01,0"), their pictures on a sheet by name. The film what a button
+    resumes; each other title a button plays an extra named by its picture, under the words of the button opening its
+    page; in the other language's menu its own playlist that title in that language. A playlist no button plays, its
+    pop-up's buttons ads, an ad reel; the menu's own the rest, its backdrop too (a pop-up's "Menus" button's)."""
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, clip, secs in ((100, "00003", 4456), (130, "00016", 281), (131, "00019", 120), (809, "00334", 8),
+                          (803, "00306", 8), (50, "00004", 600), (609, "00328", 10), (603, "00302", 10),
+                          (40, "00017", 269), (20, "00000", 24)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([(clip, 0, secs * T)], 1))
+    for n in (30, 31):                     # (the reel of trailers before the menu, the same in both languages)
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("00015", 0, 90 * T), ("00007", 0, 96 * T)], 1))
+    menu = tmp_path / "BDMV" / "JAR" / "00000"
+    menu.mkdir(parents=True)
+    # (each picture its own size: the reader below knows it by that)
+    said = {(252, 37): "Bonus Features", (202, 38): "Sneak Peeks", (258, 75): "So You Think\nYou Can Sleuth?",
+            (365, 124): "The Making Of", (64, 38): "Info", (240, 32): "NEXT PREVIEW", (107, 39): "Menus", (68, 46): "Play"}
+    pics = {"MM_BF_N": (252, 37), "MM_SP_N": (202, 38), "BF_btn_01_N": (258, 75), "BF_btn_02_N": (365, 124),
+            "BF_btn_04_N": (64, 38), "NEXTPREVIEW_NS": (240, 32), "PU_Menus_N": (107, 39), "MM_Play_N": (68, 46)}
+    sheet, index, y = Image.new("RGBA", (400, 600), (0, 0, 0, 0)), [], 0
+    for name, (w, h) in pics.items():
+        index.append("%s.png,0,%d,%d,%d;" % (name, y, w, h))
+        y += h
+    for end, lang_pl in (("eng", {"Trailer": 30, "Warnings": 609, "BF_02": 809}),
+                         ("frp", {"Trailer": 31, "Warnings": 603, "BF_02": 803})):
+        (menu / ("disc_%s.xml" % end)).write_text(
+            '<disc><playlist id="Trailer_%s" playlistID="%d" onPopUpOn="showMenu,Trailer_PopUp_Menu"/>'
+            '<playlist id="TopMenu" playlistID="50" onStart="showMenu,MM" loop="true"/>'
+            '<playlist id="Feature" playlistID="100" resumable="true"/>'
+            '<playlist id="SP_01" playlistID="40"/><playlist id="Warnings" playlistID="%d"/>'
+            '<playlist id="BF_01" playlistID="130"/><playlist id="BF_03" playlistID="131"/>'
+            '<playlist id="BF_04" playlistID="%d"/></disc>' % (end, lang_pl["Trailer"], lang_pl["Warnings"], lang_pl["BF_02"]))
+        (menu / ("layout_%s.xml" % end)).write_text(
+            '<layout im="MosaicA_%s.png" ic="MosaicA_%s.txt"><menu id="MM">'
+            '<button key="MM_Play" enter="hideMenu;resume,Feature,0"/><button key="MM_BF" enter="updateMenuAndHide,BF"/>'
+            '<button key="MM_SP" enter="hideMenu;play,SP_01,0"/></menu>'
+            '<menu id="BF"><button key="BF_btn_01" enter="hideMenu;play,BF_01,0"/>'
+            '<button key="BF_btn_02" enter="hideMenu;play,BF_03,0"/><button key="BF_btn_04" enter="play,BF_04,0"/></menu>'
+            '<menu id="SS"><button key="SS_btn_18" enter="play,Feature,17"/></menu>'
+            '<menu id="PU"><button key="PU_Menus" enter="hideMenu;play,TopMenu,0"/></menu>'
+            '<menu id="Trailer_PopUp_Menu"><button key="NEXTPREVIEW" enter="playNextChapter"/></menu></layout>' % (end, end))
+        sheet.save(menu / ("MosaicA_%s.png" % end))
+        (menu / ("MosaicA_%s.txt" % end)).write_text("".join(index))
+    boot = tmp_path / "BDMV" / "JAR" / "22222"     # (the program before the menu: its logo)
+    boot.mkdir()
+    (boot / "disc.xml").write_text('<disc><playlist id="Logo_eng" playlistID="20"/></disc>')
+    (boot / "layout.xml").write_text('<layout><menu id="OPT"><button key="OPT_btn_01" enter="setLanguage"/></menu></layout>')
+    monkeypatch.setattr(bdmenus, "_layout_language", lambda s, audio: {"eng": ("English", 0), "frp": ("French", 1)}[s["end"]])
+    crops = {}
+    entries, texts = bdmenus.layout_film(str(tmp_path), lambda image: said.get(image.size, ""), crops)
+    got = [(e["name"], e.get("under"), e.get("machinery"), e.get("copy_of"), e.get("spoken")) for e in entries]
+    assert got == [("FPL_MainFeature", None, None, None, "English"),
+                   ("SF_Extra_00040", None, None, None, None),
+                   ("SF_Extra_00130", "Bonus Features", None, None, None),
+                   ("SF_Extra_00131", "Bonus Features", None, None, None),
+                   ("SF_Sneak_Peeks_00030", "NEXT PREVIEW", None, None, None),
+                   ("TMPL_00050", None, "TopMenu", None, None),
+                   ("TMPL_00609", None, "Warnings", None, None),
+                   ("TMPL_00031", None, "Trailer_frp", None, None),
+                   ("TMPL_00603", None, "Warnings", None, None),
+                   ("TMPL_00020", None, "Logo_eng", None, None),
+                   # (an 8-second "Info", its French copy too: a card, the menu's own, however its button reads)
+                   ("TMPL_00809", None, "card", None, None), ("TMPL_00803", None, "card", None, None)]
+    assert entries[0]["audio"] == 1 and entries[4]["played"]
+    assert texts == {"00040.mpls": "Sneak Peeks", "00130.mpls": "So You Think You Can Sleuth?", "00131.mpls": "The Making Of"}
+    assert sorted(crops) == ["00040.mpls", "00130.mpls", "00131.mpls"]
+    assert bdmenus.files_lines(str(tmp_path))[-1].endswith("4 titles read from them (its menu's XML layout)")
+    # what the namer makes of them: the film, its extras by their buttons, Sneak Peeks and the reel ads
+    titles = [{"id": e["playlist"], "duration": 100} for e in entries]
+    labels = bdmenus.project_labels(titles, entries, "The Great Mouse Detective", None, texts)
+    assert labels["00130.mpls"]["title"] == "So You Think You Can Sleuth?" and labels["00130.mpls"]["exact"]
+    assert labels["00040.mpls"]["type"] == "Promo" and labels["00030.mpls"]["type"] == "Promo"
+    assert "00050.mpls" not in labels and "00020.mpls" not in labels
+    # (the menu model alone: nothing but the film, nothing)
+    assert bdmenus.model_entries({"film": {"num": 100}}, lambda n: []) == ([], {})
+
+
+def test_a_layout_menus_film_by_any_resumable_spelling_and_a_play_buttons_title_by_its_page(tmp_path):
+    """Hocus Pocus's Blu-ray, the same XML layout as The Great Mouse Detective's: its film says it's resumable as
+    'resumableDiscTracker="True"', its Play button reaching it only through the warnings (disctracker); an extra on a
+    page of its own whose button says only "Play" named by the page (the button opening it: "Trivia And Treats
+    Edition"), its other page's extra by its own button. Its buttons' words dark red on clear: read set on white."""
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, clip, secs in ((100, "00006", 5768), (130, "00015", 5766), (131, "00016", 278), (409, "00031", 5),
+                          (50, "00004", 600)):
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([(clip, 0, secs * T)], 1))
+    menu = tmp_path / "BDMV" / "JAR" / "00000"
+    menu.mkdir(parents=True)
+    said = {(252, 37): "Bonus Features", (258, 75): "Trivia And Treats Edition", (365, 78): "Original Featurette",
+            (68, 46): "Play"}
+    pics = {"MM_BF_N": (252, 37), "BF_btn_01_N": (258, 75), "BF_btn_02_N": (365, 78), "TR_btn_01_N": (68, 46)}
+    sheet, index, y = Image.new("RGBA", (400, 300), (0, 0, 0, 0)), [], 0
+    for name, (w, h) in pics.items():
+        sheet.paste((90, 10, 10, 255), (4, y + 4, w - 4, y + h - 4))   # (dark red words, clear around them)
+        index.append("%s.png,0,%d,%d,%d;" % (name, y, w, h))
+        y += h
+    sheet.save(menu / "MosaicA_eng.png")
+    (menu / "MosaicA_eng.txt").write_text("".join(index))
+    (menu / "disc_eng.xml").write_text(
+        '<disc><playlist id="TopMenu" playlistID="50" onStart="showMenu,MM" loop="True"/>'
+        '<playlist id="Feature" playlistID="100" resumableDiscTracker="True"/>'
+        '<playlist id="Warnings_prefeature" playlistID="409" onEnd="resume,Feature,0"/>'
+        '<playlist id="BF_01" playlistID="130"/><playlist id="BF_02" playlistID="131"/></disc>')
+    (menu / "layout_eng.xml").write_text(
+        '<layout im="MosaicA_eng.png" ic="MosaicA_eng.txt"><menu id="MM">'
+        '<button key="MM_PLAY" enter="disctracker,06_RESUME,Warnings_prefeature,0"/>'
+        '<button key="MM_BF" enter="updateMenuAndHide,BF"/></menu>'
+        '<menu id="BF"><button key="BF_btn_01" enter="updateMenuAndHide,TR"/>'
+        '<button key="BF_btn_02" enter="hideMenu;play,BF_02,0,self"/></menu>'
+        '<menu id="SS"><button key="01" enter="play,Feature,0"/></menu>'
+        '<menu id="TR"><button key="TR_btn_01" enter="hideMenu;play,BF_01,0,self"/></menu></layout>')
+    backs = []
+
+    def read(image):
+        backs.append(image.getpixel((0, 0)))
+        return said.get(image.size, "")
+    entries, texts = bdmenus.layout_film(str(tmp_path), read)
+    got = [(e["name"], e.get("under")) for e in entries if not e.get("machinery")]
+    assert got == [("FPL_MainFeature", None), ("SF_Extra_00131", "Bonus Features"),
+                   ("SF_Extra_00130", "Trivia And Treats Edition")]
+    assert texts == {"00130.mpls": "Trivia And Treats Edition", "00131.mpls": "Original Featurette"}
+    # (its dark words read set on white, not black)
+    assert backs and all(b == (255, 255, 255) for b in backs)
+    clear = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
+    clear.paste((90, 10, 10, 255), (2, 2, 8, 8))
+    assert bdmenus._layout_backing(clear) == (255, 255, 255, 255)
+    clear.paste((240, 230, 200, 255), (2, 2, 8, 8))
+    assert bdmenus._layout_backing(clear) == (0, 0, 0, 255)

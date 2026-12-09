@@ -545,6 +545,155 @@ def test_firefly_bluray_two_hour_pilot_and_a_lower_resolution_featurette():
     assert ts[-1]["role"] == "extra" and "trailer" in ts[-1]["note"]
 
 
+def test_a_film_built_from_pieces_is_the_feature_not_a_play_all():
+    """Finding Nemo's Blu-ray (seamless branching): 00800 plays its opening, a title card, the 88-minute body, its
+    credits and a closing piece, each a playlist of its own (00820-00826); 00802 the same with another title card
+    and credits. The film, not a Play All of them: its body alone (00822, no opening, no credits) is a piece of it.
+    A Play All is made entirely of other titles, none of them a film (two episodes: still one)."""
+    def P(n, clips):
+        secs = sum(s for _, s in clips)
+        return {"id": "%05d.mpls" % n, "group": "playlists", "duration": secs, "chapters": 33 if len(clips) > 1 else 1,
+                "segments": tuple((c, 0, int(s * 45000)) for c, s in clips), "audio": [{"lang": "en", "kind": ""}],
+                "subs": [], "video": "", "video_info": {"height": 1080, "aspect": "16:9"}}
+    opening, card, body, credits, end = ("00801", 286), ("00872", 52), ("00873", 5266), ("00876", 425), ("00877", 25)
+    ts = [P(800, [opening, card, body, credits, end]), P(802, [opening, ("00878", 52), body, ("00880", 425), end]),
+          P(820, [opening]), P(821, [card]), P(822, [body]), P(825, [credits]), P(826, [end])]
+    kind, _ = classify(ts, "Blu-ray")
+    role = {t["id"]: t["role"] for t in ts}
+    assert kind == "movie" and role["00800.mpls"] == "feature" and role["00802.mpls"] == "version"
+    # (each piece its place in the film, as a named title's parts say: "part 3 of 5")
+    assert {t["id"]: t["note"] for t in ts[2:]}["00822.mpls"] == "part 3 of 5 of 00800.mpls, which plays it whole"
+    # a piece only one language's versions play in that language, as they are; one they share, as it was
+    film = [dict(id="00800.mpls", role="feature", clip_list="00801,00872,00873,00876,00877", audio=[{"pid": 0x1100}],
+                 spoken={"language": "English", "code": "en", "audio": 0, "dub": False}),
+            dict(id="00802.mpls", role="version", clip_list="00801,00878,00873,00880,00877",
+                 audio=[{"pid": 0x1100}, {"pid": 0x1103}],
+                 spoken={"language": "Canadian French", "code": "fr", "audio": 1, "dub": True, "copy_of": "x"}),
+            dict(id="00827.mpls", role="segment", clip_list="00878", audio=[{"pid": 0x1100}, {"pid": 0x1103}]),
+            dict(id="00822.mpls", role="segment", clip_list="00873", audio=[{"pid": 0x1100}])]
+    core.pieces_spoken(film)
+    assert film[2]["spoken"] == {"language": "Canadian French", "code": "fr", "audio": 1, "dub": True}
+    assert "spoken" not in film[3]
+    # (00802 the film but for its own title card and credits, in the same places: its language read later)
+    assert ts[1]["local_of"] == "00800.mpls" and [p[:4] for p in ts[1]["own_pieces"]] == [[1, 2, 1, "00878"], [3, 4, 3, "00880"]]
+    assert [p[:4] for p in ts[0]["own_pieces"]] == [[1, 2, 1, "00872"], [3, 4, 3, "00876"]]
+    assert core.own_pieces(ts[1], ts[0]) == [(1, 2, 1, 2), (3, 4, 3, 4)]
+    long_own = dict(ts[1], segments=ts[1]["segments"][:3] + (("00880", 0, 45000 * 900),) + ts[1]["segments"][4:])
+    assert core.own_pieces(long_own, ts[0]) == []                 # (15 minutes of its own: another cut)
+    # a dub's credits: the film's one piece, its two (the credits, then its card): Toy Story's Hungarian
+    dub = dict(ts[0], segments=ts[0]["segments"][:3] + (("00539", 0, 45000 * 400), ("00554", 0, 45000 * 47)) +
+               ts[0]["segments"][4:])
+    assert core.own_pieces(dub, ts[0]) == [(3, 4, 3, 5)]
+    # a scene only it has (an extended cut's): not a language's
+    extended = dict(ts[0], segments=ts[0]["segments"][:3] + (("00999", 0, 45000 * 120),) + ts[0]["segments"][3:])
+    assert core.own_pieces(extended, ts[0]) == []
+    # a longer scene in the middle in place of the film's: a cut's (The Iron Giant's Signature Edition), not a
+    # language's card, however short
+    longer = dict(ts[0], segments=ts[0]["segments"][:1] + (("00999", 0, 45000 * 90),) + ts[0]["segments"][2:])
+    assert core.own_pieces(longer, ts[0]) == []
+    # at the end, both credits (an anime's English dub: its own after the film's): its end, free in length
+    both = dict(ts[0], segments=ts[0]["segments"] + (("00998", 0, 45000 * 300),))
+    assert core.own_pieces(both, ts[0]) == [(5, 5, 5, 6)]
+    # a decoy's pieces the film's own, in another order: not a language's
+    shuffled = dict(ts[0], segments=(ts[0]["segments"][0], ts[0]["segments"][3], ts[0]["segments"][2],
+                                     ts[0]["segments"][1], ts[0]["segments"][4]))
+    assert core.own_pieces(shuffled, ts[0]) == []
+    # a DVD's: its cells, each as long as its playing time says
+    cells = lambda *c: tuple((1, a, a + 99) for a in c)
+    dvd = {"segments": cells(0, 100, 200, 300), "seg_secs": [286, 52, 5266, 425]}
+    fr = {"segments": cells(0, 900, 200, 300), "seg_secs": [286, 52, 5266, 425]}
+    assert core.own_pieces(fr, dvd) == [(1, 2, 1, 2)]
+    assert core.own_pieces(dict(fr, seg_secs=None), dvd) == []        # (its cells' times unknown: not measured)
+    assert [role[x] for x in ("00820.mpls", "00822.mpls", "00825.mpls")] == ["segment"] * 3
+    assert "00800.mpls" in ts[4]["note"]
+    # two episodes and their recap: a Play All still
+    eps = [P(900, [("00901", 2600), ("00902", 2650)]), P(901, [("00901", 2600)]), P(902, [("00902", 2650)])]
+    classify(eps, "Blu-ray")
+    assert eps[0]["role"] == "play-all"
+    assert core.film_of_pieces({"duration": 6054}, [{"duration": 5266}, {"duration": 286}])
+    assert not core.film_of_pieces({"duration": 5250}, [{"duration": 2600}, {"duration": 2650}])
+
+
+def test_a_film_cut_into_short_pieces_is_the_feature_when_other_versions_branch_from_it():
+    """Beauty and the Beast's 25th anniversary Blu-ray: three versions of the film, each 18-19 pieces of 1-12
+    minutes, each piece a playlist of its own; none film-length. 00800 and 00220 the same pieces in the same order
+    but for some swapped like for like (another take of a scene, its titles); 00801 the special edition, its
+    opening swapped and a song's scene in place of a shorter one. The film, its versions, not Play Alls: their
+    pieces segments. A long Play All of episodes and the same with intros added (none swapped) still Play Alls."""
+    def P(n, clips):
+        return {"id": "%05d.mpls" % n, "group": "playlists", "duration": sum(s for _, s in clips),
+                "chapters": len(clips), "segments": tuple((c, 0, int(s * 45000)) for c, s in clips),
+                "audio": [{"lang": "en", "kind": ""}], "subs": [], "video": "",
+                "video_info": {"height": 1080, "aspect": "16:9"}}
+    body = [("00%03d" % (304 + 3 * k), 600 - 20 * k) for k in range(8)]
+    theatrical = [("00300", 218), ("00302", 285)] + body + [("00328", 57), ("00331", 266)]
+    other = [("00300", 218), ("00303", 285)] + body + [("00330", 57), ("00331", 266)]
+    special = [("00301", 218), ("00302", 285)] + body + [("00329", 401)]
+    pieces = {c: s for c, s in theatrical + other + special}
+    ts = [P(800, theatrical), P(220, other), P(801, special)] +         [P(810 + k, [(c, s)]) for k, (c, s) in enumerate(sorted(pieces.items()))]
+    kind, _ = classify(ts, "Blu-ray")
+    role = {t["id"]: t["role"] for t in ts}
+    assert kind == "movie"
+    assert {role[x] for x in ("00800.mpls", "00220.mpls", "00801.mpls")} <= {"feature", "version"}
+    # (each piece a segment of it; one too short to be anything, under a minute, junk as it was)
+    assert all(role[t["id"]] == ("segment" if t["duration"] >= 60 else "junk") for t in ts[3:])
+    assert core.branched_film(ts[0], ts[:3]) and core.branched_film(ts[2], ts[:3])
+    # (no other version: a Play All of short pieces, however long)
+    assert not core.branched_film(ts[0], ts[:1])
+    # a long Play All of episodes, and another with an intro before each (nothing swapped): still Play Alls
+    eps = [("00901", 2600), ("00902", 2650)]
+    intros = [("00905", 40), ("00901", 2600), ("00906", 40), ("00902", 2650)]
+    tv = [P(900, eps), P(903, intros), P(901, [eps[0]]), P(902, [eps[1]]), P(905, [intros[0]]), P(906, [intros[2]])]
+    assert not core.branched_film(tv[0], tv[:2]) and not core.branched_film(tv[1], tv[:2])
+
+def test_a_play_all_with_bumpers_between_its_pieces_or_a_little_less_of_each():
+    """Toy Story's Blu-ray: 00012, played before its menu, is its three Sneak Peeks with a 7-second bumper before
+    the first two (226 and 228, playlists of their own); 00350 "Trailers" plays its two trailers (298, 342) each
+    from 5.5 s in. Both a Play All of them. Its pieces of no named title (yours or the menus') then pieces of it,
+    a little less as long together too."""
+    T45 = 45000
+
+    def P(n, items):
+        segs = tuple((c, a * T45, b * T45) for c, a, b in items)
+        return {"id": "%05d.mpls" % n, "group": "playlists", "duration": sum(b - a for _, a, b in items),
+                "chapters": 1, "segments": segs, "audio": [{"lang": "en", "kind": ""}], "subs": [], "video": "",
+                "video_info": {"height": 1080, "aspect": "16:9"}, "clip_list": ",".join(c for c, _a, _b in items)}
+    ts = [P(12, [("00412", 0, 7), ("00413", 0, 112), ("00414", 0, 7), ("00415", 0, 98), ("00416", 0, 105)]),
+          P(226, [("00412", 0, 7)]), P(227, [("00413", 0, 112)]), P(228, [("00414", 0, 7)]),
+          P(229, [("00415", 0, 98)]), P(230, [("00416", 0, 105)]),
+          P(350, [("00484", 6, 97), ("00514", 6, 183)]), P(298, [("00484", 0, 97)]), P(342, [("00514", 0, 183)]),
+          P(500, [("00501", 0, 5400)])]
+    classify(ts, "Blu-ray")
+    by = {t["id"]: t for t in ts}
+    assert by["00012.mpls"]["role"] == "play-all" and by["00012.mpls"]["note"] == "plays 00227.mpls, 00229.mpls, 00230.mpls"
+    assert by["00350.mpls"]["role"] == "play-all" and by["00350.mpls"]["parts"] == ["00298.mpls", "00342.mpls"]
+    assert by["00226.mpls"]["role"] == "junk"
+    # (a piece from too far in, a fifth of it gone: another cut, not the piece)
+    cut = [P(350, [("00484", 20, 97), ("00514", 40, 183)]), P(298, [("00484", 0, 97)]), P(342, [("00514", 0, 183)])]
+    classify(cut, "Blu-ray")
+    assert cut[0]["role"] != "play-all"
+    # its pieces named by it: a little less as long together than they are (268 s of 280), still its pieces
+    named = [{"id": "00350.mpls", "clip_list": "00484,00514", "duration": 268},
+             {"id": "00298.mpls", "clip_list": "00484", "duration": 97}, {"id": "00342.mpls", "clip_list": "00514", "duration": 183}]
+    assert core.title_wholes(named, {"00350.mpls"}) == {"00350.mpls": ["00298.mpls", "00342.mpls"]}
+    assert core.title_wholes([dict(named[0], duration=200)] + named[1:], {"00350.mpls"}) == {}
+
+
+def test_the_films_pieces_move_with_the_film_its_menus_name():
+    """Toy Story's: the scan's pick for the film 00035 (Flemish), its pieces "part of the feature (00035.mpls)"; its
+    menus' film 00150 (English). Pieces of 00150 now, their places in it; one only 00035 plays (its own card), 00035's."""
+    titles = [{"id": "00150.mpls", "role": "feature", "clip_list": "00400,00401,00402"},
+              {"id": "00035.mpls", "role": "version", "clip_list": "00400,00505,00402"},
+              {"id": "00100.mpls", "role": "part", "clip_list": "00400", "note": "part of the feature (00035.mpls)"},
+              {"id": "00328.mpls", "role": "part", "clip_list": "00505", "note": "part of the feature (00035.mpls)"},
+              {"id": "00999.mpls", "role": "part", "clip_list": "00999", "note": "part of the feature (00035.mpls)"}]
+    assert core.repoint_film_pieces(titles, "00150.mpls") == 2
+    assert [(t["role"], t["note"]) for t in titles[2:]] == [
+        ("segment", "part 1 of 3 of 00150.mpls, which plays it whole"),
+        ("segment", "part 2 of 3 of 00035.mpls, which plays it whole"),
+        ("part", "part of the feature (00035.mpls)")]
+
+
 def test_authoring_names_are_read_in_playlist_order(tmp_path):
     jar = tmp_path / "BDMV" / "JAR" / "10000"
     jar.mkdir(parents=True)

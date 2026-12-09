@@ -27,9 +27,9 @@ def test_a_kind_is_its_old_string():
 
 def test_the_tables_name_every_kind():
     """Every type has its words and its place in Edit titles' order; every role its words in the report and
-    the title picker; TheDiscDB's types are ours less Promo, our own (its data may have one more, not offered:
+    the title picker; TheDiscDB's types are ours less Promo and Menu, our own (its data may have one more, not offered:
     BehindTheScenes, given words and a folder, a plain string)."""
-    assert set(core.LABEL_TYPES) == set(Type) and set(core.DISCDB_ITEM_TYPES) == set(Type) - {Type.PROMO}
+    assert set(core.LABEL_TYPES) == set(Type) and set(core.DISCDB_ITEM_TYPES) == set(Type) - {Type.PROMO, Type.MENU}
     assert set(app.FOUND_TYPES) == set(Type) and set(Type) <= set(app.TYPE_WORDS)   # (and TheDiscDB's BehindTheScenes)
     assert set(core.ROLE_WORDS) == set(app.TitlePicker.ROLE_TEXT) == set(Role)
 

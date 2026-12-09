@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-07 07:19-0600\n"
+"POT-Creation-Date: 2026-12-09 11:42-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -39,6 +39,18 @@ msgstr[1] ""
 
 #: disc_detective/app.py
 msgid "The disc had read errors affecting this title. The log has the details."
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "{kind} “{title}”"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid ""
+"TheDiscDB names this title {theirs}, but the disc's menus say {ours}. The"
+" menus' name is used: TheDiscDB may need a correction."
 msgstr ""
 
 #: disc_detective/app.py
@@ -101,6 +113,10 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Promo"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Menu"
 msgstr ""
 
 #: disc_detective/app.py
@@ -1411,6 +1427,15 @@ msgid "Show {count} more: titles that go in blank"
 msgstr ""
 
 #: disc_detective/app.py
+#, python-brace-format
+msgid "Another language at {time}?"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Another language"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "The menu button that plays it"
 msgstr ""
 
@@ -1425,6 +1450,11 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Watch it"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid "Copy of {title} in {language}"
 msgstr ""
 
 #: disc_detective/app.py
@@ -1467,6 +1497,11 @@ msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
+msgid "Couldn't play {name}: {why}"
+msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
 msgid "{tid}  {name}"
 msgstr ""
 
@@ -1478,24 +1513,25 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid ""
-"VLC's player wasn't found beside it: reinstall VLC, or set its folder in "
-"Settings"
+"MakeMKV's decryption library wasn't found: reinstall MakeMKV to watch "
+"this title"
 msgstr ""
 
 #: disc_detective/app.py
 #, python-brace-format
-msgid "Couldn't play {name}: {why}"
+msgid "{name} isn't on the disc in the drive"
+msgstr ""
+
+#: disc_detective/app.py
+msgid ""
+"VLC's player wasn't found beside it: reinstall VLC, or set its folder in "
+"Settings"
 msgstr ""
 
 #: disc_detective/app.py
 msgid ""
 "MakeMKV's decryption library wasn't found: reinstall MakeMKV to watch "
 "this episode"
-msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid "{name} isn't on the disc in the drive"
 msgstr ""
 
 #: disc_detective/app.py
@@ -1561,6 +1597,12 @@ msgstr ""
 msgid ""
 "Ads for other releases: coming soon, sneak peeks. Not ripped unless "
 "ticked."
+msgstr ""
+
+#: disc_detective/app.py
+msgid ""
+"The menu's own: audio and video set-up, calibration. Hidden with the "
+"junk, never ripped."
 msgstr ""
 
 #: disc_detective/app.py
@@ -3644,6 +3686,10 @@ msgstr ""
 
 #: disc_detective/core.py
 msgid "junk"
+msgstr ""
+
+#: disc_detective/core.py
+msgid "menu"
 msgstr ""
 
 #: disc_detective/core.py

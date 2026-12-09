@@ -602,6 +602,35 @@ def test_a_longer_title_ending_in_a_menu_is_still_a_title(library, tmp_path, mon
     assert any((b.get("plays") or {}).get("title") == "00089.mpls" for p in got["pages"] for b in p["buttons"])
 
 
+def test_a_loop_a_menu_sits_on_is_the_menu_however_long(library, tmp_path, monkeypatch):
+    """Hoodwinked: the main menu (00005, always on) over 00004, its 39 s clip twenty times (13 min, one chapter):
+    the scan's loop. The pop-ups' Main Menu buttons play 00004: back to the menu, no extra of its own. A loop
+    a button plays with no menu on it (Finding Nemo's Aquarium, 5 hours) stays a title."""
+    from disc_detective.core import Role
+
+    class Main(Menu):
+        composition = {"width": 1920, "height": 1080, "ui_model": "always-on", "stream_model": "multiplexed"}
+
+    class PopUp(Menu):
+        composition = {"width": 1920, "height": 1080, "ui_model": "pop-up", "stream_model": "multiplexed"}
+    play = lambda page, b, pl, title: {"page": page, "button": b, "outcome": {"kind": "play", "playlist": pl, "mark": None, "title": title}}
+    own = {"00005": ["00004"], "00001": ["00001"], "00072": ["00060"]}
+    monkeypatch.setattr(sys.modules[__name__], "stream",
+                        lambda clip, lang="eng": {"clip": clip, "pid": 0x1400, "lang": lang, "playlists": own[clip]})
+    library.shown = [("00005", Main(), [play(2, 25, 1, 1), play(2, 40, 83, 2)], ["first play", "plays 00004"]),
+                     ("00001", PopUp(), [play(2, 25, 4, 0)], ["first play", "plays 00004", "00005 page 2 button 25",
+                                                              "plays 00001"])]
+    titles = [{"id": "00001.mpls", "duration": 4800.0, "chapters": 24, "clip_list": "00001"},
+              {"id": "00004.mpls", "duration": 788.8, "chapters": 1, "clip_list": "00004", "role": Role.LOOP},
+              {"id": "00083.mpls", "duration": 1100.0, "chapters": 1, "clip_list": "00083", "role": Role.LOOP}]
+    logged = []
+    got = bdhdmv.read(DISC, titles, str(tmp_path), log=logged.append, aacs="libaacs.dll", read_words=read_name)
+    plays = {b["plays"]["title"] for p in got["pages"] for b in p["buttons"] if b.get("plays")}
+    assert "00004.mpls" not in plays and "00004.mpls" not in {e["title"] for e in got["found"]["extras"]}
+    assert "00083.mpls" in plays                # (the button's own loop, no menu on it: a title)
+    assert any("00004 (menu 00005)" in m for m in logged)
+
+
 def test_a_jump_into_the_playing_play_all_at_an_episodes_clip_plays_that_episode(monkeypatch):
     """Chuck Season 2's pop-up episode buttons: each jumps to a mark in the Play All playing under it (00001), at its
     episode clip's first chapter; the scan lists each clip as a title of its own ("00016.m2ts"). A jump into a clip
