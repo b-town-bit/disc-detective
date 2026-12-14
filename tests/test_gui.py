@@ -153,6 +153,38 @@ def test_scan_shows_the_answer_and_plan(gui, tmp_path, imdb_dir, monkeypatch):
                 root.winfo_viewable(), {k: app.rep["art"].get(k) for k in ("source", "image")})
 
 
+def test_a_picture_that_wont_load_at_first_is_shown_once_it_does(gui, tmp_path, monkeypatch):
+    """A Windows CI run, 2026-12-14: the scan's picture was written and in the report, but its column never shown --
+    the file not loading just then (held a moment, a virus scan likely) and never tried again. Now it's tried again
+    shortly, and why it didn't load is logged; one that never loads stops after PICTURE_TRIES, its column not shown."""
+    root, made, pump = gui
+    app_options(monkeypatch, offline=True)
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    png = tiny_png(str(tmp_path / "ABC_disc.png"))
+    real, calls = dd_app.th.scaled_photo, []
+
+    def held_at_first(path, fails=1):
+        calls.append(path)
+        if len(calls) <= fails:
+            raise dd_app.tk.TclError("couldn't open %s: permission denied" % path)
+        return real(path)
+
+    monkeypatch.setattr(dd_app.th, "scaled_photo", held_at_first)
+    app.rep = rep = {"art": {"image": png, "source": "disc"}}
+    app.show_picture(rep)
+    assert app.pic_col.winfo_manager() == ""
+    assert pump(lambda: app.pic_col.winfo_manager() == "pack", 5)
+    assert len(calls) == 2
+
+    calls.clear()
+    monkeypatch.setattr(dd_app.th, "scaled_photo", lambda path: held_at_first(path, fails=99))
+    app.rep = rep = {"art": {"image": png, "source": "disc"}}
+    app.show_picture(rep)
+    pump(lambda: False, (dd_app.PICTURE_TRIES + 1) * dd_app.PICTURE_RETRY_MS / 1000)
+    assert len(calls) == dd_app.PICTURE_TRIES and app.pic_col.winfo_manager() == ""
+
+
 def test_choose_another_match_and_forget_it(gui, tmp_path, imdb_dir, monkeypatch):
     root, made, pump = gui
     monkeypatch.setenv("DISC_DETECTIVE_IMDB", imdb_dir)

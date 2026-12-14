@@ -49,6 +49,10 @@ WINDOW_TITLE = N_("Disc Detective — Optical Forensics · 221B")
 SETTINGS = os.path.join(di.data_home(), "settings.json")
 ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.png")
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashing a console
+# a case's picture that won't load, tried again this often, this many times: a file just written can be held a moment
+# (a virus scan; test_a_picture_that_wont_load_at_first_is_shown_once_it_does)
+PICTURE_RETRY_MS = 500
+PICTURE_TRIES = 3
 
 
 # --------------------------------------------------------------------------
@@ -2091,9 +2095,11 @@ class App:
 
     # ---- picture ----
     def _photo(self, path):
+        """A picture file as a Tk image, kept alive with the case; None, and why logged, if it won't load."""
         try:
             img = th.scaled_photo(path)            # at the screen's size on a high-DPI screen
-        except (tk.TclError, TypeError):
+        except (tk.TclError, TypeError) as exc:
+            di.logger.info(i18n.log("picture {path} not shown: {error}", path=os.path.basename(path), error=exc))
             return None
         self._imgs.append(img)
         return img
@@ -2379,10 +2385,14 @@ class App:
         self._imgs = []
         self._rewrap()
 
-    def show_picture(self, rep):
+    def show_picture(self, rep, tries=1):
+        """The case's picture beside it (rep's art), or why there's none (its art_note). One that won't load is
+        tried again, up to PICTURE_TRIES in all, while the case is still this rep."""
         self.clear_picture()
         art = rep.get("art") or {}
         img = self._photo(art["image"]) if art.get("image") else None
+        if not img and art.get("image") and tries < PICTURE_TRIES:
+            self.root.after(PICTURE_RETRY_MS, lambda: self.rep is rep and self.show_picture(rep, tries + 1))
         if img:
             self.pic_lbl.config(image=img, text="", padding=0)
             full = next((d["full"] for d in rep.get("disc_images") or [] if art.get("source") == "disc"), None)
