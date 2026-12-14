@@ -10,7 +10,11 @@ import time
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MODULES = ("app", "core", "scan", "jobs", "plan", "ripping", "serve", "client", "cases", "services", "drives", "menus", "bdmenus", "bdcrawl", "bdhdmv", "dvdvm", "dvdspu", "makemkv", "theme", "tools", "i18n")
+# (every module of the app: some only imported inside a function, which a build may leave out unseen till it's
+# needed -- test_the_self_check_loads_every_module keeps the list whole)
+MODULES = ("app", "core", "scan", "jobs", "plan", "ripping", "serve", "client", "cases", "services", "drives", "menus",
+           "bdmenus", "bdjclass", "menutree", "menunotes", "bdcrawl", "bdhdmv", "dvdvm", "dvdspu", "makemkv", "credits",
+           "kinds", "textblocks", "theme", "tools", "i18n")
 
 
 def _modules():

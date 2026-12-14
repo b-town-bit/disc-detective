@@ -20,6 +20,15 @@ def test_the_self_check_passes_from_source():
     assert "DETECTIVE" in got["rapidocr"]["said"].upper()
 
 
+def test_the_self_check_loads_every_module():
+    """The 0.5 build check (2026-12-14): the self-check loaded 21 modules, but the app had 27 -- bdjclass, credits,
+    menunotes and menutree, new since 0.4, only imported inside functions. A build leaving one out would pass its
+    self-check and fail on the first Java-menu disc or credits scan. Its list names every module in the package."""
+    here = os.path.join(os.path.dirname(selfcheck.__file__))
+    own = {f[:-3] for f in os.listdir(here) if f.endswith(".py") and not f.startswith("_")} - {"selfcheck"}
+    assert own <= set(selfcheck.MODULES), sorted(own - set(selfcheck.MODULES))
+
+
 def test_the_self_check_reports_a_failure(monkeypatch, tmp_path):
     """A required check that fails: the report says so, with why, and the exit code is 1 (the build stops)."""
     def broken():

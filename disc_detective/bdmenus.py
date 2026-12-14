@@ -1153,15 +1153,38 @@ def _layout_sheet(s):
 READ_SCALE = 2           # a sheet's picture is read at this many times its size: small lettering reads better
 
 
-def _layout_backing(piece):
-    """What to set a see-through picture on to read it: black under light words, white under dark ones (Hocus
-    Pocus's dark red; Mulan's Blu-ray, its words black, coloured as shown) -- by its own drawn pixels' brightness.
-    Every menu-picture reader's."""
-    alpha = piece.getchannel("A").point(lambda a: 255 if a > 128 else 0)
-    shown = piece.convert("L").histogram(mask=alpha)
+DARK_LETTERING = 96        # (a picture's drawn pixels this bright or darker on average: set on white to read)
+EDGE_WIDTH = 5             # (a letter's edge: its drawn pixels this near the see-through, a filter's size)
+
+_BLACK, _WHITE = (0, 0, 0, 255), (255, 255, 255, 255)
+
+
+def _brightness(grey, mask):
+    """The mean brightness of grey's pixels under mask, or None where it covers none."""
+    shown = grey.histogram(mask=mask)
     count = sum(shown)
-    bright = sum(i * n for i, n in enumerate(shown)) / count if count else 255
-    return (255, 255, 255, 255) if bright < 96 else (0, 0, 0, 255)
+    return sum(i * n for i, n in enumerate(shown)) / count if count else None
+
+
+def _layout_backing(piece):
+    """What to set a see-through picture on to read it: black under light words, white under dark ones, by its
+    drawn pixels' brightness (Hocus Pocus's dark red; Mulan's Blu-ray, its words black) -- except light letters
+    in a dark outline, their inside light and their edge dark, on black whatever the outline does to the
+    whole: Harry Potter and the Deathly Hallows Part 1's teal words, outlined black, read on white as
+    "0 MAGICAL TENTSI" (the play mark a 0, the ! an I) and on black as "MAGICAL TENTS!" (2026-12-14). Only that
+    way: letters judged light stay on black (a light inside and a darker edge on Lion King's and Thor: The Dark
+    World's put on white read worse), and dark ones with a light bevel stay on white (Enchanted's).
+    test_light_letters_in_a_dark_outline_are_read_on_black. Every menu-picture reader's."""
+    from PIL import ImageChops, ImageFilter
+    alpha = piece.getchannel("A").point(lambda a: 255 if a > 128 else 0)
+    grey = piece.convert("L")
+    bright = _brightness(grey, alpha)
+    if bright is None or bright >= DARK_LETTERING:
+        return _BLACK
+    inside = alpha.filter(ImageFilter.MinFilter(EDGE_WIDTH))
+    fill, edge = _brightness(grey, inside), _brightness(grey, ImageChops.subtract(alpha, inside))
+    outlined = fill is not None and edge is not None and fill >= DARK_LETTERING > edge
+    return _BLACK if outlined else _WHITE
 
 
 def _on_backing(piece):
