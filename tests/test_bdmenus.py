@@ -2124,6 +2124,33 @@ def test_a_layout_menus_film_by_any_resumable_spelling_and_a_play_buttons_title_
     assert bdmenus._layout_backing(clear) == (0, 0, 0, 255)
 
 
+def test_light_letters_in_a_dark_outline_are_read_on_black():
+    """Harry Potter and the Deathly Hallows Part 1's Blu-ray: its buttons' teal words, each outlined thick in black
+    beside a round play mark. Judged by all their pixels they were dark (the outline outweighing the teal) and set
+    on white, where RapidOCR read "0 MAGICAL TENTSI" -- the play mark a 0, the ! an I -- where on black it reads
+    "MAGICAL TENTS!", as it did before the shared read. Now light letters in a dark outline go on black; dark
+    letters with a light bevel (Enchanted's) and plain dark ones (Hocus Pocus's) stay on white, light ones on
+    black."""
+    from PIL import Image
+
+    def letter(fill, edge, size=40, width=2):
+        # (a made-up stroke: a bar its fill's colour inside an edge of width pixels, on nothing)
+        piece = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        piece.paste(edge + (255,), (2, 2, size - 2, size - 2))
+        piece.paste(fill + (255,), (2 + width, 2 + width, size - 2 - width, size - 2 - width))
+        return piece
+
+    black, white = (0, 0, 0, 255), (255, 255, 255, 255)
+    teal_outlined = letter((60, 140, 150), (10, 10, 10), size=16)    # (a narrow stroke: its outline a big share)
+    alpha = teal_outlined.getchannel("A")
+    assert sum(teal_outlined.convert("L").histogram(mask=alpha)[:bdmenus.DARK_LETTERING]) >         sum(alpha.histogram()[255:]) / 2                               # (judged as a whole: dark)
+    assert bdmenus._layout_backing(teal_outlined) == black
+    assert bdmenus._layout_backing(letter((30, 20, 20), (230, 200, 150))) == white     # (a light bevel)
+    assert bdmenus._layout_backing(letter((90, 10, 10), (90, 10, 10))) == white        # (plain dark)
+    assert bdmenus._layout_backing(letter((240, 230, 200), (240, 230, 200))) == black  # (plain light)
+    assert bdmenus._layout_backing(letter((240, 230, 200), (120, 110, 100))) == black  # (light, a darker edge)
+
+
 def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_path):
     """Mulan's Blu-ray: its titles start one xlet (the BDJO's "title.MulanXletUSASingleFeature"), which makes a
     page set by the menu's language ("il" for one, else "fs") -- each a version of the pages' maker "al", whose
