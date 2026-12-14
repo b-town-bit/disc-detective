@@ -79,11 +79,11 @@ def _class(pool, i):
     return _utf8(pool, e[1]).replace("/", ".") if e and e[0] == "ref1" else ""
 
 
-def _code(code, pool, calls=False):
+def _code(code, pool, calls=False, own=False):
     """A method's bytecode as [(kind, value)]: ("str", a string constant), ("int", a whole number pushed), ("get" /
     "put", a static field read or set: "hk.au"), in order; with calls, ("new", a class made: "ir") and ("call", a
     method called, its type after it: "dj.d()Lg;", "jn.<init>(Lex;Lih;Lhy;I)V") and ("case", a switch's value,
-    where its case starts) too; other
+    where its case starts) too; with own, ("oget" / "oput", an object's own field read or set: "in.ab") too; other
     instructions left out."""
     out, pc, cases = [], 0, {}
     while pc < len(code):
@@ -125,6 +125,10 @@ def _code(code, pool, calls=False):
             field = _field(pool, struct.unpack_from(">H", code, pc + 1)[0])
             if field:
                 out.append(("get" if op == 0xB2 else "put", field))
+        elif own and op in (0xB4, 0xB5):                # getfield, putfield
+            field = _field(pool, struct.unpack_from(">H", code, pc + 1)[0])
+            if field:
+                out.append(("oget" if op == 0xB4 else "oput", field))
         elif calls and op == 0xBB:                      # new
             out.append(("new", _class(pool, struct.unpack_from(">H", code, pc + 1)[0])))
         elif calls and 0xB6 <= op <= 0xB9:              # invokevirtual, -special, -static, -interface
@@ -133,9 +137,9 @@ def _code(code, pool, calls=False):
     return out
 
 
-def methods(b, calls=False):
-    """A class file's methods: [(name, [(kind, value)])] (_code's, calls its; with calls, each name its type after
-    it: "d()Lg;"), for the ones with code."""
+def methods(b, calls=False, own=False):
+    """A class file's methods: [(name, [(kind, value)])] (_code's, calls and own its; with calls, each name its type
+    after it: "d()Lg;"), for the ones with code."""
     if b[:4] != b"\xca\xfe\xba\xbe":
         raise ValueError("not a class file")
     pool, o = _pool(b)
@@ -153,7 +157,7 @@ def methods(b, calls=False):
                 if kind == "methods" and _utf8(pool, attr) == "Code":
                     code_len = struct.unpack_from(">I", b, o + 10)[0]
                     out.append((_utf8(pool, name) + (_utf8(pool, desc) if calls else ""),
-                                _code(b[o + 14:o + 14 + code_len], pool, calls)))
+                                _code(b[o + 14:o + 14 + code_len], pool, calls, own)))
                 o += 6 + ln
     return out
 
@@ -167,7 +171,7 @@ def parent(b):
     return _class(pool, this), _class(pool, sup)
 
 
-def jar_methods(path, calls=False):
+def jar_methods(path, calls=False, own=False):
     """Every method of every class in a .jar (a zip), as methods() gives them: [(class, name, sequence)]. A class
     that can't be read is left out."""
     out = []
@@ -176,7 +180,7 @@ def jar_methods(path, calls=False):
             if not entry.endswith(".class"):
                 continue
             try:
-                out.extend((entry, name, seq) for name, seq in methods(z.read(entry), calls))
+                out.extend((entry, name, seq) for name, seq in methods(z.read(entry), calls, own))
             except (ValueError, struct.error, IndexError, zipfile.BadZipFile):
                 continue
     return out

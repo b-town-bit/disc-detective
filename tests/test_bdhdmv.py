@@ -110,6 +110,9 @@ def library(monkeypatch):
     Disc.shown = [("00072", Menu(), LINKS, ["first play", "plays 00060"])]
     monkeypatch.setitem(sys.modules, "hdmv_menus", types.SimpleNamespace(Disc=Disc))
     monkeypatch.setattr(menus, "page_headings", lambda image, rects, size, names=(), lines=None: (None, False))
+    # (no OCR of the stand-in pages: RapidOCR read each one whole, half a minute a test)
+    monkeypatch.setattr(menus, "_page_lines", lambda *a, **k: [])
+    monkeypatch.setattr(menus, "page_text", lambda *a, **k: "")
     return Disc
 
 

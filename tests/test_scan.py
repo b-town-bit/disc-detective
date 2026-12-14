@@ -603,6 +603,63 @@ def test_credits_read_to_tell_titles_apart_name_each_title_not_the_disc(monkeypa
     assert not any("name no one film" in line for line in said) and any(x.startswith("the credits read:") for x in said)
 
 
+def _quiet_scan(tmp_path, rep0, said):
+    """A scan of rep0's disc with its steps after identify left out, what it tells kept in said (events and the
+    steps run, in order)."""
+    s = scan.Scan(core.cli_args(["--offline", "--db", str(tmp_path / "lib.sqlite")]),
+                  events=lambda event, **d: said.append(event))
+    s.identify = lambda drive, args, state=None: dict(rep0)
+    s.title_cards = lambda drive, args, rep: None
+    s.program_map = lambda drive, rep: None
+    s.menu_style = lambda rep: None
+    s.seen_before = lambda args, rep: said.append("seen_before")
+    s.credits = lambda drive, args, rep: said.append("credits") or rep
+    return s
+
+
+def test_a_known_disc_is_told_at_once_and_the_scan_goes_on(tmp_path, monkeypatch):
+    """Mulan BD, 2026-12-11: TheDiscDB knew the disc from its fingerprint, yet it showed 47 s later, after its
+    cover's words, menus and the rest. A disc your case files or TheDiscDB name: "identified" with its report as
+    soon as identify has it, its cover's words read after (cover_ocr_later), then the rest. A disc still being
+    worked out: nothing early, its menus or credits may name it."""
+    said = []
+    monkeypatch.setattr(core, "ocr", lambda image: said.append("cover") or ["MULAN"])
+    known = {"content_hash": "AB" * 16, "format": "Blu-ray", "kind": "movie", "path": str(tmp_path), "titles": [],
+             "discdb": {"hit": {"title": "Mulan", "year": 1998}}, "labels": {}, "candidates": [], "facts": {},
+             "cover": {"image": "cover.png"}, "cover_ocr": None, "cover_ocr_later": True}
+    rep = _quiet_scan(tmp_path, known, said).run(str(tmp_path))
+    order = [x for x in said if x in ("identified", "cover", "seen_before", "credits")]
+    assert order == ["identified", "cover", "seen_before", "credits"]
+    assert rep["cover_ocr"] == ["MULAN"] and rep["facts"]["cover_phrases"] == ["MULAN"] and "cover_ocr_later" not in rep
+    said.clear()
+    _quiet_scan(tmp_path, dict(known, discdb={"hit": None}, cover_ocr_later=False), said).run(str(tmp_path))
+    assert "identified" not in said and "cover" not in said
+
+
+def test_menu_files_follow_detect_titles(tmp_path, monkeypatch):
+    """Mulan BD, 2026-12-11: its menu files' button pictures, read by OCR, took 13 s of every scan -- as long as a
+    crawl, behind no setting. A Blu-ray's menu files (any reader's) read in a scan only as Detect titles is set;
+    Detect titles asked reads them first, whichever reader's, the crawl only if they name nothing."""
+    said = []
+    monkeypatch.setattr(core, "same_disc", lambda root, h: True)
+    rep0 = {"content_hash": "CD" * 16, "format": "Blu-ray", "kind": "movie", "path": str(tmp_path), "titles": [],
+            "discdb": {"hit": {"title": "Mulan", "year": 1998}}, "labels": {}, "candidates": [], "facts": {}}
+    s = _quiet_scan(tmp_path, rep0, said)
+    s.bd_menus = lambda drive, args, rep: said.append("files") or True
+    s.menu_files = lambda rep: said.append("files")
+    s.run(str(tmp_path))
+    assert "files" not in said                                  # (Detect titles not set: not read)
+    said.clear()
+    s.detect = lambda drive, args, rep: pytest.fail("crawled though its files named its titles")
+    s.command("detect", str(tmp_path), state=dict(rep0))
+    assert said.count("files") == 1 and "found" in said
+    said.clear()
+    s.bd_menus = lambda drive, args, rep: said.append("files") or False      # (no reader fits: the crawl)
+    s.detect = lambda drive, args, rep: said.append("crawl") or rep
+    s.command("detect", str(tmp_path), state=dict(rep0))
+    assert [x for x in said if x in ("files", "crawl")] == ["files", "crawl"]
+
+
 def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
     """A step asked for with no state handed in (credits E:\\): the disc identified first, a run within the step's
     session -- the case files still open after it, for the step's own identify again."""
@@ -648,6 +705,9 @@ def test_a_blu_rays_menu_file_buttons_are_saved_to_look_at(tmp_path, monkeypatch
                                  "button": [0, 0, 321, 64], "text": "Discover Blu-ray 3D With Timon & Pumbaa", "alone": True}
     assert got["00378.mpls"]["text"] == "" and os.path.isfile(got["00378.mpls"]["image"])
     assert scan.button_pictures(crops, {}, None) == {} and scan.button_pictures({}, {}, "ABC") == {}
+    # (its way there from the main menu, where the menu tree knows it: the picture window's "Main Menu › ..." line)
+    got = scan.button_pictures(crops, {}, "ABC", {"00260.mpls": ["Bonus Features", "Sneak Peeks"]})
+    assert got["00260.mpls"]["page_trail"] == ["Bonus Features", "Sneak Peeks"] and "page_trail" not in got["00378.mpls"]
 
 
 def test_a_play_all_carries_its_menus_name_in_its_note():
@@ -757,13 +817,11 @@ def test_where_thediscdb_names_titles_otherwise_than_the_menus():
     assert "discdb_differs" not in rep
 
 
-def test_thediscdbs_fuller_name_wins_over_the_menu_files_shorthand(tmp_path):
-    """Enchanted (the user's, 2026-12-05): its menu files' notes are shorthand ("Lock Hair"), TheDiscDB's names say
-    all of it and more ("A Lock Of Prince Edward's Hair", a Deleted Scene): no disagreement, and the fuller name wins,
-    its type too -- no menu label saved, one saved before gone. Every word in order counts: the start of one ("w/"),
-    words run together ("DFiles"). A name another title's fits better isn't agreement; a tie ("Prince", in two
-    titles) keeps its own. Where the menus' name is the fuller one, it's saved as before; a button's own words always
-    are (only the authors' notes give way)."""
+def test_a_shorter_name_told_whole_by_thediscdbs_is_no_disagreement():
+    """Enchanted (the user's, 2026-12-05): a name every word of which TheDiscDB's tells, in order ("Lock Hair" in "A
+    Lock Of Prince Edward's Hair"), says the same: no disagreement. Every word in order counts: the start of one
+    ("w/"), words run together ("DFiles"). A name another title's fits better isn't agreement; a tie ("Prince", in
+    two titles) keeps its own. (Its names are its buttons' words since 2026-12-10, the notes only a dictionary.)"""
     assert scan.name_fit("Lock Hair", "A Lock Of Prince Edward's Hair") == 1
     assert scan.name_fit("Exit w/Twist", "Exit With A Twist") == 1
     assert scan.name_fit("DFiles Credits", "The D Files Interactive - credits") == 1
@@ -772,25 +830,9 @@ def test_thediscdbs_fuller_name_wins_over_the_menu_files_shorthand(tmp_path):
     assert scan.name_fit("Andy's New Toy Storyreel", "\"The Chase\" Storyreel") == 0
     hit = {"titles": [{"source": "00008.m2ts", "item": {"type": "DeletedScene", "title": "A Lock Of Prince Edward's Hair"}},
                       {"source": "00010.m2ts", "item": {"type": "DeletedScene", "title": "I Am Not Waiting For My Prince"}},
-                      {"source": "00111.m2ts", "item": {"type": "Other", "title": "The D Files Interactive - credits"}},
-                      {"source": "00002.m2ts", "item": {"type": "Extra", "title": "Bloopers"}},
-                      {"source": "00004.m2ts", "item": {"type": "Extra", "title": "Music"}}]}
+                      {"source": "00111.m2ts", "item": {"type": "Other", "title": "The D Files Interactive - credits"}}]}
     rep = {"best_guess": "Enchanted (2007)", "discdb": {"hit": hit}, "content_hash": "e" * 32,
-           "titles": [{"id": "%05d.mpls" % n, "role": "extra", "clip_list": "%05d" % n} for n in (8, 10, 111, 2, 4)]}
-    con = core.library_open(str(tmp_path / "lib.sqlite"))
-    core.set_label(con, rep["content_hash"], "00008.mpls", "Extra", "Lock Hair", source=core.LABEL_MENUS)   # (saved before)
-    mine = core.get_labels(con, rep["content_hash"])
-    for tid, kind, name in (("00008.mpls", "Extra", "Lock Hair"), ("00010.mpls", "Extra", "Prince"),
-                            ("00111.mpls", "Extra", "DFiles Credits"), ("00002.mpls", "Extra", "Bloopers"),
-                            ("00004.mpls", "Music", "Music Video")):
-        scan.save_menu_label(con, rep["content_hash"], mine, tid, {"type": kind, "title": name}, rep)
-    assert sorted(mine) == ["00002.mpls", "00004.mpls"]          # (the same name, or the menus' the fuller: theirs)
-    assert sorted(core.get_labels(con, rep["content_hash"])) == ["00002.mpls", "00004.mpls"]
-    # a button's own words (Toy Story's "Hobbies", TheDiscDB's "Toy Story Treats: Hobbies"): kept as they are -- the
-    # scan hands rep in only for the authors' notes
-    assert scan.save_menu_label(con, rep["content_hash"], mine, "00010.mpls", {"type": "Extra", "title": "Prince"})
-    assert mine["00010.mpls"]["title"] == "Prince"
-    con.close()
+           "titles": [{"id": "%05d.mpls" % n, "role": "extra", "clip_list": "%05d" % n} for n in (8, 10, 111)]}
     rep["labels"] = {tid: {"type": "Extra", "title": n, "source": core.LABEL_MENUS}
                      for tid, n in (("00008.mpls", "Lock Hair"), ("00010.mpls", "Prince"), ("00111.mpls", "DFiles Credits"))}
     assert scan.discdb_disagreements(rep) == []
@@ -1045,3 +1087,23 @@ def test_the_shows_original_language_is_looked_up_too(monkeypatch):
     monkeypatch.setattr(core, "adopt_guess", lambda c: True)
     scan.Scan.film_language(args, rep)
     assert rep["original_language"] == "ja"
+
+
+def test_the_report_says_each_titles_name_from_its_label():
+    """The command line's report: a title named by a label shows its name -- 'from the menus: Extra "Arabian
+    Nights"' for the bare "from the menus: Extra" a label's role leaves, after the scan's own note otherwise
+    ("same video as ..."); a name the note already says (TheDiscDB's, a Play All the menus call so), or none,
+    the note alone. Another disc's and your own labels likewise."""
+    said = lambda note, my: core.label_said({"note": note}, my)
+    menus = lambda title, kind="Extra": {"type": kind, "title": title, "source": core.LABEL_MENUS}
+    assert said("from the menus: Extra", menus("Arabian Nights")) == 'from the menus: Extra "Arabian Nights"'
+    assert said(None, menus("Genie 101")) == 'from the menus: Extra "Genie 101"'
+    assert said("same video as 00800.mpls", menus("Aladdin", "MainMovie")) == \
+        'same video as 00800.mpls -- from the menus: MainMovie "Aladdin"'
+    assert said("TheDiscDB: Classic Bonus Preview", menus("Classic Bonus Preview")) == "TheDiscDB: Classic Bonus Preview"
+    assert said("from the menus: MainMovie", menus(None, "MainMovie")) == "from the menus: MainMovie"
+    assert said("", None) == ""
+    assert said("", {"type": "Extra", "title": "Outtakes", "source": core.LABEL_SEEN}) == \
+        'as on another disc: Extra "Outtakes"'
+    assert said("your label: Extra", {"type": "Extra", "title": "Outtakes", "source": "user"}) == \
+        'your label: Extra "Outtakes"'

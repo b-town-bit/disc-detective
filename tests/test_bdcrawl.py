@@ -855,7 +855,7 @@ def test_a_blu_rays_crawl_in_a_scan_feeds_the_search(monkeypatch):
     assert not settled and "menu_raw" not in got
 
 
-def test_a_blu_rays_menu_files_are_part_of_any_scan_whatever_the_settings(monkeypatch):
+def test_a_blu_rays_menu_files_are_part_of_any_scan_whatever_the_settings(monkeypatch, tmp_path):
     """Nothing played, nothing to wait for: better results for free, every setting off."""
     from disc_detective import scan
     a = scan.Scan()
@@ -869,11 +869,11 @@ def test_a_blu_rays_menu_files_are_part_of_any_scan_whatever_the_settings(monkey
     got = a.menus("E:\\", types.SimpleNamespace(), {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie"})
     assert asked and got["menu_raw"] == {"tv": {"readings": []}} and got["menu_found"] == {"episodes": []}
     assert not got.get("staked_out")
-    # Sony's menu project too
+    # Sony's menu project too (a folder of no menus: never the drive's real disc, whose readers would read it)
     read = []
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: read.append(root) or [])
-    scan.Scan().bd_menus("E:\\", None, {"format": "Blu-ray", "kind": "movie"})
-    assert read == ["E:\\"]
+    scan.Scan().bd_menus(str(tmp_path), None, {"format": "Blu-ray", "kind": "movie"})
+    assert read == [str(tmp_path)]
     # a saved sample or a DVD: no files to read
     assert scan.Scan.menu_files({"format": "Blu-ray", "path": "E:\\", "from_sample": True}) is None
     assert scan.Scan.menu_files({"format": "DVD", "path": "E:\\"}) is None

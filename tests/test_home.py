@@ -263,13 +263,15 @@ def test_your_labels_survive_a_rescan_and_feed_packets_and_improvements(tmp_path
 
 
 def test_a_promo_goes_to_thediscdb_as_a_trailer_by_its_films_name(tmp_path):
-    """The Swan Princess's DVD: its ads are Promos here, "Previews - Daddy Day Care" (the one namer's), and
+    """The Swan Princess's DVD: its ads are Promos here, "Daddy Day Care" (the one namer's; "Previews - Daddy Day
+    Care" in labels saved before 2026-12-11), and
     Trailers there by the film alone, as their other films' trailers are ("Daddy Day Care"): so its packet
     says, and a TheDiscDB entry naming it so isn't one your label differs from. An ad named by nothing more
     keeps its name; other labels go as they are."""
     import json
     import sqlite3
     assert core.discdb_label("Promo", "Previews - Daddy Day Care") == ("Trailer", "Daddy Day Care")
+    assert core.discdb_label("Promo", "Daddy Day Care") == ("Trailer", "Daddy Day Care")
     assert core.discdb_label("Promo", "Sneak Peeks - Hitch") == ("Trailer", "Hitch")
     assert core.discdb_label("Promo", "Previews") == ("Trailer", "Previews")
     assert core.discdb_label("Extra", "Previews - Behind the Scenes") == ("Extra", "Previews - Behind the Scenes")

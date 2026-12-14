@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-09 11:42-0600\n"
+"POT-Creation-Date: 2026-12-11 07:11-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -680,6 +680,14 @@ msgid "{status}…"
 msgstr ""
 
 #: disc_detective/app.py
+msgid "Called off: the case as the scan had it"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Finishing the scan: Rip opens when it's done"
+msgstr ""
+
+#: disc_detective/app.py
 msgid "The disc was removed: scan aborted"
 msgstr ""
 
@@ -689,6 +697,10 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Scan failed: details in the case notes"
+msgstr ""
+
+#: disc_detective/app.py
+msgid "Lab report on file"
 msgstr ""
 
 #: disc_detective/app.py
@@ -763,10 +775,6 @@ msgstr ""
 
 #: disc_detective/app.py
 msgid "Still a mystery: Choose the match to say what it is"
-msgstr ""
-
-#: disc_detective/app.py
-msgid "Lab report on file"
 msgstr ""
 
 #: disc_detective/app.py
@@ -3702,6 +3710,21 @@ msgstr ""
 
 #: disc_detective/core.py
 msgid "part"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "from the menus: {type} \"{title}\""
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "as on another disc: {type} \"{title}\""
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid "your label: {type} \"{title}\""
 msgstr ""
 
 #: disc_detective/core.py

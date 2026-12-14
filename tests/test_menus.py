@@ -332,12 +332,71 @@ def test_a_play_all_is_named_by_its_pages_heading():
     assert menus.play_all_name("Play Aly", "Galleries") == "Galleries"            # (OCR's Play All)
     assert menus.play_all_name("Declassified Scenes", "Deleted") == "Declassified Scenes"
     assert menus.play_all_name("Play All", "") == "" and menus.play_all_name("Play All With Intro", None) == ""
+    # (a heading saying the rest already: itself, said once -- The Lion King, its Deleted Scenes page opened by a
+    # button with the whole of it, its Play All "With Introductions…" too, OCR's casing of small capitals apart)
+    intro = "Play All With INTRODUCTiONS By Co-Directors ROGER ALLERS AND Rob Minkoff"
+    assert menus.play_all_name(intro, "Deleted & Alternate Scenes With Introductions By Co-Directors ROGER ALLERS AND "
+                                      "ROB MINKOFF").lower().count("minkoff") == 1
+    story = menus.play_all_name(intro, "Inside The Story Room").lower()
+    assert story == "inside the story room with introductions by co-directors roger allers and rob minkoff"
     # (through the one namer, as every disc's titles are: its type what its heading says it plays)
     got = menus.name_extras([{"key": 1, "name": "Play All", "heading": "DELETED SCENES", "play_all": True},
                              {"key": 2, "name": "Play All With Intro", "heading": "Story", "play_all": True},
                              {"key": 3, "name": "Play All", "heading": "", "play_all": True}])
     from disc_detective.core import Type
     assert got == {1: (Type.DELETED_SCENE, "Deleted Scenes", ""), 2: (Type.EXTRA, "Story With Intro", "")}
+
+
+
+def test_a_song_title_in_quotes_doesnt_hide_its_kind():
+    """Mulan's Blu-ray (the user's, 2026-12-10): its music videos named song first, in quotes, "Music Video" past
+    a heading's first few words ('"I'll Make A Man Out Of You" Music Video Performed In Mandarin By Jackie Chan'),
+    were left Extra while its one-word songs' were Music. A quoted name is never the kind: left out of the
+    opening. Its other titles on that page stay Extra ("Songs Of Mulan": songs alone may be a featurette's)."""
+    from disc_detective.core import Type
+    assert menus.heading_kind("\"I'll Make A Man Out Of You\" Music Video Performed In Mandarin By Jackie Chan") == Type.MUSIC
+    assert menus.heading_kind('“True To Your Heart” Music Video Performed By Raven') == Type.MUSIC
+    assert menus.heading_kind('"Reflection" Music Video Performed By Christina Aguilera') == Type.MUSIC
+    assert menus.title_kind("Songs Of Mulan")[0] == Type.EXTRA
+
+
+def test_the_same_name_on_pages_reached_different_ways_is_named_after_its_page():
+    """Mulan's Blu-ray (the user's, 2026-12-10): its Mushu Awakens and Matchmaker Meets Mulan pages each have a
+    "Story Sketch", "Final Color"...: every title on both pages named after the nearest page on its way the other's
+    doesn't share ("Mushu Awakens: Introduction Story Sketch" too, its page's other title). A page whose names
+    clash with none (Mushu Breaks The Dragon's storyboard comparisons), and two alike on one page, left be."""
+    from disc_detective.core import Type
+    mushu = ["Bonus Features", "Backstage", "Production", "Mushu Awakens"]
+    match = ["Bonus Features", "Backstage", "Production", "Matchmaker Meets Mulan"]
+    dragon = ["Bonus Features", "Backstage", "Story Artists' Journey", "Mushu Breaks The Dragon Play"]
+    items = [{"key": 1, "name": "Story Sketch", "trail": mushu}, {"key": 2, "name": "Introduction Story Sketch", "trail": mushu},
+             {"key": 3, "name": "Story Sketch", "trail": match}, {"key": 4, "name": "Final Color", "trail": match},
+             {"key": 5, "name": "Storyboard Only", "trail": dragon},
+             {"key": 6, "name": "Same", "trail": dragon}, {"key": 7, "name": "Same", "trail": dragon},
+             {"key": 8, "name": "Play All", "heading": "Production", "play_all": True, "trail": mushu}]
+    got = {k: name for k, (_kind, name, _why) in menus.name_extras(items).items()}
+    assert got == {1: "Mushu Awakens: Story Sketch", 2: "Mushu Awakens: Introduction Story Sketch",
+                   3: "Matchmaker Meets Mulan: Story Sketch", 4: "Matchmaker Meets Mulan: Final Color",
+                   5: "Storyboard Only", 6: "Same", 7: "Same", 8: "Production"}
+    # (the nearest page that differs, what its button does cleaned off: a page of the same name under each friend
+    # -- The Swan Princess's friends' pages, each friend's "Story" page with its "Read Along")
+    jean = ["Bonus Features", "Odette's Friends", "Jean-Bob Play", "Story"]
+    speed = ["Bonus Features", "Odette's Friends", "Speed", "Story"]
+    got = menus.name_extras([{"key": 1, "name": "Read Along", "trail": jean}, {"key": 2, "name": "Read Along", "trail": speed}])
+    assert got == {1: (Type.EXTRA, "Jean-Bob: Read Along", ""), 2: (Type.EXTRA, "Speed: Read Along", "")}
+    # (a name already its page's kept; no way known, nothing to tell it by)
+    got = menus.name_extras([{"key": 1, "name": "Read Along", "trail": speed}, {"key": 2, "name": "Read Along", "trail": jean},
+                             {"key": 3, "name": "Speed's Song", "trail": speed}, {"key": 4, "name": "Read Along"}])
+    assert [got[k][1] for k in (1, 2, 3, 4)] == ["Speed: Read Along", "Jean-Bob: Read Along", "Speed's Song", "Read Along"]
+
+
+def test_a_button_saying_only_play_is_named_by_its_page():
+    """Hocus Pocus's Blu-ray: its trivia edition on a page of its own, its button only "Play": named by its page
+    ("We Love Hocus Pocus: Trivia And Treats Edition"), by the namer, as a name alike on another page is
+    (told_apart: the user's, 2026-12-10, one fix for both). With no way known, its words kept."""
+    way = ["Bonus Features", "We Love Hocus Pocus: Trivia And Treats Edition"]
+    got = menus.name_extras([{"key": 1, "name": "Play", "trail": way}, {"key": 2, "name": "Play"}])
+    assert got[1][1] == "We Love Hocus Pocus: Trivia And Treats Edition" and got[2][1] == "Play"
 
 
 def test_button_words():
@@ -390,9 +449,9 @@ def test_menu_titles():
     assert found["feature"] == 1
     assert found["extras"] == [
         {"title": 10, "name": "An Invitation to Father of the Bride", "seconds": 637.0, "listed": 635, "kind": None,
-         "page": [1, 10, 1], "via": "BONUS FEATURES "},
+         "page": [1, 10, 1], "via": "BONUS FEATURES ", "trail": ["BONUS FEATURES"]},
         {"title": 11, "name": "Martin & Short Interview Each Other", "seconds": 316.0, "listed": 313, "kind": "Interview",
-         "page": [1, 10, 1], "via": "BONUS FEATURES "}]
+         "page": [1, 10, 1], "via": "BONUS FEATURES ", "trail": ["BONUS FEATURES"]}]
     assert found["promos"] == [6, 9]
     assert "menu says 10:35, plays 10:37" in menus.found_text(found)
     # Father of the Bride Part II: the film's trailer in 2 chapters, an ad reel in 4 (one each)
@@ -495,7 +554,7 @@ def test_detected_labels():
 
 def test_other_films_trailers_are_ads_and_sing_alongs_music():
     """The Swan Princess (DVD): a Trailers page of other films' trailers (ads: Promos, named as the menus'
-    other ads are, "Previews - Daddy Day Care"), and its songs on a Sing-Along page (Music, "Sing-Along:
+    other ads are, "Daddy Day Care"), and its songs on a Sing-Along page (Music, "Sing-Along:
     <song>"). The same rule on a show's disc and a BD-J's (extra_label)."""
     titles = [{"id": "Title %d" % n, "role": "feature" if n == 1 else "extra"} for n in range(1, 8)]
     trailers = [("The Swan Princess Collection", 2), ("Daddy Day Care", 3), ("Family Pun Trailer", 4),
@@ -503,7 +562,7 @@ def test_other_films_trailers_are_ads_and_sing_alongs_music():
     found = {"feature": 1, "extras": [{"title": t, "name": n, "kind": "Trailer"} for n, t in trailers] +
              [{"title": 7, "name": "Far Longer Than Forever", "kind": "Music", "sing": True}]}
     labels = menus.detected_labels(found, titles, film="The Swan Princess")
-    assert labels["Title 2"] == {"type": "Promo", "title": "Previews - The Swan Princess Collection",
+    assert labels["Title 2"] == {"type": "Promo", "title": "The Swan Princess Collection",
                                  "note": "the menus: a trailer for another film, an ad"}
     assert labels["Title 3"]["type"] == labels["Title 4"]["type"] == "Promo"
     assert labels["Title 5"]["type"] == labels["Title 6"]["type"] == "Trailer"      # its own
@@ -524,7 +583,7 @@ def test_other_films_trailers_are_ads_and_sing_alongs_music():
                                      {"title": 3, "name": "Psych Season 2 Trailer", "kind": "Trailer", "seconds": 90},
                                      {"title": 4, "name": "The Psych Theme", "kind": "Music", "seconds": 90, "sing": True}]}
     shows = menus.detected_tv_labels(tv, [{"id": "Title %d" % n, "role": "extra"} for n in (2, 3, 4)], film="Psych")
-    assert (shows["Title 2"]["type"], shows["Title 2"]["title"]) == ("Promo", "Previews - Monk")
+    assert (shows["Title 2"]["type"], shows["Title 2"]["title"]) == ("Promo", "Monk")
     assert shows["Title 3"]["type"] == "Trailer"
     assert (shows["Title 4"]["type"], shows["Title 4"]["title"]) == ("Music", "Sing-Along: The Psych Theme")
     # a BD-J's menu project (Sony's): the same
@@ -533,7 +592,7 @@ def test_other_films_trailers_are_ads_and_sing_alongs_music():
                {"name": "SF_Theatrical_Trailer", "playlist": "00011.mpls", "seconds": 120, "fps": 23.976}]
     got = bdmenus.project_labels([{"id": "00010.mpls", "duration": 120}, {"id": "00011.mpls", "duration": 120}],
                                  entries, film="The Swan Princess")
-    assert (got["00010.mpls"]["type"], got["00010.mpls"]["title"]) == ("Promo", "Previews - Daddy Day Care Trailer")
+    assert (got["00010.mpls"]["type"], got["00010.mpls"]["title"]) == ("Promo", "Daddy Day Care Trailer")
     assert got["00011.mpls"]["type"] == "Trailer" and got["00011.mpls"]["exact"] is False
 
 
@@ -544,7 +603,7 @@ def test_one_namer_for_every_disc():
             "Easter Egg", "Daddy Day Care Trailer", "The Making of"]
     want = [("Music", "Shining Star"), ("Trailer", "THEATRICAL TAAILER"),
             ("Music", "Sing-Along: Far Longer Than Forever"), ("Extra", "Easter Egg"),
-            ("Promo", "Previews - Daddy Day Care Trailer"), ("Extra", "The Making of")]
+            ("Promo", "Daddy Day Care Trailer"), ("Extra", "The Making of")]
     ids = range(2, 2 + len(said))
     film = menus.detected_labels({"feature": 1, "extras": [{"title": t, "name": n} for t, n in zip(ids, said)]},
                                  [{"id": "Title %d" % t, "role": "extra"} for t in ids], film="The Swan Princess")
@@ -951,9 +1010,9 @@ def test_a_tiny_buttons_cell():
 
 
 def test_an_ad_is_named_as_an_ad():
-    """Spider-Man 2's previews: a poster button with its film's name read is "Previews - Hitch";
-    one with nothing read is "Previews"; the ad words come from what made it an ad (Enchanted's
-    "Sneak Peeks"), so TheDiscDB's name keeps it an ad for everyone's scans."""
+    """Spider-Man 2's previews: a poster button with its film's name read is that name alone, "Hitch" (its Promo
+    type says it's an ad -- the user's rule, 2026-12-11); one with nothing read is named by the ad words, from
+    what made it an ad (Enchanted's "Sneak Peeks"; none: "Previews"), so TheDiscDB's name keeps it an ad."""
     page = lambda n, route_text, buttons: {"domain": 1, "page": n, "program": 1, "heading": "",
                                            "route": [{"page": 2, "program": 1, "button": 2}] if route_text else [],
                                            "buttons": [dict({"n": i + 1}, **b) for i, b in enumerate(buttons)]}
@@ -963,9 +1022,9 @@ def test_an_ad_is_named_as_an_ad():
             page(2, "", [{"text": "PLAY", "plays": plays(1)}, {"text": word, "goes_to": {"page": 7}}]),
             page(7, word, [{"text": "HITCH", "plays": plays(17, 147.0)}, {"text": "", "plays": plays(11, 90.0)}])]})
         assert found["promos"] == [11, 17]
-        assert {t: menus.ad_name(a) for t, a in found["promo_said"].items()} == {11: lead, 17: "%s - Hitch" % lead}
+        assert {t: menus.ad_name(a) for t, a in found["promo_said"].items()} == {11: lead, 17: "Hitch"}
     titles = [{"id": "Title 1", "role": "feature"}, {"id": "Title 11", "role": "extra"}, {"id": "Title 17", "role": "extra"}]
-    assert menus.detected_labels(found, titles)["Title 17"] == {"type": "Promo", "title": "Sneak Peeks - Hitch",
+    assert menus.detected_labels(found, titles)["Title 17"] == {"type": "Promo", "title": "Hitch",
                                                                  "note": "the menus: an ad", "place": [2, 1]}
     # its own words unreadable: just the ad words
     junk = menus.plain_names(dict(found, promo_said={17: {"said": "PREVIEWS", "own": "Qxzv Wrrt"}}),
@@ -988,7 +1047,7 @@ def test_an_ad_that_says_its_an_ad():
     "Preview"; a button that says only "PREVIEWS" doesn't."""
     xs = lambda text: [{"text": text, "via": "PREVIEWS"}]
     assert menus.promo_name(xs("Spider-Man: Friend or Foe Video Game Preview")) == \
-        "Previews - Spider-Man: Friend or Foe Video Game Preview"
+        "Spider-Man: Friend or Foe Video Game Preview"
     assert menus.promo_name(xs("PREVIEWS")) == "Previews"
 
 
@@ -1217,7 +1276,33 @@ def test_a_film_discs_button_saying_deleted_counts_and_scene_alone_doesnt():
         {"n": 1, "rect": [0, 0, 9, 9], "text": "Play Movie", "plays": {"title": 1, "chapter": 1, "seconds": 6000}},
         button(2, "Deleted Scenes", 2), button(3, "The Alternate Scene", 3), button(4, "Sc. 12 - At the Party", 4),
         button(5, "Theatrical Trailer", 5), button(6, "Music Video", 6)]}]}
-    assert {e["title"]: e["kind"] for e in menus.menu_titles(out)["extras"]} == {2: "DeletedScene", 3: None, 4: None, 5: "Trailer", 6: "Music"}
+    # (an alternate scene one too, since 2026-12-11: DELETED_WORDS)
+    assert {e["title"]: e["kind"] for e in menus.menu_titles(out)["extras"]} == {2: "DeletedScene", 3: "DeletedScene", 4: None,
+                                                                                 5: "Trailer", 6: "Music"}
+
+
+def test_a_sing_along_button_naming_no_song_keeps_its_words():
+    """The Lion King's and The Little Mermaid's "Sing-Along Mode" came out "Sing-Along: Mode", "Mode" taken for its
+    song: a word saying how it plays (SING_NO_SONG) is no song, the button kept as it reads; a song still named."""
+    assert menus.sing_along("Sing-Along Mode") == "Sing-Along Mode"
+    assert menus.sing_along("SING-ALONG MODE") == "SING-ALONG MODE"
+    assert menus.sing_along("Sing-Along Version") == "Sing-Along Version"
+    # (a note in brackets after it: Beauty and the Beast's)
+    assert menus.sing_along("Sing-Along Edition (ENGLISH ONLY)") == "Sing-Along Edition (ENGLISH ONLY)"
+    assert menus.sing_along("Sing-Along: Belle (Reprise)") == "Sing-Along: Belle (Reprise)"
+    assert menus.sing_along("Sing-Along: Under The Sea") == "Sing-Along: Under The Sea"
+
+
+def test_deleted_alternate_and_extended_scenes_endings_and_openings_are_deleted():
+    """The Lion King's "Deleted & Alternate Scenes" page gave its five scenes as plain extras ("&" no word to the
+    pattern, "alternate" not in it): now any of deleted, alternate, extended (additional, unused) before scenes,
+    endings, openings or footage are deleted scenes, the user's, 2026-12-11 -- never a scene selection."""
+    for heading in ("Deleted & Alternate Scenes With Introductions By Co-Directors ROGER ALLERS AND ROB MINKOFF",
+                    "Alternate Scenes", "Alternate Ending", "Alternate Endings", "Extended Opening", "Deleted Scenes",
+                    "Deleted and Extended Scenes", "Additional Footage", "DeletedScenes", "Alternative Opening"):
+        assert menus.heading_kind(heading) == "DeletedScene", heading
+    for heading in ("Extended Edition Scene Selection", "Extended Version", "Alternate Audio", "Scenes", "Opening Titles"):
+        assert menus.heading_kind(heading) is None, heading
 
 
 def test_words_from_the_frame_without_the_subpicture(tmp_path, monkeypatch):
@@ -1535,12 +1620,12 @@ def test_names_put_right_by_the_films_credits():
              "extras": [{"title": 23, "name": "Hagart Hughs", "seconds": 60, "listed": None, "kind": None}]}
     fixed = menus.correct_names(found, people, is_word, lambda t: "Ghost Rider" if t == "Ghost Riderm" else t)
     assert fixed["extras"][0]["name"] == "Hogarth Hughes" and fixed["extras"][0]["read"] == "Hagart Hughs"
-    assert menus.ad_name(fixed["promo_said"][9]) == "Previews - Ghost Rider" and fixed["promo_read"][9] == "Ghost Riderm"
+    assert menus.ad_name(fixed["promo_said"][9]) == "Ghost Rider" and fixed["promo_read"][9] == "Ghost Riderm"
     labels = menus.detected_labels(fixed, [{"id": "Title 1", "role": "feature"}, {"id": "Title 23", "role": "extra"},
                                            {"id": "Title 9", "role": "extra"}])
     assert labels["Title 23"]["title"] == "Hogarth Hughes" and 'read as "Hagart Hughs"' in labels["Title 23"]["note"]
     assert labels["Title 23"]["read"] == "Hagart Hughs" and labels["Title 9"]["read"] == "Ghost Riderm"
-    assert labels["Title 9"]["title"] == "Previews - Ghost Rider" and "Ghost Riderm" in labels["Title 9"]["note"]
+    assert labels["Title 9"]["title"] == "Ghost Rider" and "Ghost Riderm" in labels["Title 9"]["note"]
 
 
 def test_windows_ocr_first_then_tesseract(monkeypatch):
@@ -1762,7 +1847,7 @@ def test_a_name_read_by_rapidocr_needs_only_letters_here(tmp_path):
 
 def test_a_trailers_page_of_other_films_is_ads():
     """The one rule for other films' trailers (menus.other_films), Spider-Man's two pages of them: its
-    Trailers page, the film's own among them, the others ads ("Previews - Men in Black II", the well-known
+    Trailers page, the film's own among them, the others ads ("Men in Black II", the well-known
     film's name as known_films looked it up; Stan Lee's Mutants as read); its TV Spots page (its heading
     says, "via"), one named like a film ("Epic"): the film's own spots."""
     films = {"xXx": "xXx", "Mr. Deeds": "Mr. Deeds", "Men in Black Ii": "Men in Black II", "Epic": "Epic",
@@ -1779,8 +1864,8 @@ def test_a_trailers_page_of_other_films_is_ads():
     titles = [{"id": "Title %d" % n, "role": "feature" if n == 1 else "extra"} for n in (1, 8, 9, 10, 11, 12, 14, 15, 16, 17)]
     labels = menus.detected_labels(found, titles, film="Spider-Man")
     assert sorted(int(t.split()[1]) for t, x in labels.items() if x["type"] == "Promo") == [9, 10, 11, 12]
-    assert labels["Title 12"]["title"] == "Previews - Men in Black II"
-    assert labels["Title 10"]["title"] == "Previews - Stan Lee's Mutants"
+    assert labels["Title 12"]["title"] == "Men in Black II"
+    assert labels["Title 10"]["title"] == "Stan Lee's Mutants"
     assert {labels["Title %d" % n]["type"] for n in (8, 14, 15, 16, 17)} == {"Trailer"}
     assert menus.detected_labels(found, titles)["Title 9"]["type"] == "Trailer"     # (no film known: as found)
 
@@ -2411,8 +2496,8 @@ def test_an_ads_name_without_a_trademark_read_into_it():
     """promo_name: a trademark sign read into an ad's last word taken off, the name kept ("Spider-ManT":
     Spider-Man; "DISCTM"), a word ending in T or TM left as it is ("THE LOST", "ATM")."""
     name = lambda t: menus.promo_name([{"text": t, "via": "Previews"}])
-    assert name("Spider-ManT") == "Previews - Spider-Man" and name("ON BLU-RaY DISCTM") == "Previews - ON BLU-RaY DISC"
-    assert name("THE LOST") == "Previews - The Lost" and name("The Last ATM") == "Previews - The Last ATM"
+    assert name("Spider-ManT") == "Spider-Man" and name("ON BLU-RaY DISCTM") == "On Blu-ray Disc"   # (recased: in_capitals)
+    assert name("THE LOST") == "The Lost" and name("The Last ATM") == "The Last ATM"
 
 
 def test_the_film_under_a_pop_up_menu_is_the_feature():
@@ -3026,3 +3111,54 @@ def test_a_moment_the_films_play_plays_first_is_no_extra():
     found = menus.menu_titles(out)
     assert found["feature"] == "00034.mpls"
     assert [e["title"] for e in found["extras"]] == ["00011.mpls"]
+
+
+def test_a_blu_ray_buttons_own_picture_is_read_and_put_right_as_a_crawled_buttons_name(monkeypatch):
+    """Enchanted's Blu-ray (2026-12-10): its menu art's storybook lettering read "2. Leaving Rarate" and
+    "5. Nathahiel's Revelatio", and the Java-menu readers took a single plain reading as the name. Now its
+    readings go through the crawl's fixes: names given (the film's people, the disc's own words) put a misread
+    word right, another reading fills a word in; nothing is added that the picture doesn't hold."""
+    readings = {"karate": [[("2. Leaving Rarate", (0, 0, 9, 9), 0.95)]],
+                "nathaniel": [[("5. Nathahiel's Revelatio", (0, 0, 9, 9), 0.85)],
+                              [("5. Nathahiel's Revelation", (0, 0, 9, 9), 0.80)]],
+                # (two lines, the first smaller: both the name -- Mulan's "Classic / Backstage Disney")
+                "classic": [[("Classic", (10, 0, 40, 8), 0.95), ("Backstage Disney", (0, 10, 60, 30), 0.97)]],
+                "none": []}
+    monkeypatch.setattr(menus, "rapid_lines", lambda way: readings[way[0]][way[1]] if isinstance(way, tuple) else None)
+    monkeypatch.setattr(menus, "read_ways", lambda img, lit=None: (((img, k), None) for k in range(len(readings[img]))))
+    assert menus.read_picture("classic") == "Classic Backstage Disney"
+    assert menus.read_picture("karate", ["Karate"]) == "2. Leaving Karate"
+    assert menus.read_picture("karate") == "2. Leaving Rarate"           # (nothing to put it right by: as read)
+    # (the disc's own words come lower case: the word put right takes the reading's case, not "Leaving karate")
+    assert menus.read_picture("karate", ["karate"]) == "2. Leaving Karate"
+    dictionary = lambda w: w.lower() in {"revelation", "leaving"}
+    assert menus.read_picture("nathaniel", ["Nathaniel"], dictionary) == "5. Nathaniel's Revelation"
+    assert menus.read_picture("none", ["Karate"]) == ""
+
+
+def test_lines_are_read_row_by_row_raised_small_lettering_in_its_row():
+    """Toy Story's Blu-ray sneak peek (2026-12-10): read at twice the size, "On Blu-ray Disc" and its raised "TM"
+    came apart, the TM's middle higher, and the TM was put first, a row of its own: "TM On Blu-ray Disc". A line
+    spanning a row's middle, no higher than its top, is in that row; lines stacked one over another stay apart, and
+    a tilted row stays one (Sorcerer's Stone's "Harry Potter")."""
+    order = lambda lines: [t for t, _b, _s in menus.reading_order(lines)]
+    assert order([("On Blu-ray Disc", (0, 0, 481, 73), 0.99), ("TM", (478, 0, 525, 34), 1.0)]) == ["On Blu-ray Disc", "TM"]
+    assert order([("Backstage Disney", (0, 10, 60, 30), 0.97), ("Classic", (10, 0, 40, 8), 0.95)]) == ["Classic", "Backstage Disney"]
+    # (stacked artwork, its boxes overlapping: Mulan's "Bonus" over "Features")
+    assert order([("Features", (26, 43, 355, 171), 0.9), ("Bonus", (97, 0, 353, 97), 0.9)]) == ["Bonus", "Features"]
+    assert order([("Potter", (60, 0, 100, 20), 0.9), ("Harry", (0, 6, 50, 26), 0.9)]) == ["Harry", "Potter"]
+
+
+def test_a_name_lettered_in_small_capitals_is_recased_as_a_whole():
+    """Thor: The Dark World's buttons, lettered in small capitals, read in a mix of cases ("SCorING ThOr: The DArk
+    World WITH BRIAN TYLER", "THOR AND FRIGGA Discuss Loki") and kept so: only a reading all in one case was
+    recased. Words in capitals or small capitals' mix as many as the rest say the menu lettered it in capitals:
+    the whole reading is recased. Initials ("Baby AJ"), a trademark read as letters ("TM") and a name of
+    mixed case alone are left be; a small word after a dash standing alone is a capital, as after a colon."""
+    assert menus.nice_name("SCorING ThOr: The DArk World WITH BRIAN TYLER") == "Scoring Thor: The Dark World with Brian Tyler"
+    assert menus.nice_name("THOR AND FRIGGA Discuss Loki") == "Thor and Frigga Discuss Loki"
+    assert menus.nice_name("A BrotheR's JOURNEY: Thor & Loki") == "A Brother's Journey: Thor & Loki"     # (a label)
+    assert menus.nice_name("MARVEL STUDIOS: THE FIRST TEN YEARS - The EvolUtion Of heroes") ==         "Marvel Studios: The First Ten Years - The Evolution of Heroes"
+    for kept in ("Studio Stories: Baby AJ", "On Blu-ray Disc TM", "Gag Reel", "Men in Black II", "Making of the DVD",
+                 "The Last ATM", "xXx", "Old McDonald"):
+        assert menus.nice_name(kept) == kept

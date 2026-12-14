@@ -995,12 +995,16 @@ def name_lines(lines, lit=None):
 def reading_order(lines):
     """Lines as they're read: row by row, top to bottom, and in a row left to right. A row: lines level with
     each other, their middles within the row's height, however slanted (Sorcerer's Stone's yearbook, "Harry
-    Potter" tilted up, RapidOCR's "Potter" a little higher than its "Harry": not "Potter Harry")."""
+    Potter" tilted up, RapidOCR's "Potter" a little higher than its "Harry": not "Potter Harry"). A line within a
+    row's top and bottom is in it too, or one the row is within: smaller lettering raised in it, no higher than its
+    top (Toy Story's "On Blu-ray Disc" and its "TM", read apart: not "TM On Blu-ray Disc"); never lines whose boxes
+    only overlap (Mulan's "Bonus" over "Features", stacked)."""
     rows = []
     for l in sorted(lines, key=lambda l: (l[1][1] + l[1][3]) / 2):
         mid = (l[1][1] + l[1][3]) / 2
         row = rows[-1] if rows else None
-        if row and row["top"] <= mid <= row["bottom"]:
+        within = lambda a, b: b[0] <= a[0] and a[1] <= b[1]
+        if row and (row["top"] <= mid <= row["bottom"] or within((row["top"], row["bottom"]), (l[1][1], l[1][3]))):
             row["lines"].append(l)
             row["top"], row["bottom"] = min(row["top"], l[1][1]), max(row["bottom"], l[1][3])
         else:
@@ -1048,6 +1052,33 @@ def read_alone(img, lit=None, at=(0, 0), scale=(1.0, 1.0)):
         if sure >= READ_CONFIDENT:
             break
     return out
+
+
+def read_picture(img, names=(), is_word=None):
+    """A button's picture alone, all there is of it (a Blu-ray menu's art, off its files), read as its name: every
+    line of it, the ways read_alone reads (read_ways), while not READ_CONFIDENT; the surest reading put right as a
+    crawled button's is (fix_reading) by its other readings, the dictionary (is_word) and names (the film's people,
+    and words the disc's own files spell). "" when nothing reads. Never more than the picture's words: a fix only
+    swaps a misread word.
+
+    Example: Enchanted's "5. Nathahiel's Revelatio" -> "5. Nathaniel's Revelation"."""
+    # (every line, not read_alone's name_lines: those pick a DVD button's name out of what's around it, and here
+    # nothing is -- Mulan's "Classic / Backstage Disney", its first line smaller, is all the button's)
+    # (no reading again past a sure reading with words no dictionary has, as a crawled button's is: tried on 18 discs,
+    # 2026-12-10, as many put wrong as right, and slower -- the user's: kept simple)
+    tried = []
+    for im, _mask in read_ways(img):
+        lines = reading_order(rapid_lines(im) or [])
+        if not lines:
+            continue
+        tried.append((" ".join(" ".join(t for t, _b, _s in lines).split()), min(s for _t, _b, s in lines)))
+        if tried[-1][1] >= READ_CONFIDENT:
+            break
+    tried.sort(key=lambda r: -r[1])
+    if not tried:
+        return ""
+    best, others = tried[0][0], [t for t, _s in tried[1:] if t != tried[0][0]]
+    return fix_reading(best, list(names), is_word, others) or best
 
 
 def level_name(lit, lines, worded=(), reach=None):
@@ -6046,7 +6077,10 @@ def nice_name(text):
         text = text.strip()
         if text == was:
             break
-    if not (text.isupper() or text.islower()):
+    # (a word in capitals among them: lettered in capitals or small capitals, OCR's mix of the two put right as a
+    # whole -- Thor: The Dark World's "SCorING ThOr: The DArk World WITH BRIAN TYLER";
+    # test_a_name_lettered_in_small_capitals_is_recased_as_a_whole)
+    if not (text.isupper() or text.islower() or in_capitals(text)):
         return text
     return title_case(text)
 
@@ -6056,9 +6090,32 @@ SMALL_APOSTROPHE = {"o'clock", "ma'am", "o’clock", "ma’am"}    # words small
 CASE_FORMS = {"dvd": "DVD", "dvd-rom": "DVD-ROM", "tv": "TV", "blu-ray": "Blu-ray", "3d": "3D",   # (their own forms)
               # (initials menus print, kept in capitals: Spider-Man's "HBO Making of", "CGI Spider-Man")
               "hbo": "HBO", "cgi": "CGI", "bbc": "BBC", "mtv": "MTV", "pbs": "PBS", "cnn": "CNN", "hd": "HD",
-              "imax": "IMAX", "vhs": "VHS", "fbi": "FBI", "cia": "CIA", "nasa": "NASA", "usa": "USA", "uk": "UK"}
+              "imax": "IMAX", "vhs": "VHS", "fbi": "FBI", "cia": "CIA", "nasa": "NASA", "usa": "USA", "uk": "UK",
+              "tm": "TM"}             # (a trademark sign read as letters: "On Blu-ray Disc TM")
 MC_RE = re.compile(r"mc[a-z]{2,}")        # a name after "Mc", its own capital: McGraw, McCoy
 ROMAN_RE = re.compile(r"(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii)")
+
+
+CAPITALS_WORD_MIN = 3     # a word in capitals this long says capitals lettering (two may be initials: "Baby AJ")
+CAPITALS_MIX_MIN = 4      # a word of mixed case this long says small capitals (shorter, a name's own: "xXx")
+
+
+def in_capitals(text):
+    """Whether a reading's menu lettered it in capitals or small capitals, whatever case OCR read its letters in: its
+    words in capitals -- CAPITALS_WORD_MIN letters or more, not one with a form of its own (CASE_FORMS: DVD, TV, 3D,
+    TM) nor a Roman numeral -- and in small capitals' mix of cases (a capital after a small letter, CAPITALS_MIX_MIN
+    letters or more: "ThOr", "BrotheR's"; not "McDonald", "xXx") as many as its other words ("THOR AND FRIGGA Discuss
+    Loki"). One in capitals among more of a name's own isn't (an acronym: "The Last ATM"; initials: "Baby AJ")."""
+    capitals = others = 0
+    for w in re.findall(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*", text or ""):
+        low = w.lower()
+        if w.isupper():
+            capitals += len(w) >= CAPITALS_WORD_MIN and low not in CASE_FORMS and not ROMAN_RE.fullmatch(low)
+        elif len(w) >= CAPITALS_MIX_MIN and re.search(r"[a-z][A-Z]", w) and not MC_RE.match(low):
+            capitals += 1
+        else:
+            others += 1
+    return capitals > 0 and capitals >= others
 
 
 def title_case(text):
@@ -6082,7 +6139,9 @@ def title_case(text):
         if ROMAN_RE.fullmatch(core) and i:
             out.append(lead + core.upper() + trail)
             continue
-        small = core in SMALL_WORDS and 0 < i < last and not lead and not (out and out[-1].endswith(":"))
+        # (small but first, last, after a colon or a dash standing alone: "The First Ten Years - The Evolution of Heroes")
+        small = core in SMALL_WORDS and 0 < i < last and not lead and not (out and (out[-1].endswith(":") or
+                                                                          out[-1] in ("-", "–", "—")))
         chars = list(w)
         for j, ch in enumerate(chars):
             if not ch.isalpha():
@@ -6104,15 +6163,21 @@ def title_case(text):
 
 # what a page's heading says its titles are, in TheDiscDB's types (Spider-Man: "TRAILERS",
 # "MUSIC VIDEOS", "TV SPOTS"); TV spots are trailers to TheDiscDB
-# ("Deleted Extended Scene", "Deleted and Extended Scenes": Psych's; "Extended Scenes" alone too)
-# (and scenes or footage cut, in other words: Order of the Phoenix's "Additional Footage", "Additional Scenes")
-DELETED_WORDS = r"\bdeleted(?:\s+\w+){0,2}?\s*scenes?\b|\bextended\s+scenes?\b|" \
-                r"\b(?:additional|unused|extended|deleted)\s+(?:scenes?|footage)\b"
+# deleted scenes: a word for cut or other material, then (anywhere after) what it is -- "Deleted Extended Scene",
+# "Deleted and Extended Scenes" (Psych's), "Deleted & Alternate Scenes" (The Lion King's), "Alternate Ending",
+# "Additional Footage" (Order of the Phoenix's); the user's, 2026-12-11: any of them. A scene selection never
+# ("Extended Edition Scene Selection"). test_deleted_alternate_and_extended_scenes_endings_and_openings_are_deleted
+DELETED_KIND = r"(?:deleted|alternate|alternative|extended|additional|unused)"
+DELETED_WHAT = r"(?:scenes?(?!\s*select)|endings?|openings?|footage)"
+DELETED_WORDS = r"\b%s(?:\W.*?\b|)%s\b" % (DELETED_KIND, DELETED_WHAT)
 # a page of the film's songs to sing along to: Music, each named "Sing-Along: <song>" (The Swan Princess's)
 SING_RE = re.compile(r"\bsing\W{0,2}alongs?\b|\bkaraoke\b", re.I)
 HEADING_KINDS = ((Type.MUSIC, r"\bmusic\s*videos?\b|" + SING_RE.pattern), (Type.DELETED_SCENE, DELETED_WORDS),
                  (Type.FEATURETTE, r"\bfeaturettes?\b"), (Type.INTERVIEW, r"\binterviews?\b"),
                  (Type.TRAILER, r"\btrailers?\b|\bspots\b"), (Type.SHORT, r"\bshort\s*films?\b|\bshorts\b"))
+# a heading opens with its kind within its first words (HEADING_OPENING), a quoted name (QUOTED_RE) not counted
+HEADING_OPENING = 5
+QUOTED_RE = re.compile(r"[\"“”][^\"“”]*[\"“”]")
 HUB_RE = re.compile(r"\b(bonus|special)\s*(features?|materials?)\b|\bextras\b", re.I)
 MAIN_MENU_RE = re.compile(r"\bmain\s*menu\b", re.I)
 # a button that only gets about: Next, Back, More, Main Menu, Page 2, an arrow (nothing read); it names no page
@@ -6167,12 +6232,14 @@ def route_names(pages, presses):
 
 def heading_kind(heading):
     """The type a page's heading gives its titles, or None: the kind it opens with (its first
-    few words: a page's title, "SCORP TRAILERS"), and only one. Not a hub's: a page of bonus
-    features lists its kinds, its labels printed beside its buttons (The Sorcerer's
-    Apprentice's "BONUS FEATURES ... Deleted Scene ...")."""
+    few words: a page's title, "SCORP TRAILERS"), and only one; a name in quotes left out of
+    them, a song's or a film's, never a kind (Mulan's "“I'll Make A Man Out Of You” Music Video
+    Performed In Mandarin By Jackie Chan"). Not a hub's: a page of bonus features lists its
+    kinds, its labels printed beside its buttons (The Sorcerer's Apprentice's "BONUS FEATURES
+    ... Deleted Scene ...")."""
     if not heading or HUB_RE.search(heading):
         return None
-    opening = " ".join(heading.split()[:5])
+    opening = " ".join(QUOTED_RE.sub(" ", heading).split()[:HEADING_OPENING])
     kinds = {k for k, rx in HEADING_KINDS if re.search(rx, opening, re.I)}
     return kinds.pop() if len(kinds) == 1 else None
 
@@ -6415,6 +6482,8 @@ def menu_titles(out):
         if other and name:
             name += " (another version)"
         page = next((list(x["page"]) for x in xs if x.get("page")), None)
+        # (the names of the pages on its way: for the namer, a name alike on another page -- told_apart)
+        trail = page_trail(pages, tuple(page)) if page and tuple(page) in pages else []
         sure = (out.get("sure") or {}).get(text)            # (how sure RapidOCR was of it)
         # (its other readings, less sure: for when the surest isn't words, plain_names)
         also = [nice_name(_unicon(LISTED_RE.sub("", a), icons)) for a in (out.get("also") or {}).get(text) or []] \
@@ -6426,7 +6495,7 @@ def menu_titles(out):
         described = next((x["description"] for x in xs if x.get("description") and x["text"] == text), "") or \
             next((x["description"] for x in xs if x.get("description")), "")
         extras.append(dict({"title": t, "name": name, "seconds": xs[0]["seconds"], "listed": listed, "kind": kind,
-                            "page": page}, **({"via": via} if via else {}), **({"sure": round(sure, 3)} if sure is not None else {}),
+                            "page": page}, **({"via": via} if via else {}), **({"trail": trail} if trail else {}), **({"sure": round(sure, 3)} if sure is not None else {}),
                            **({"description": described} if described and name else {}),
                            **({"also": [a for a in also if a and a != name]} if also else {}),
                            **({"other": True} if other else {}), **({"film": film} if film else {}),
@@ -6575,8 +6644,8 @@ def _heading_name(heading):
     return "" if not re.search(r"[A-Za-z]{3}", name) or _instructions(name) else name
 
 
-# what an ad is called, in words that say it's an ad (core.AD_RE knows them: a TheDiscDB name
-# like "Previews - Hitch" keeps it an ad for everyone's scans, not the film's own trailer)
+# what an ad is called when the film it's for isn't known, in words that say it's an ad (core.AD_RE knows
+# them: a TheDiscDB name like "Sneak Peeks" keeps it an ad for everyone's scans, not the film's own trailer)
 AD_NAMES = (("Sneak Peeks", r"\bsneak|\bpeeks?\b"), ("Coming Soon", r"\bcoming\s+(soon|attractions?)\b"),
             ("Also Available", r"\bavailable\b"), ("Commercials", r"\bcommercials?\b"),
             ("Advertisements", r"\badvert"), ("Previews", r"\bpreviews?\b|\btrailers?\b"))
@@ -6607,7 +6676,7 @@ def ad_words(xs):
 
 
 def promo_name(xs):
-    """An ad's name from its plays (xs: ad_words'), as ad_name gives it: "Previews - Hitch"."""
+    """An ad's name from its plays (xs: ad_words'), as ad_name gives it: "Hitch"."""
     return ad_name(ad_words(xs))
 
 
@@ -6657,11 +6726,6 @@ def _close(a, b, long=7):
     return _letters_off(a.lower(), b.lower(), most) <= most
 
 
-def _like(word, model):
-    """word in model's letter case: CAPITALS, Capitalised, or as the model has it."""
-    return model.upper() if word.isupper() and len(word) > 1 else model
-
-
 def credit_fix(text, people, is_word):
     """A reading with this film's people's names put right where OCR missed a letter or two
     ("Hagart Hughs": "Hogarth Hughes", The Iron Giant's): a run of words close to one name of
@@ -6690,7 +6754,7 @@ def credit_fix(text, people, is_word):
             if len(run) == len(ws) and fits(ws) and any(unread(t.group(0)) for t in run):
                 same = [n for n in names if len(n) == len(ws) and fits(n)]
                 if len({tuple(x.lower() for x in n) for n in same}) == 1:
-                    fixes.append((run[0].start(), run[-1].end(), " ".join(_like(t.group(0), w) for t, w in zip(run, ws))))
+                    fixes.append((run[0].start(), run[-1].end(), " ".join(_cased(t.group(0), w) for t, w in zip(run, ws))))
                     i += len(ws)
                     done = True
                     break
@@ -6709,7 +6773,7 @@ def credit_fix(text, people, is_word):
             by = {toks[j].group(0).lower() for j in (i - 1, i + 1) if 0 <= j < len(toks)}
             if len(near) == 1 and (len(w) >= 6 or any(
                     next(iter(near)) in {x.lower() for x in n} and by & {x.lower() for x in n} for n in names)):
-                fixes.append((toks[i].start(), toks[i].end(), _like(w, next(iter(near.values())))))
+                fixes.append((toks[i].start(), toks[i].end(), _cased(w, next(iter(near.values())))))
         i += 1
     for a, b, new in reversed(fixes):
         text = text[:a] + new + text[b:]
@@ -7607,6 +7671,9 @@ COPY_ROLES = (Role.DUPLICATE, Role.PLAY_ALL, Role.SEGMENT)
 # what an extra or an ad is called, and what kind of extra, only these say. TheDiscDB's own names are its
 # window's to give (core.submission_labels: a Promo sent as a Trailer). ----
 
+SING_NO_SONG = r"(?:mode|version|edition|on|off)"     # (the one word after "Sing-Along" that's no song: a way to play)
+
+
 def sing_along(name):
     """A sing-along's name, its kind first, as TheDiscDB's Music titles have theirs: "Sing-Along: <song>" -- The Great
     Mouse Detective's "The World's Greatest Criminal Mind Sing-Along Song", "Sing-Along: The World's Greatest Criminal
@@ -7618,22 +7685,29 @@ def sing_along(name):
     quoted = re.match(r"""^["'“‘]?([^"'“”‘’]*\w)["'”’]\s+\S""", song)
     if quoted:
         song = quoted.group(1).strip()
-    if re.match(r"(?:with|to|for|of|and)\b", song, re.I):
-        return " ".join(name.split())         # (no song after it: "Sing-Along with the Movie", Aladdin's, as it reads)
+    # (a note in brackets after it no song either: Beauty and the Beast's "Sing-Along Edition (English Only)")
+    bare = re.sub(r"\s*\([^)]*\)", "", song).strip()
+    if re.match(r"(?:with|to|for|of|and)\b", song, re.I) or re.fullmatch(SING_NO_SONG, bare, re.I):
+        # (no song after it, as it reads: "Sing-Along with the Movie", Aladdin's; "Sing-Along Mode", The Lion King's
+        # and The Little Mermaid's -- test_a_sing_along_button_naming_no_song_keeps_its_words)
+        return " ".join(name.split())
     return "Sing-Along: %s" % song if song else None
 
 
 def ad_name(ad=None):
-    """An ad's name (ad: ad_words'; or {"own": a film it's for}): the words that say it's an ad first
-    ("Previews", "Sneak Peeks"), then its own words ("Previews - Hitch"). Nothing said: "Previews"."""
+    """An ad's name (ad: ad_words'; or {"own": a film it's for}): the film it's for alone, when known ("Hitch";
+    its Promo type says it's an ad). Not known: the words that said it's an ad, as AD_NAMES words them (a menu's
+    "Sneak Peeks" button: "Sneak Peeks"); nothing said (before the menus): "Previews"."""
     ad = ad or {}
-    lead = next((name for name, rx in AD_NAMES if re.search(rx, ad.get("said") or "", re.I)), "Previews")
-    return "%s - %s" % (lead, ad["own"]) if ad.get("own") else lead
+    if ad.get("own"):
+        return ad["own"]
+    return next((name for name, rx in AD_NAMES if re.search(rx, ad.get("said") or "", re.I)), "Previews")
 
 
 def ad_own(name):
-    """What an ad's name (ad_name's) says it's for, its lead taken off: "Previews - Hitch" -> "Hitch". A name
-    saying only that it's an ad ("Previews"), or not one of ad_name's, as it is."""
+    """What an ad's name says it's for, its lead taken off: "Previews - Hitch" -> "Hitch" (labels saved before
+    2026-12-11, when ad_name led with it). A name saying only that it's an ad ("Previews"), or a film's
+    name alone (ad_name's now), as it is."""
     for lead, _ in AD_NAMES:
         rest = (name or "")[len(lead) + 3:].strip() if (name or "").startswith(lead + " - ") else ""
         if rest:
@@ -7707,8 +7781,10 @@ AD_OF_ANOTHER = "a trailer for another film, an ad"
 def play_all_name(text, heading):
     """A Play All's name (the user's, 2026-12-05): "Play All" means nothing away from its page, so its page's heading
     stands in for it -- the heading alone for a button saying no more ("Deleted Scenes"), in its words' place for one
-    saying more ("Play All With Intro": "Deleted Scenes With Intro"). A button not saying "Play All" as read keeps
-    its words. "" for none: no heading to say what a "Play All" plays."""
+    saying more ("Play All With Intro": "Deleted Scenes With Intro"), unless the heading says all that already: the
+    heading alone then (The Lion King's "Deleted & Alternate Scenes With Introductions By Co-Directors…", its Play All
+    "Play All With Introductions By Co-Directors…"). A button not saying "Play All" as read keeps its words. "" for
+    none: no heading to say what a "Play All" plays."""
     words, heading = nice_name(" ".join((text or "").split())), nice_name(" ".join((heading or "").split()))
     m = PLAY_ALL_RE.search(words)
     if not m:
@@ -7717,18 +7793,78 @@ def play_all_name(text, heading):
         return ""
     # (the rest of a "Play All" OCR split, gone too: "PlayAl All")
     rest = (words[:m.start()] + " " + re.sub(r"(?i)^\s*a[li1]{1,3}\b", "", words[m.end():])).strip(" -:,")
-    return nice_name("%s %s" % (heading, rest)) if re.search(r"[A-Za-z]{2}", rest) else heading
+    if not re.search(r"[A-Za-z]{2}", rest) or set(_words(rest)) <= set(_words(heading)):
+        return heading
+    return nice_name("%s %s" % (heading, rest))
+
+
+def _words(text):
+    """text's words, any case, without their punctuation: to tell whether one name says what another does."""
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+# what a page's button may end with that says only what it does, cleaned off it where it names a page's titles
+PAGE_DOES_RE = re.compile(r"(?:[\s:,\-\u2013\u2014]*\b(?:play(?:\s*all)?|watch|view|select|start)\b)+\W*$", re.I)
+
+
+def page_name(words):
+    """A page's name to name its titles by: the button opening it as it reads, less what the button does at its
+    end ("Mushu Breaks The Dragon Play": "Mushu Breaks The Dragon"). "" for none left."""
+    return nice_name(PAGE_DOES_RE.sub("", " ".join((words or "").split())))
+
+
+def _plain(text):
+    """A name's words alone, lower case, for telling names alike apart."""
+    return " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def told_apart(names, trails):
+    """Titles whose names alone don't tell them apart, each named after its page: {key: name}. names: {key: its
+    name}; trails: {key: the names of the pages on the way to it, its own page's last}. The same name on pages
+    reached different ways (the user's, 2026-12-10): every title on those pages named after the nearest page on
+    its way the others don't have as far from their end (_apart) -- Mulan's "Story Sketch" on its Mushu Awakens
+    and Matchmaker Meets Mulan pages: "Mushu Awakens: Story Sketch", that page's "Introduction Story Sketch"
+    too. Names alike on one page, or a title with no way known, left be; a name already its page's kept."""
+    from collections import defaultdict
+    pages = defaultdict(set)
+    for key, name in names.items():
+        if _plain(name) and trails.get(key):
+            pages[_plain(name)].add(tuple(trails[key]))
+    rivals = defaultdict(set)
+    for ways in pages.values():
+        for way in ways:
+            rivals[way] |= ways - {way}
+    out = {}
+    for key, name in names.items():
+        way = tuple(trails.get(key) or ())
+        prefix = _apart(way, rivals[way]) if rivals.get(way) else ""
+        if prefix and not _plain(name).startswith(_plain(prefix)):
+            out[key] = "%s: %s" % (prefix, name)
+    return out
+
+
+def _apart(way, others):
+    """The nearest page name on a way (its own page last) that none of the others' ways has as many pages from its
+    end (page_name's, cleaned); "" when each is shared."""
+    for i in range(1, len(way) + 1):
+        mine = page_name(way[-i])
+        if mine and all(len(o) < i or _plain(page_name(o[-i])) != _plain(mine) for o in others):
+            return mine
+    return ""
 
 
 def name_extras(items, film=None):
     """What each extra is, and what it's called: {key: (type, name, why)}. items: [{"key", "name" (its words,
     put right), "kind" (its page's word on it), "page", "sing" (its page's songs to sing along to),
-    "names_film" (known_films), "via" (its heading, the way there), "play_all" (a page's Play All, named by
-    "heading", its page's: play_all_name), "language" (the film in a language its menus offer, a dub: the
-    language its name -- "Hungarian")}]; film: the disc's film, or the show (None on a disc of several films: each
-    one's trailer is the disc's own). A song to sing along to: Music, "Sing-Along: <song>"; a trailer for
-    another film (other_films): a Promo named as the menus' other ads are, "Previews - Daddy Day Care", why
-    AD_OF_ANOTHER; an Easter egg as one; the rest by title_kind. why: "" where the menus said it outright."""
+    "names_film" (known_films), "via" (its heading, the way there), "trail" (the names of the pages on the way to
+    it, its own page's last), "play_all" (a page's Play All, named by "heading", its page's: play_all_name),
+    "language" (the film in a language its menus offer, a dub: the language its name -- "Hungarian")}]; film: the
+    disc's film, or the show (None on a disc of several films: each one's trailer is the disc's own). A song to
+    sing along to: Music, "Sing-Along: <song>"; a trailer for another film (other_films): a Promo named as the
+    menus' other ads are, "Daddy Day Care", why AD_OF_ANOTHER; an Easter egg as one; the rest by
+    title_kind. A name too plain to tell its title by, one fix for each way (the user's, 2026-12-10): a button
+    saying only what it does ("Play") named by its page (page_name), the same name on pages reached different
+    ways after its page (told_apart). why: "" where the menus said it outright."""
     out, trailers = {}, []
     for it in items:
         if it.get("language"):
@@ -7746,7 +7882,12 @@ def name_extras(items, film=None):
         if re.search(r"\beaster\s*egg", it.get("name") or "", re.I):
             out[it["key"]] = (Type.EXTRA, "Easter Egg", "")
             continue
-        kind, name = title_kind(it.get("name"), it.get("kind"))
+        name = it.get("name")
+        if it.get("trail") and _nav_only(name):
+            # (its button saying only what it does, its page's name its own -- Hocus Pocus's "We Love Hocus Pocus:
+            # Trivia And Treats Edition" page, its "Play": test_a_button_saying_only_play_is_named_by_its_page)
+            name = page_name(it["trail"][-1]) or name
+        kind, name = title_kind(name, it.get("kind"))
         # (its words as read: "Sing-Along: <song>" has its kind taken off by title_kind)
         if it.get("sing") or SING_RE.search(it.get("name") or ""):
             kind, name = Type.MUSIC, sing_along(name)
@@ -7755,6 +7896,12 @@ def name_extras(items, film=None):
             trailers.append(dict(it, name=name))
     for key, other in other_films(trailers, film).items():
         out[key] = (Type.PROMO, ad_name({"own": other}), AD_OF_ANOTHER)
+    # (the same name on pages reached different ways: each after its page -- not a Play All, named by its page
+    # already, nor a dub or an ad)
+    own = {it["key"]: out[it["key"]][1] for it in items if it["key"] in out and not it.get("play_all")
+           and not it.get("language") and out[it["key"]][0] != Type.PROMO}
+    for key, name in told_apart(own, {it["key"]: it.get("trail") for it in items}).items():
+        out[key] = (out[key][0], name, out[key][2])
     return out
 
 

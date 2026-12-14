@@ -327,6 +327,19 @@ def fitted_label(parent, text, style="TLabel", width=30):
     return lbl
 
 
+INERT_MOST = 48      # characters: Edit titles' type, name, season and episode boxes, the row a copy or Play All spans
+PICKED_MOST = 56     # characters: Choose titles' Title column
+
+
+def capped_label(parent, text, style="TLabel", most=40):
+    """A label as wide as its text, up to most characters: past that, fitted_label's (cut short with an ellipsis,
+    the whole text in a tooltip), so a long name can't stretch the window (The Lion King's deleted scenes'
+    Play All -- test_a_long_name_in_a_list_of_titles_is_cut_short_with_the_whole_in_a_tooltip)."""
+    if len(text) <= most:
+        return ttk.Label(parent, text=text, style=style)
+    return fitted_label(parent, text, style, most)
+
+
 def tree_fonts():
     """The fonts a Treeview's cells and headings are drawn in."""
     style = ttk.Style()
@@ -1000,6 +1013,7 @@ class App:
         self.titles_dialog = None     # Edit titles, while it's open (Detect titles fills it)
         self._menus_again = None      # a disc to identify again from its menus (Detect titles found several films)
         self._before = None           # the case on the desk before a scan cleared it: the scan's state (its stakeout kept)
+        self._finishing = False       # a known disc shown, its scan still running (scan_shown): Rip, Edit titles wait
         self.scan_job = None          # (the scan running: a client.Request, its cancel() calls it off)
         # the work, asked of serve (client.Client: its own process; in-process for the tests): this window only
         # shows what it's told
@@ -2412,8 +2426,8 @@ class App:
         self.options_changed()
 
     def choose_titles(self):
-        """Rip ▾ > Choose titles: what to rip."""
-        if self.rep:
+        """Rip ▾ > Choose titles: what to rip (not while a case shown early is still being scanned)."""
+        if self.rep and not self._finishing:
             TitlePicker(self.root, self)
 
     def edit_titles(self):
@@ -2423,7 +2437,7 @@ class App:
         if v is not None and v.alive():
             v.top.lift()
             v.top.focus_force()
-        elif self.rep:
+        elif self.rep and not self._finishing:     # (a case shown early: its titles not settled yet)
             TitlesDialog(self.root, self, self.rep["content_hash"], display_title(self.rep), rep=self.rep)
 
     def labels_changed(self, h):
@@ -2554,26 +2568,52 @@ class App:
         cmd = self.scan_command(drive, bool(again))
         di.logger.info(i18n.log("scan: disc-detective {options}", options=shown_cli(cmd)))
         # (the case on the desk before: its state, the same disc's stakeout kept -- handed in, never looked up)
-        req = self.engine.request(cmd, state=self._before, on_event=self.engine_events())
+        events, early = self.engine_events(), []
+
+        def heard(ev):
+            if ev.get("event") == "identified" and ev.get("report"):     # (a known disc: shown, the scan goes on)
+                early.append(ev["report"])
+                self.post(self.tell, lambda r=ev["report"]: self.scan_shown(r))
+            events(ev)
+        req = self.engine.request(cmd, state=self._before, on_event=heard)
         self.scan_job = req
         try:
             req.wait()
         finally:
             self.scan_job = None
         rep = req.result
+        called_off = bool(early) and req.error is not None and req.error["code"] == "cancelled"
+        if called_off:                   # (called off once it was shown: the case as far as the scan got, no failure)
+            rep, req.error = early[-1], None
         # (taken out once the disc's been read, a step left out for it: no answer shown for a disc that isn't in)
         if req.error is None and self.disc_gone(drive):
             di.logger.info(i18n.log("scan of {drive}: {error}", drive=drive, error="the disc was removed"))
             req.error = {"code": "disc-removed", "message": "the disc was removed"}
         if req.error is None:
             self.post(self.tell, lambda: self.scan_done(rep, None))   # once the story has been told
+            if called_off:
+                self.post(self.tell, lambda: self.set_outcome(_("Called off: the case as the scan had it"), th.WAX))
         else:
             msg, gone = req.error["message"], req.error["code"] == "disc-removed"
             self.post(self.tell, lambda: self.scan_done(None, msg, gone))
 
+    def scan_shown(self, rep):
+        """A known disc shown as soon as the scan has it ("identified": your case files' or TheDiscDB's word), the
+        rest of the scan still running: Rip and Edit titles wait for its answer (scan_done), a light by Rip says
+        so. The user's, 2026-12-11."""
+        if self.ejected(rep.get("path")):
+            return
+        self._finishing = True
+        self.show_case(rep)
+        self.set_busy(True)
+        self.set_background(_("Finishing the scan: Rip opens when it's done"))
+
     def scan_done(self, rep, err, gone=False):
         self.show_progress(False)
         self.set_busy(False)
+        if self._finishing:              # (shown early: its light by Rip goes, Rip and Edit titles open)
+            self._finishing = False
+            self.set_background(None)
         self.show_update()               # (the scan may have refreshed the weekly index, and looked for a newer version)
         if not err and rep and self.ejected(rep.get("path")):
             err, gone = "the disc was removed", True       # (out while the story was told: nothing shown of it)
@@ -2588,7 +2628,7 @@ class App:
             self.set_case("none")
             self.set_outcome(_("Scan failed: details in the case notes"), th.WAX)
             return
-        old = self.rep or self._before   # (a scan clears the desk first: the case before it)
+        old = self._before or self.rep   # (a scan clears the desk first: the case before it, not one shown early)
         self._before = None
         if not rep.get("menu_found") and old is not rep and old and old.get("menu_found") and \
                 old.get("content_hash") == rep.get("content_hash"):
@@ -2607,6 +2647,26 @@ class App:
         if d is not None and d.alive() and d.rep is not None and d.h == rep.get("content_hash"):
             d.rescanned(rep)
         self.set_busy(False)
+        self.show_case(rep)
+        if self.titles_waiting():
+            di.logger.info(i18n.log("the menus named {count} titles, waiting to be confirmed in Edit titles", count=len(self.titles_waiting())))
+        self.show_waiting()
+        if self.lab_reading(rep, again=True)["whole"]:     # read by MakeMKV before
+            self.set_background(_("Lab report on file"), th.GREEN_DOT)
+        if self._answer_saved == rep["content_hash"]:        # rescanned after you corrected it
+            self._answer_saved = None
+            self.set_outcome(_("Saved to your case files"), th.GREEN_DOT)
+        if rep.get("personal_hit"):      # in your case files: the lab reads it, if it hasn't yet
+            self.prescan(rep)
+        if rep.get("menu_found"):        # several films now: their menus say which title each is
+            answer = films_by_menus(rep, rep["menu_found"])
+            if answer:
+                self.films_answer(rep, answer)
+
+    def show_case(self, rep):
+        """The case on the desk as rep has it: its name, facts, picture, match and standing (scan_done's, and
+        scan_shown's while the scan finishes)."""
+        self.rep = rep
         self._build_rip_menu()
         name, year = split_title(display_title(rep))
         self.title_lbl.config(text=name)
@@ -2656,20 +2716,6 @@ class App:
         else:
             msg = _("Still a mystery: Choose the match to say what it is")
         self.set_status(msg, tone)
-        if self.titles_waiting():
-            di.logger.info(i18n.log("the menus named {count} titles, waiting to be confirmed in Edit titles", count=len(self.titles_waiting())))
-        self.show_waiting()
-        if self.lab_reading(rep, again=True)["whole"]:     # read by MakeMKV before
-            self.set_background(_("Lab report on file"), th.GREEN_DOT)
-        if self._answer_saved == rep["content_hash"]:        # rescanned after you corrected it
-            self._answer_saved = None
-            self.set_outcome(_("Saved to your case files"), th.GREEN_DOT)
-        if rep.get("personal_hit"):      # in your case files: the lab reads it, if it hasn't yet
-            self.prescan(rep)
-        if rep.get("menu_found"):        # several films now: their menus say which title each is
-            answer = films_by_menus(rep, rep["menu_found"])
-            if answer:
-                self.films_answer(rep, answer)
 
     def titles_waiting(self):
         """Titles the scan's own stakeout named that you haven't confirmed yet (Edit titles)."""
@@ -3857,7 +3903,7 @@ class TitlePicker:
             v = tk.BooleanVar(value=t["id"] in self.current)
             self.vars[t["id"]] = v
             ttk.Checkbutton(body, variable=v).grid(row=r, column=0, sticky="w")
-            ttk.Label(body, text=self.what(t)).grid(row=r, column=1, sticky="w", padx=(0, 10))
+            capped_label(body, self.what(t), "TLabel", PICKED_MOST).grid(row=r, column=1, sticky="w", padx=(0, 10))
             idc = ttk.Frame(body)
             idc.grid(row=r, column=2, sticky="w", padx=(0, 10))
             ttk.Label(idc, text=t["id"], style="Sub.TLabel").pack(side="left")
@@ -4131,8 +4177,12 @@ class TitlesDialog:
 
     # ---- what each title is ----
     def load(self):
-        """The rows, and each row's best word (keeping what you've made yours here already)."""
+        """The rows, and each row's best word (keeping what you've made yours here already). The labels as the disc
+        on the desk has them now: a rescan's or Detect titles' (which puts in new ones, the menus' read better --
+        Thor: Ragnarok's 00713, kept as first read till cleared by hand; test_a_menus_label_read_better_shows_at_once)."""
         stored = self.stored
+        if self.rep is not None and "labels" in self.rep:
+            self.mine = self.rep["labels"]
         if self.rep is not None:
             titles = [{"id": t["id"], "role": t["role"], "duration": t["duration"], "note": t.get("note"),
                        "clips": t.get("clip_list") or [], "episode_index": t.get("episode_index"),
@@ -4177,6 +4227,9 @@ class TitlesDialog:
         detected = (self.rep or {}).get("detected") or {}
         for t in self.rows:
             tid = t["id"]
+            if self.cleared(tid):
+                self.fill_cleared(t, detected, guesses)
+                continue
             if self.state.get(tid) and (self.state[tid]["ok"] or self.changed(tid)):
                 continue                          # changed or confirmed here: stays
             word, source = title_word(t, self.mine, self.items, detected, guesses)
@@ -4200,6 +4253,23 @@ class TitlesDialog:
     def changed(self, tid):
         s = self.state[tid]
         return any(s[k].strip() != s["was"][k].strip() for k in self.FIELDS)
+
+    def cleared(self, tid):
+        """A row you've emptied here (it had a word, now none: no type, name, season or episode), not saved yet."""
+        s = self.state.get(tid)
+        return bool(s) and not any(s[k].strip() for k in self.FIELDS) and any(s["was"][k].strip() for k in self.FIELDS)
+
+    def fill_cleared(self, t, detected, guesses):
+        """A row you emptied, filled by a scan come back while it's open (a rescan, Detect titles): the word it'd
+        have without the label you cleared -- TheDiscDB's, the menus', the scan's guess -- as if typed in, saved on
+        Save (the user's, 2026-12-11: no save and reopen first; Toy Story 2's 00307). Its old word stays its "was",
+        so the label you cleared goes when that's saved. test_a_cleared_row_takes_a_rescans_word_before_saving"""
+        tid = t["id"]
+        word, _source = title_word(t, {k: v for k, v in self.mine.items() if k != tid}, self.items, detected, guesses)
+        self.state[tid].update({"type": word.get("type") or "",
+                                "title": word.get("text") or join_title(word.get("title"), word.get("description")),
+                                "season": str(word["season"]) if word.get("season") else "",
+                                "episode": str(word["episode"]) if word.get("episode") else ""})
 
     def discdb_item(self, t):
         return discdb_item(self.items, t)
@@ -4348,7 +4418,8 @@ class TitlesDialog:
                  if (t.get("spoken") or {}).get("copy_of") else _("The film in {language}", language=self.dub(t)))
                 if self.dub(t) else
                 _("Picture-in-picture mode of {title}", title=self.pip(t)) if self.pip(t) else play_all_text(t.get("note")))
-            ttk.Label(g, text=said, style="Sub.TLabel").grid(row=r, column=col["TYPE"], columnspan=4, sticky="w", padx=(0, 6))
+            capped_label(g, said, "Sub.TLabel", INERT_MOST).grid(row=r, column=col["TYPE"], columnspan=4, sticky="w",
+                                                                padx=(0, 6))
             # (to put right all the same: its type and name brought in)
             pen = th.link(g, "", lambda: self.unlock(tid), style="DeskLink.TLabel", icon="edit")
             pen.grid(row=r, column=col[""], sticky="w")
@@ -4517,8 +4588,6 @@ class TitlesDialog:
         if not self.alive():
             return
         self.rep = rep
-        if "labels" in rep:
-            self.mine = rep["labels"]
         self.films_of(rep)
         self.load()
         self.refill()

@@ -94,9 +94,10 @@ def test_titles_seen_on_another_disc_take_its_label(tmp_path, monkeypatch):
     con.close()
 
 
-def test_the_scan_labels_titles_seen_on_another_disc(tmp_path, monkeypatch):
+def test_the_scan_labels_titles_seen_on_another_disc(tmp_path, monkeypatch, caplog):
     """The scan's step: a title nothing names gets the other disc's label, as the scan's (LABEL_SEEN), its role
-    following it (a Promo an ad); yours and the menus' stay; an earlier one brought up to date; a DVD skipped."""
+    following it (a Promo an ad); yours and the menus' stay; an earlier one brought up to date; a DVD skipped.
+    Logged as the user put it (2026-12-10): the title, its label, the other disc's hash and title."""
     con = core.library_open(str(tmp_path / "lib.sqlite"))
     h = "C" * 32
     lab = lambda kind, name, source=None: dict({"type": kind, "title": name, "season": None, "episode": None},
@@ -111,7 +112,9 @@ def test_the_scan_labels_titles_seen_on_another_disc(tmp_path, monkeypatch):
            "labels": {"00261.mpls": lab(Type.EXTRA, "My Own"), "00262.mpls": lab(Type.PROMO, "Planes!", core.LABEL_MENUS),
                       "00263.mpls": lab(Type.PROMO, "Old Name", core.LABEL_SEEN)}}
     args = types.SimpleNamespace(library=con)
-    scan.Scan.seen_before(args, rep)
+    with caplog.at_level("INFO", logger=core.logger.name):
+        scan.Scan.seen_before(args, rep)
+    assert "00260.mpls labelled Promo Disney Movie Rewards from AAAAAAAA 00272.mpls" in caplog.text
     saved = core.get_labels(con, h)
     assert saved["00260.mpls"]["title"] == "Disney Movie Rewards" and saved["00260.mpls"]["source"] == core.LABEL_SEEN
     assert saved["00263.mpls"]["title"] == "Peter Pan"
@@ -129,11 +132,12 @@ def test_the_scan_labels_titles_seen_on_another_disc(tmp_path, monkeypatch):
     con.close()
 
 
-def test_what_another_discs_menu_files_call_their_own_is_the_menus_own_here(tmp_path, monkeypatch):
+def test_what_another_discs_menu_files_call_their_own_is_the_menus_own_here(tmp_path, monkeypatch, caplog):
     """Toy Story 3's audio set-up (00303) is, file for file, Toy Story's 00201, which Toy Story's menu files call
     their own ("maximizerSpeaker"): the menu's own here too (Role.MENU), its note naming where from. An older
     scan's word (junk, its note the menu's own) counts; the same encode only doesn't (an even still's length),
-    nor a title only seen so elsewhere, nor one you labelled."""
+    nor a title only seen so elsewhere, nor one you labelled. Logged as the user put it (2026-12-10), unlike a label
+    carried over: "reclassified as menu content due to" the other disc's hash and title."""
     _prints(monkeypatch, {b"setup": _eps(STILL), b"setup2": _eps(STILL), b"other": _eps(STILL, [600] * 8),
                           b"card": _eps(TRAILER)})
     con = core.library_open(str(tmp_path / "lib.sqlite"))
@@ -158,9 +162,13 @@ def test_what_another_discs_menu_files_call_their_own_is_the_menus_own_here(tmp_
                                                                       "00310.mpls": "00202.mpls"}
     rep = {"format": "Blu-ray", "content_hash": ts3, "titles": titles,
            "labels": {"00306.mpls": {"type": Type.OTHER, "title": "Screen Calibration", "season": None, "episode": None}}}
-    scan.Scan.seen_before(types.SimpleNamespace(library=con), rep)
+    with caplog.at_level("INFO", logger=core.logger.name):
+        scan.Scan.seen_before(types.SimpleNamespace(library=con), rep)
+    assert "00303.mpls reclassified as menu content due to AAAAAAAA 00201.mpls" in caplog.text
     by = {t["id"]: t for t in rep["titles"]}
-    assert by["00303.mpls"]["role"] == "menu" and "A" * 8 + "'s 00201.mpls" in by["00303.mpls"]["note"]
+    # (its note as its log line, the user's, 2026-12-10: the other disc's hash, then its title)
+    assert by["00303.mpls"]["role"] == "menu"
+    assert by["00303.mpls"]["note"] == "reclassified as menu content due to AAAAAAAA 00201.mpls"
     assert by["00304.mpls"]["role"] == "extra" and by["00306.mpls"]["role"] == "extra"
     assert by["00310.mpls"]["role"] == "menu"
     con.close()

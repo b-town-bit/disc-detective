@@ -2047,6 +2047,38 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     d.close()
 
 
+def test_a_long_name_in_a_list_of_titles_is_cut_short_with_the_whole_in_a_tooltip(gui, tmp_path, monkeypatch):
+    """The Lion King's deleted scenes' Play All, named by its heading and button (147 characters), stretched Edit
+    titles past the screen: a name past INERT_MOST (PICKED_MOST in Choose titles) is cut short with an ellipsis,
+    its whole in a tooltip; a short one as it is, with none."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    tips = []
+    real = dd_app.th.Tooltip
+    monkeypatch.setattr(dd_app.th, "Tooltip", lambda widget, text, *a, **kw: tips.append((widget, text)) or real(widget, text, *a, **kw))
+    app = dd_app.App(root)
+    long = "Deleted & Alternate Scenes With Introductions By Co-Directors Roger Allers And Rob Minkoff " * 2
+    rep = {"content_hash": "8" * 32, "format": "Blu-ray", "kind": "movie", "best_guess": "Film (2001)", "path": str(tmp_path),
+           "candidates": [{"kind": "movie", "name": "Film", "year": 2001, "imdb_id": "tt0000001", "score": 90}],
+           "titles": [{"id": "Title 1", "role": "feature", "duration": 6000},
+                      {"id": "Title 2", "role": "play-all", "duration": 600,
+                       "note": 'plays Title 3, Title 4 -- the menus call it "%s" (DeletedScene)' % long.strip()},
+                      {"id": "Title 3", "role": "extra", "duration": 300}, {"id": "Title 4", "role": "extra", "duration": 300}],
+           "labels": {}}
+    app.rep = rep
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    d.show_all.set(True)
+    d.refill()
+    whole = dd_app.play_all_text(rep["titles"][1]["note"])
+    [lbl] = [w for w, t in tips if w.winfo_exists() and w.cget("width") and int(w.cget("width")) == dd_app.INERT_MOST]
+    pump(lambda: str(lbl.cget("text")).endswith("…"))
+    assert [t() for w, t in tips if w is lbl] == [whole]
+    assert str(lbl.cget("text")).endswith("…") and len(str(lbl.cget("text"))) < len(whole)
+    d.close(ask=False)
+    short = dd_app.capped_label(root, "Deleted Scenes", "TLabel", dd_app.INERT_MOST)
+    assert str(short.cget("width")) in ("", "0") and short.cget("text") == "Deleted Scenes"
+
+
 def test_the_menu_button_that_plays_a_title(gui, tmp_path, monkeypatch):
     """Edit titles: a title a menu button plays (Detect titles saw the page) has a picture beside
     it; clicked, the page shows with the button outlined and what was read on it."""
@@ -2134,6 +2166,34 @@ def test_redrawing_the_details_keeps_the_layout(gui, monkeypatch):
     app.show_details(rep)                                       # changed: redrawn, in the same place
     assert row() == before and app.details.winfo_children() != shown
     assert any(str(w.cget("text")) == "ANOTHER_DISC" for w in app.details.winfo_children() if w.winfo_class() == "TLabel")
+
+
+def test_a_known_disc_shows_at_once_rip_waiting_for_the_scan(gui, monkeypatch):
+    """Mulan BD, 2026-12-11: TheDiscDB knew it from the start, yet it showed 47 s later. A known disc shown as
+    soon as the scan says so ("identified", scan_shown) while the rest runs: Rip and Edit titles wait for the
+    scan's answer, a light by Rip says why; its answer (scan_done) opens them."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    monkeypatch.setattr(dd_app.App, "makemkv_exe", lambda self: "makemkvcon.exe")
+    app = dd_app.App(root)
+    rep = {"content_hash": "8" * 32, "format": "Blu-ray", "kind": "movie", "best_guess": "Mulan (1998)",
+           "status": "identified (TheDiscDB)", "discdb": {"hit": {"title": "Mulan", "year": 1998}},
+           "candidates": [{"kind": "movie", "name": "Mulan", "year": 1998, "imdb_id": "tt0120762", "score": 100}],
+           "titles": [{"id": "00800.mpls", "role": "feature", "duration": 5270}], "facts": {}}
+    app.set_busy(True)                                          # (a scan under way)
+    app.scan_shown(dict(rep))
+    root.update()
+    assert app.title_lbl.cget("text") == "Mulan"
+    assert str(app.rip_btn.button.cget("state")) == "disabled" and str(app.rip_btn.arrow.cget("state")) == "disabled"
+    assert app.bg_box.winfo_manager() and str(app.bg_lbl.cget("text")).startswith("Finishing the scan")
+    app.edit_titles()
+    assert app.titles_dialog is None or not app.titles_dialog.alive()
+    app.scan_done(dict(rep), None)
+    root.update()
+    assert str(app.rip_btn.button.cget("state")) == "normal" and not app.bg_box.winfo_manager()
+    app.edit_titles()
+    assert app.titles_dialog is not None and app.titles_dialog.alive()
+    app.titles_dialog.close()
 
 
 def test_the_fingerprint_shows_whole_on_hover_and_copies_whole(gui, monkeypatch):
@@ -2802,11 +2862,11 @@ def test_the_scan_runs_the_discs_program(monkeypatch):
     assert app.program_map("E:", rep) is None                            # (never fails the scan)
 
 
-def test_the_authors_shorthand_gives_way_to_thediscdbs_fuller_names_everywhere(monkeypatch, tmp_path):
-    """Enchanted (the user's, 2026-12-05): its streams.xml notes ("Lock Hair") under TheDiscDB's fuller names ("A
-    Lock Of Prince Edward's Hair", a Deleted Scene). Not saved as the menus' labels (one saved before goes), the
-    menus' word on it TheDiscDB's from then on -- the plan's names (plan.all_labels) as Edit titles' -- and nothing
-    waiting for you. A note TheDiscDB names the same is saved as before."""
+def test_enchanteds_titles_are_named_by_their_buttons_not_the_authors_notes(monkeypatch, tmp_path):
+    """Enchanted (the user's, 2026-12-10): its streams.xml notes ("Lock Hair") are only a dictionary to put readings
+    right by; its titles are named by their buttons' words ("A Lock Of Prince Edward's Hair"), saved as the menus'
+    labels as any reader's are, a note's label an earlier scan saved put right by them. The scan hands the reader
+    its read and a place for the button pictures."""
     import types
     from disc_detective import bdmenus, plan
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
@@ -2815,7 +2875,12 @@ def test_the_authors_shorthand_gives_way_to_thediscdbs_fuller_names_everywhere(m
     entries = [{"name": "FPL_MainFeature", "playlist": "00001.mpls", "fps": None, "seconds": None},
                {"name": "SF_DS_1", "playlist": "00008.mpls", "fps": None, "seconds": None},
                {"name": "SF_B_0", "playlist": "00002.mpls", "fps": None, "seconds": None}]
-    monkeypatch.setattr(bdmenus, "streams_film", lambda root: (entries, {"00008.mpls": "Lock Hair", "00002.mpls": "Bloopers"}))
+    given = []
+
+    def streams(root, read=None, crops=None):
+        given.append((callable(read), crops is not None))
+        return entries, {"00008.mpls": "A Lock Of Prince Edward's Hair", "00002.mpls": "Bloopers"}
+    monkeypatch.setattr(bdmenus, "streams_film", streams)
     monkeypatch.setattr(bdmenus, "project_pieces", lambda titles, labels: {})
     monkeypatch.setattr(bdmenus, "project_play_alls", lambda titles, entries: [])
     monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
@@ -2832,9 +2897,11 @@ def test_the_authors_shorthand_gives_way_to_thediscdbs_fuller_names_everywhere(m
                       {"id": "00008.mpls", "role": "extra", "duration": 90, "clip_list": "00008"},
                       {"id": "00002.mpls", "role": "extra", "duration": 200, "clip_list": "00002"}]}
     dd_scan.Scan().bd_menus("E:\\", args, rep)
-    assert sorted(core.get_labels(con, h)) == ["00001.mpls", "00002.mpls"]         # (the shorthand label gone)
+    assert given == [(True, True)]          # (the scan hands the reader its OCR and a place for button pictures)
+    saved = core.get_labels(con, h)
+    assert saved["00008.mpls"]["title"] == "A Lock Of Prince Edward's Hair"     # (the note's label put right)
     names = plan.all_labels(rep)
-    assert (names["00008.mpls"]["type"], names["00008.mpls"]["title"]) == ("DeletedScene", "A Lock Of Prince Edward's Hair")
+    assert names["00008.mpls"]["title"] == "A Lock Of Prince Edward's Hair"
     assert names["00002.mpls"]["title"] == "Bloopers" and not rep.get("staked_out")
     con.close()
 
@@ -3189,6 +3256,69 @@ def test_edit_titles_shows_each_films_extras_and_follows_a_rescan(gui, monkeypat
     assert d.films["Title 1"]["name"] == "In the Navy" and d.coll_name.get() == "In the Navy & Hold That Ghost"
     assert words("Title 1")[0].startswith("In the Navy") and words("Title 4") == ["In the Navy"]
     d.close()
+
+
+def test_a_cleared_row_takes_a_rescans_word_before_saving(gui, monkeypatch, tmp_path):
+    """Toy Story 2's 00307: a label cleared in Edit titles, the disc rescanned with it open -- the row stayed blank
+    until saved and reopened. Now an emptied row takes the scan's word (the menus', not the label cleared) then and
+    there, saved on Save; a row you typed in keeps your words."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    rep = {"content_hash": "7" * 32, "format": "Blu-ray", "kind": "movie", "best_guess": "Film (2001)", "path": str(tmp_path),
+           "candidates": [{"kind": "movie", "name": "Film", "year": 2001, "imdb_id": "tt0000001", "score": 90}],
+           "titles": [{"id": "00800.mpls", "role": "feature", "duration": 6000},
+                      {"id": "00307.mpls", "role": "extra", "duration": 600},
+                      {"id": "00308.mpls", "role": "extra", "duration": 600}],
+           "labels": {"00307.mpls": {"type": "Extra", "title": "Celebrating Our Friend Joe Ranft"},
+                      "00308.mpls": {"type": "Extra", "title": "Old Name"}},
+           "detected": {"00307.mpls": {"type": "Extra", "title": "Celebrating Our Friend Joe RanFt", "note": "from the menus"},
+                        "00308.mpls": {"type": "Extra", "title": "Menu Name", "note": "from the menus"}}}
+    app.rep = rep
+    app.extras.set(True)
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert d.state["00307.mpls"]["title"] == "Celebrating Our Friend Joe Ranft"
+    d.clear_row("00307.mpls")
+    d.vars["00308.mpls"]["title"].set("Typed Here")
+    d.rescanned(dict(rep))
+    assert (d.state["00307.mpls"]["type"], d.state["00307.mpls"]["title"]) == ("Extra", "Celebrating Our Friend Joe RanFt")
+    assert d.vars["00307.mpls"]["title"].get() == "Celebrating Our Friend Joe RanFt"
+    assert d.state["00308.mpls"]["title"] == "Typed Here"                  # (typed in: yours, kept)
+    assert d.changed("00307.mpls")                                         # (saved on Save, the label cleared going)
+    d.close(ask=False)
+
+
+def test_a_menus_label_read_better_shows_at_once(gui, monkeypatch, tmp_path):
+    """Thor: Ragnarok's 00713: a name the menus' files gave (saved as theirs, LABEL_MENUS), read better by Detect
+    titles with Edit titles open -- the row kept the old reading ("GrandmasteR and ToPaz") until cleared by hand:
+    the dialog still held the labels it opened with, Detect titles having put new ones on the case. Now the row
+    follows the new reading, a rescan's too; one you typed stays."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    old = {"type": "DeletedScene", "title": "GrandmasteR and ToPaz", "source": "menus"}
+    rep = {"content_hash": "7" * 32, "format": "Blu-ray", "kind": "movie", "best_guess": "Film (2001)", "path": str(tmp_path),
+           "candidates": [{"kind": "movie", "name": "Film", "year": 2001, "imdb_id": "tt0000001", "score": 90}],
+           "titles": [{"id": "00800.mpls", "role": "feature", "duration": 6000},
+                      {"id": "00713.mpls", "role": "extra", "duration": 600},
+                      {"id": "00714.mpls", "role": "extra", "duration": 600}],
+           "labels": {"00713.mpls": old, "00714.mpls": {"type": "DeletedScene", "title": "Mine"}},
+           "detected": {"00713.mpls": dict(old, exact=True, note="from the menus")}}
+    app.rep = rep
+    app.extras.set(True)
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    assert d.state["00713.mpls"]["title"] == "GrandmasteR and ToPaz"
+    new = dict(old, title="Grandmaster and Topaz")
+    # (as Detect titles' answer from the disc's files puts it on the case: new labels, then the dialog told)
+    rep["labels"] = {"00713.mpls": new, "00714.mpls": rep["labels"]["00714.mpls"]}
+    rep["detected"] = {"00713.mpls": dict(new, exact=True, note="from the menus")}
+    d.detected()
+    assert d.state["00713.mpls"]["title"] == "Grandmaster and Topaz"
+    assert d.state["00714.mpls"]["title"] == "Mine"
+    newer = dict(old, title="Grandmaster & Topaz")                         # (and a rescan's, as before)
+    d.rescanned(dict(rep, labels={"00713.mpls": newer, "00714.mpls": rep["labels"]["00714.mpls"]}))
+    assert d.state["00713.mpls"]["title"] == "Grandmaster & Topaz"
+    d.close(ask=False)
 
 
 def test_a_rescan_keeps_what_the_menus_said(gui, monkeypatch, tmp_path):
@@ -3786,6 +3916,7 @@ def test_detect_titles_reads_a_menu_project_again_with_no_stakeout(gui, monkeypa
     def bd_seen(self, drive, args, rep):
         seen.append(drive)
         rep["detected"] = {"00758.mpls": {"type": "Music", "title": "Shining Star", "note": "its menu button"}}
+        return True                                             # (its files named titles: no crawl)
     monkeypatch.setattr(dd_scan.Scan, "bd_menus", bd_seen)
     monkeypatch.setattr(dd_scan.Scan, "stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Unsupported("BD-J")))
     outcomes = []
