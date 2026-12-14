@@ -74,6 +74,7 @@ The unlock is let go when its disc leaves the drive:
 | `status` | `text`, `tone` | a line for the user, in the language the program was started in |
 | `notice` | `what` | something to tell the user, in your own words (`unsupported`, `no-vlc`, `no-makemkv`, `other-disc`, ...) |
 | `found` | `what`, ... | a result as it settles (`match`: what the disc was identified as; `titles`: what Detect titles named) |
+| `identified` | `report` | a scan's disc is known (your case files or TheDiscDB name it): its report so far, to show at once. The scan goes on (the cover's words, menus, credits); its titles aren't settled until `done` |
 | `error` | `code`, `message` | the request ended without an answer |
 | `done` | `result` | the request's answer |
 

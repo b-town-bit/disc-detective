@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.5.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-09 11:04-0600\n"
+"POT-Creation-Date: 2026-12-14 08:56-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -381,6 +381,14 @@ msgstr ""
 #: disc_detective/core.py
 #, python-brace-format
 msgid "TheDiscDB index: {discs} discs, built {date}"
+msgstr ""
+
+#: disc_detective/core.py
+#, python-brace-format
+msgid ""
+"{title}: the film ({film}) with only {kept} of its {all} sound tracks "
+"({langs}): a sound its menus pick, e.g. descriptive audio or a "
+"commentary; a copy of it"
 msgstr ""
 
 #: disc_detective/core.py
@@ -790,6 +798,11 @@ msgstr ""
 #: disc_detective/makemkv.py
 #, python-brace-format
 msgid "couldn't clear our playlists from {root}: {error}"
+msgstr ""
+
+#: disc_detective/menunotes.py
+#, python-brace-format
+msgid "menu notes: {jar} not read ({error})"
 msgstr ""
 
 #: disc_detective/menus.py
@@ -1222,6 +1235,11 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
+msgid "the cover's words couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
 msgid ""
 "{titles}: each as long as {films}, which is which unknown: settled by "
 "their menus and credits"
@@ -1315,6 +1333,10 @@ msgid ""
 msgstr ""
 
 #: disc_detective/scan.py
+msgid "menus: no reader of menu files fits this disc"
+msgstr ""
+
+#: disc_detective/scan.py
 #, python-brace-format
 msgid "the disc's menu files name {count} of its titles: saved"
 msgstr ""
@@ -1333,16 +1355,12 @@ msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
-msgid ""
-"{title} is {other_title} of another disc of yours ({disc}), clip for "
-"clip: labelled as it is there ({label})"
+msgid "{title} labelled {label} from {disc} {other_title}"
 msgstr ""
 
 #: disc_detective/scan.py
 #, python-brace-format
-msgid ""
-"{title} is {other_title} of another disc of yours ({disc}), file for "
-"file, which its menu's files call their own: the menu's own here too"
+msgid "{title} reclassified as menu content due to {disc} {other_title}"
 msgstr ""
 
 #: disc_detective/scan.py

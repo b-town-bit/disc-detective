@@ -257,6 +257,26 @@ def _film(i, cells, audio=("en",)):
             "audio": [{"lang": x, "kind": ""} for x in audio], "subs": []}
 
 
+def test_the_film_with_only_some_of_its_sound_tracks_is_a_copy_of_it():
+    """Thor: The Dark World (Blu-ray): 00801 plays the film's clip alone (no 0.8 s logo before it) with one of
+    the film's six sound tracks, the English 2.0 Descriptive Video Service one its menus' audio setting picks.
+    It was shown as a second main film, "likely another language's version": it's a copy of the film, hidden, noted
+    as copies are (an empty row in Edit titles otherwise), and so are its own copies (00810, all six tracks).
+    A version with an opening of its own and one sound track is still another language's version."""
+    track = lambda pid, lang: {"lang": lang, "codec": "AC3", "channels": 2, "kind": "", "pid": pid}
+    body = [(1000 + k, k * 600000, k * 600000 + 599999) for k in range(10)]
+    film = dict(_film("00800.mpls", [(947, 0, 800)] + body), group="", video="1080p")
+    film["audio"] = [track(4352 + k, lang) for k, lang in enumerate(("en", "en", "fr", "es", "pt", "en"))]
+    dvs = dict(_film("00801.mpls", body), group="", video="1080p", audio=[track(4353, "en")])
+    dub = dict(_film("00802.mpls", [(948, 0, 3000)] + body), group="", video="1080p", audio=[track(4354, "fr")])
+    full = dict(dvs, id="00810.mpls", audio=film["audio"])
+    classify([film, dvs, dub, full], "Blu-ray")
+    assert (film["role"], dvs["role"], dub["role"]) == ("feature", "duplicate", "version")
+    assert (full["role"], full["note"]) == ("duplicate", "same video as 00800.mpls")
+    assert dvs["note"] == "same video as 00800.mpls"         # (a copy as the app shows one: "Copy of 00800.mpls")
+    assert core.sound_pick(dvs, film) and not core.sound_pick(dub, film) and not core.sound_pick(film, film)
+
+
 def test_translated_end_credits_are_versions_not_more_films():
     """Tangled DVD: three film titles, the same cells except the end credits. One feature (the
     first title); the others are versions. An extended cut (different scenes in the middle)
@@ -421,8 +441,8 @@ def test_discdb_trailers_for_other_films_are_promos():
     # named as the menus' ads are, by the one namer, in the hit itself (Edit titles and a rip go by it);
     # TheDiscDB's own words kept beside, and a second look at the same hit finds them promos still
     items = {x["source"]: x["item"] for x in hit["titles"]}
-    assert items["25"]["type"] == "Promo" and items["25"]["title"] == "Previews - The Dark Crystal"
-    assert items["26"]["title"] == "Previews - Labrynth" and items["26"]["discdb"] == {"type": "Trailer",
+    assert items["25"]["type"] == "Promo" and items["25"]["title"] == "The Dark Crystal"
+    assert items["26"]["title"] == "Labrynth" and items["26"]["discdb"] == {"type": "Trailer",
                                                                                      "title": "Labrynth"}
     assert items["23"] == {"type": "Trailer", "title": "Theatrical Trailer"}
     titles = [t(i) for i in names]

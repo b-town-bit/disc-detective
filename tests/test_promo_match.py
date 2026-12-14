@@ -60,7 +60,7 @@ def test_a_numbers_letters_read_as_digits(con):
     assert said["own"] == "" and said["reads"]
     fix = lambda t, also=(): core.title_fix(con, t, 2013, also)
     found = menus.fix_promos({"promo_said": {6: said}}, fix)
-    assert menus.ad_name(found["promo_said"][6]) == "Previews - 30 Rock" and found["promo_read"][6] == said["reads"][0]
+    assert menus.ad_name(found["promo_said"][6]) == "30 Rock" and found["promo_read"][6] == said["reads"][0]
     junk = menus.fix_promos({"promo_said": {7: menus.ad_words([{"text": "X7QZ", "via": "PREVIEWS"}])}}, fix)
     assert menus.ad_name(junk["promo_said"][7]) == "Previews" and not junk["promo_read"]
 
@@ -110,7 +110,7 @@ def test_an_ads_buttons_readings_handed_to_title_fix():
     found = {"feature": 1, "promos": [9], "promo_said": {9: said}, "extras": []}
     fixed = menus.correct_names(found, [], lambda w: True, fix)
     assert asked == [(said["own"], tuple(said["reads"][1:]))]
-    assert menus.ad_name(fixed["promo_said"][9]) == "Previews - Ghost Rider"
+    assert menus.ad_name(fixed["promo_said"][9]) == "Ghost Rider"
 
 
 def test_a_shows_ads_put_right_as_a_films_are():
@@ -130,9 +130,9 @@ def test_a_shows_ads_put_right_as_a_films_are():
     assert asked[0] == ("Grimim", ("Grimm",))
     labels = menus.detected_tv_labels(found, [{"id": "Title %d" % n, "role": "extra"} for n in (1, 9, 10)])
     # (as read, in the label's "read": the menu picture's "read as", as an extra's put right is; its note as ever)
-    assert labels["Title 9"]["title"] == "Previews - Grimm" and labels["Title 9"]["read"] == "Grimim"
+    assert labels["Title 9"]["title"] == "Grimm" and labels["Title 9"]["read"] == "Grimim"
     assert labels["Title 9"]["note"] == "the menus: an ad"
-    assert labels["Title 10"]["title"] == "Previews - Hannah Montana" and "read" not in labels["Title 10"]
+    assert labels["Title 10"]["title"] == "Hannah Montana" and "read" not in labels["Title 10"]
 
 
 def test_another_films_trailer_its_name_misread_put_right(con):
@@ -142,4 +142,4 @@ def test_another_films_trailer_its_name_misread_put_right(con):
     assert got["extras"][0]["names_film"] == "Spider-Man 2" and "names_film" not in got["extras"][1]
     assert got["extras"][0]["read"] == "Spider-Mantm 2 Trailer" and "read" not in got["extras"][1]
     naming = menus.name_extras([dict(e, key=e["title"]) for e in got["extras"]], "Hitch")
-    assert naming[12][:2] == (core.Type.PROMO, "Previews - Spider-Man 2")
+    assert naming[12][:2] == (core.Type.PROMO, "Spider-Man 2")

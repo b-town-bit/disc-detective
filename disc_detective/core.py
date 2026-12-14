@@ -1788,6 +1788,20 @@ def classify(titles, fmt):
             shared, where = shared_video(t, main)
             gap = t["duration"] - main["duration"]
             what = version_label(t.get("video_info"), main.get("video_info"))
+            if not what and not pip(t) and sound_pick(t, main):
+                # (the film with one of its sound tracks picked, not another language's version: those play
+                # their own title cards -- Thor: The Dark World's 00801, its DVS track;
+                # test_the_film_with_only_some_of_its_sound_tracks_is_a_copy_of_it)
+                # (noted as any copy is, "same video as", which every reader of copies goes by; its own copies
+                # then the film's too -- Thor's 00810, the same video as 00801)
+                kept = sorted({LANG_NAMES.get(a.get("lang"), a.get("lang") or "?") for a in t.get("audio") or []})
+                logger.info(i18n.log("{title}: the film ({film}) with only {kept} of its {all} sound tracks ({langs}): a "
+                                     "sound its menus pick, e.g. descriptive audio or a commentary; a copy of it",
+                                     title=t["id"], film=main["id"], kept=len(t.get("audio") or []),
+                                     all=len(main.get("audio") or []), langs=", ".join(kept)))
+                for x in [t] + [x for x in titles if x.get("role") == Role.DUPLICATE and x.get("note") == "same video as %s" % t["id"]]:
+                    x["role"], x["note"] = Role.DUPLICATE, "same video as %s" % main["id"]
+                continue
             if same_film(t, main) and what:
                 t["role"], t["edition"] = Role.VERSION, what
                 t["note"] = "%s version of %s (%s)" % (what.lower(), main["id"], t["video"])
@@ -2009,6 +2023,23 @@ def shared_video(a, b):
         return share, None
     where = "end" if min(own) >= len(sa) * 0.8 else "start" if max(own) < len(sa) * 0.2 else "middle"
     return share, where
+
+
+def _track_key(a):
+    """A sound track, as two playlists sharing it show it: its stream (pid), else what it is."""
+    return a.get("pid") or (a.get("lang"), a.get("codec"), a.get("channels"))
+
+
+def sound_pick(t, film):
+    """Whether t is the film with only some of its sound tracks: it plays the film's own pieces and nothing
+    else, and carries fewer of the film's sound tracks and none of its own -- what a menu's sound setting
+    plays (descriptive audio, a commentary). Says nothing of which setting.
+
+    Example: Thor: The Dark World's 00801, the film's clip with its English 2.0 Descriptive Video Service
+    track alone (00800 has six)."""
+    share, where = shared_video(t, film)
+    mine, its = {_track_key(a) for a in t.get("audio") or []}, {_track_key(a) for a in film.get("audio") or []}
+    return share >= 0.99 and where is None and bool(mine) and mine < its
 
 
 def _in_order(t):
@@ -4756,44 +4787,50 @@ _tmdb_swept = set()
 def tmdb_art_expire(art_dir, now=None):
     """Remove TMDB's files in art_dir older than TMDB_KEEP_DAYS, with what was made from them:
     downloads (<imdb>_tmdb.jpg/.id/.coll, tmdb_*.jpg, tmdbcoll_*.jpg, a chooser's opt_*.jpg
-    from TMDB) and converted pictures whose sidecar names TMDB. Returns how many files went."""
+    from TMDB) and converted pictures whose sidecar names TMDB. Returns how many files went.
+    Dates come from the folder's listing, and a sidecar is read only where its picture could go (old, or made
+    from a download going): a sweep with nothing old opens no file. (Mulan BD, 2026-12-11: reading all 1,310
+    sidecars took 23 s on the first scan after each antivirus update, every file checked again;
+    test_a_sweep_with_nothing_old_opens_no_file.)"""
     cutoff = (now if now is not None else time.time()) - TMDB_KEEP_DAYS * 86400
     try:
-        names = os.listdir(art_dir)
+        with os.scandir(art_dir) as listing:          # (its dates from the listing: no file opened)
+            ages = {e.name: e.stat().st_mtime for e in listing if e.is_file()}
     except OSError:
         return 0
     path = lambda n: os.path.join(art_dir, n)
+    old = lambda n: n in ages and ages[n] < cutoff
+    sidecars = sorted(n[:-5] for n in ages if n.endswith(".json"))     # (converted pictures' stems)
+    told = {}
 
-    def old(n):
-        try:
-            return os.path.getmtime(path(n)) < cutoff
-        except OSError:
-            return False
-    tmdb_made = []                                    # converted pictures from TMDB (sidecar stems)
-    for n in names:
-        if n.endswith(".json"):
+    def from_tmdb(stem):
+        """Whether a converted picture's sidecar names TMDB: read once, when asked."""
+        if stem not in told:
             try:
-                with open(path(n), encoding="utf-8") as fh:
+                with open(path(stem + ".json"), encoding="utf-8") as fh:
                     side = json.load(fh)
             except (OSError, ValueError):
-                continue
-            if isinstance(side, dict) and side.get("source") == "TMDB":
-                tmdb_made.append(n[:-5])
+                side = None
+            told[stem] = isinstance(side, dict) and side.get("source") == "TMDB"
+        return told[stem]
     gone, dropped = 0, []
-    for n in names:
+    for n in sorted(ages):
         stem, ext = os.path.splitext(n)
-        tmdb = (stem.endswith("_tmdb") and ext in (".jpg", ".id", ".coll")) or \
-            (ext == ".jpg" and (stem.startswith(("tmdb_", "tmdbcoll_")) or
-                                (stem.startswith("opt_") and any(m.startswith(stem + "_") for m in tmdb_made))))
-        if tmdb and old(n):
-            try:
-                os.remove(path(n))
-                gone += 1
-            except OSError:
-                continue
-            dropped.append(stem[:-5] if stem.endswith("_tmdb") else stem)
-    for m in tmdb_made:
-        if old(m + ".json") or any(m.startswith(p + "_") for p in dropped):
+        if not old(n):
+            continue
+        tmdb = (stem.endswith("_tmdb") and ext in (".jpg", ".id", ".coll")) or             (ext == ".jpg" and (stem.startswith(("tmdb_", "tmdbcoll_")) or
+                                (stem.startswith("opt_") and any(m.startswith(stem + "_") and from_tmdb(m)
+                                                                 for m in sidecars))))
+        if not tmdb:
+            continue
+        try:
+            os.remove(path(n))
+            gone += 1
+        except OSError:
+            continue
+        dropped.append(stem[:-5] if stem.endswith("_tmdb") else stem)
+    for m in sidecars:
+        if (old(m + ".json") or any(m.startswith(p + "_") for p in dropped)) and from_tmdb(m):
             for n in (m + ".json", m + ".png"):
                 try:
                     os.remove(path(n))
@@ -6731,7 +6768,7 @@ def discdb_promos(titles, hit, film=None, known_film=None):
     unless ticked. And its Trailers for other films, judged as a menu scan's page of trailers is
     (menus.other_films: film, this disc's film's name; known_film, core.known_film): Muppets from
     Space's DVD files The Dark Crystal, Labrynth and The Storyteller beside its own Theatrical Trailer
-    and Teaser Trailer. Those are named as the menus' ads are, by the one namer (menus.ad_name: "Previews - The
+    and Teaser Trailer. Those are named as the menus' ads are, by the one namer (menus.ad_name: "The
     Dark Crystal"), in the hit's own item, so Edit titles and a rip go by it alike; TheDiscDB's words kept beside
     it ("discdb"). Returns the titles changed."""
     items = {str(x.get("source") or "").lower(): x.get("item") or {} for x in (hit or {}).get("titles") or []}
@@ -7042,7 +7079,11 @@ def identify(root, args):
     if cover:
         cover["saved"] = bool(args.out)
     rep["cover"] = cover
-    rep["cover_ocr"] = ocr(cover["image"]) if cover and cover.get("image") else None
+    # (a disc your case files or TheDiscDB name: its cover's words name nothing, read after it's shown --
+    # scan.Scan.cover_words; the user's, 2026-12-11: a known disc shown at once)
+    later = bool(personal or db["hit"])
+    rep["cover_ocr"] = ocr(cover["image"]) if cover and cover.get("image") and not later else None
+    rep["cover_ocr_later"] = bool(later and cover and cover.get("image"))
     # and what the disc's menus show, read when nothing else named it (menus.menu_phrases: the
     # app's second look; Rush Hour / Rush Hour 2's double feature, posters on its menu, no art)
     shown = [ph for ph in getattr(args, "menu_phrases", None) or [] if ph]
@@ -8791,13 +8832,15 @@ def seen_elsewhere(con, h, titles):
 
 
 MENU_OWN_NOTE = "the menu's own"      # how a note starts where a disc's menu files said a title is theirs (Role.MENU)
+# a title's note where another disc's menu files said so (the user's words, 2026-12-10): the other's hash and title
+RECLASSIFIED_NOTE = "reclassified as menu content due to %s %s"
 
 
 def menus_own_elsewhere(con, h, titles):
     """This disc's titles that are, file for file (_same_title, files only), a title another disc's menu files
     called their own (Role.MENU; an older scan's: junk, its note saying so) -- Toy Story 3's audio set-up, Toy
     Story's "maximizerSpeaker": {title id: (the other disc's hash, its title id, its note)}. Not from a disc
-    where it was only seen elsewhere in turn."""
+    where it was only seen elsewhere in turn (its note RECLASSIFIED_NOTE's, or an older scan's "on another disc")."""
     mine, others = _seen_discs(con, h)
     out = {}
     for other, prints, rows in others:
@@ -10200,6 +10243,25 @@ def _pad(label, width):
     return text + " " * max(1, width - len(text))
 
 
+def label_said(t, my):
+    """A title's note in the report with its label's name: 'from the menus: Extra "Arabian Nights"' for the bare
+    note a label leaves ("from the menus: Extra"), else after the scan's own note; the note alone with no name, or
+    one it already says (a Play All the menus call "Song Selection")."""
+    note = t.get("note") or ""
+    if not my or not my.get("title") or not my.get("type") or my["title"] in note:
+        return note
+    if my.get("source") == LABEL_MENUS:
+        said = ui('from the menus: {type} "{title}"', type=my["type"], title=my["title"])
+    elif my.get("source") == LABEL_SEEN:
+        said = ui('as on another disc: {type} "{title}"', type=my["type"], title=my["title"])
+    else:
+        said = ui('your label: {type} "{title}"', type=my["type"], title=my["title"])
+    bare = ("from the menus: %s", "as on another disc: %s", "your label: %s")
+    if not note or any(note == b % my["type"] for b in bare):
+        return said
+    return note + " -- " + said
+
+
 def print_report(rep):
     p = print
     top = lambda label, value: p(_pad(label, 14) + value)        # the case's lines, at the top
@@ -10316,11 +10378,12 @@ def print_report(rep):
             if t["audio"]:
                 tracks = " " + ui("audio {tracks}", tracks=",".join((a["lang"] or "?") + ("*" if a["kind"] == "commentary"
                                                                                          else "") for a in t["audio"]))
+            note = label_said(t, (rep.get("labels") or {}).get(t["id"]))
             role = ui("episode {number}", number=t["episode_index"]) if t.get("episode_index") else \
                 ui(ROLE_WORDS[t["role"]]) if t["role"] in ROLE_WORDS else t["role"]
             p("  %-10s %-14s %8s %3d %s  %-18s%s%s" % (role, t["id"], hms(t["duration"]), t["chapters"], ui("ch"),
                                                        t.get("video") or "", tracks,
-                                                       ("  - " + t["note"]) if t["note"] else ""))
+                                                       ("  - " + note) if note else ""))
     if rep.get("candidates"):
         p("")
         p(ui("Candidates"))

@@ -433,6 +433,29 @@ def test_tmdbs_pictures_are_kept_six_months_at_most(tmp_path):
                                        "tt2_342x513.png", "tt3_tmdb.jpg"]
 
 
+def test_a_sweep_with_nothing_old_opens_no_file(tmp_path, monkeypatch):
+    """Mulan BD, 2026-12-11: the TMDB sweep read every sidecar in the art folder (1,310) on a session's first
+    scan; after an antivirus update each open is checked again, 23 s of nothing in the log. Nothing old: no
+    file opened, its dates from the folder's listing."""
+    import builtins
+    import json
+    art = tmp_path / "art"
+    art.mkdir()
+    for k in range(3):
+        (art / ("tt%d_342x513.json" % k)).write_text(json.dumps({"source": "TMDB"}))
+        (art / ("tt%d_342x513.png" % k)).write_text("x")
+    (art / "tt9_tmdb.jpg").write_text("x")
+    real = builtins.open
+
+    def no_reading(file, *a, **k):
+        assert not str(file).startswith(str(art)), "opened %s" % file
+        return real(file, *a, **k)
+    monkeypatch.setattr(builtins, "open", no_reading)
+    assert core.tmdb_art_expire(str(art)) == 0
+    monkeypatch.undo()
+    assert len(list(art.iterdir())) == 7
+
+
 def test_the_imdb_credits_index(tmp_path, monkeypatch):
     """IMDb's credits, read as they download: the well-known titles' cast and crew, searchable by
     name and by character; a film's credits from it, not TMDB, when it's there."""
