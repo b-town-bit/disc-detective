@@ -763,6 +763,17 @@ def test_each_title_gets_its_own_buttons_picture_from_the_menus_sheets(tmp_path)
     assert tv["readings"][0]["text"] == "1) Pilot Light"         # (its number on the button once, not twice)
 
 
+def test_an_episodes_number_comes_off_its_words_with_its_icons_edge(tmp_path):
+    """Arrow S1 D3's episode buttons show their number inside a TV icon, its edge read on as "13]" or "170"
+    (before 2026-12-15 "] Betrayal" was left); a number that's a word anywhere comes off as before."""
+    from PIL import Image
+    root = wb_disc(tmp_path / "disc")
+    Image.new("RGBA", (40, 30), (200, 200, 200, 255)).save(os.path.join(root, "BDMV", "JAR", "04518", "composite_show_eng_1.png"))
+    for said in ("1] Pilot Light", "10 Pilot Light", "Pilot 1 Light", "01 Pilot Light"):
+        menu = bdmenus.wb_menu(root, "SHOW_S3_D1", read=lambda image, said=said: said)
+        assert menu["episodes"][0]["words"] == "Pilot Light", said
+
+
 def test_a_scissor_buttons_episode_holds_with_a_picture_too():
     """A button's own picture gives it a rect: not a reason to look for the episode above it instead."""
     plain = dict(page=["bd", 0, 0], image="b.png", switch=False, only_cut=False, commentaries=False)

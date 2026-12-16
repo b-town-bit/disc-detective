@@ -252,12 +252,14 @@ def spoken_pid(t, lang=None):
 
 def under_more(role, kind, include_extras, foreign=False):
     """Whether Edit titles keeps a title under Show more, waiting there to be confirmed or not (never
-    counted UNCONFIRMED): by what it's down as (kind: the menus' type, TheDiscDB's, yours), the film and
-    episodes always in view, an ad never, an extra unless extras are ripped (Include extras); else, a
-    repeat, a play-all, a piece of the film, a logo or a menu loop, by the scan's role (hidden_roles). foreign:
-    the film in another language than the rip plan's (core.language_aside), or a picture-in-picture mode nobody's
-    named (kinds.pip_of), with the rest under Show more."""
-    if foreign:
+    counted UNCONFIRMED): a copy of another title always, whatever it's down as; else by what it's down as
+    (kind: the menus' type, TheDiscDB's, yours), the film and episodes always in view, an ad never, an extra
+    unless extras are ripped (Include extras); else, a play-all, a piece of the film, a logo or a menu loop,
+    by the scan's role (hidden_roles). foreign: the film in another language than the rip plan's
+    (core.language_aside), or a picture-in-picture mode nobody's named (kinds.pip_of), with the rest under Show more.
+
+    Example: The Matrix's 00004, TheDiscDB's main movie but a copy of 00000 (yours): under Show more."""
+    if foreign or role == Role.DUPLICATE:
         return True
     if kind in (Type.MAIN_MOVIE, Type.EPISODE):
         return False
