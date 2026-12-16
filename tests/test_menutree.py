@@ -46,6 +46,93 @@ def test_words_are_read_off_pictures_only_where_needed():
     assert read == ["bf.png"]                                       # (read once)
 
 
+def test_each_titles_place_comes_from_one_shared_step():
+    """Every reader names its titles by title_places (before 2026-12-14 each of the four BD-J readers worked out
+    ways and trails its own way): the page and button playing it, its picture, the words on its way, and whether
+    every step had words -- the code-table reader keeps only whole trails."""
+    t = hocus()
+    t["buttons"]["TR/1"]["picture"] = "play.png"
+    places = menutree.title_places(t)
+    assert set(places) == {409, 131, 130}                            # (a scene's chapter not a title)
+    assert places[130] == {"page": "TR", "button": "TR/1", "picture": "play.png", "whole": True,
+                           "trail": ["Bonus Features", "We Love Hocus Pocus: Trivia And Treats Edition"]}
+    assert places[409]["trail"] == [] and places[409]["whole"]
+    t["buttons"]["BF/1"].update(words=None, picture="trivia.png")    # (a step with no words read: not whole)
+    places = menutree.title_places(t)
+    assert places[130]["trail"] == ["Bonus Features"] and not places[130]["whole"]
+    assert menutree.title_places(t, lambda pic: "Trivia")[130] == dict(places[130], trail=["Bonus Features", "Trivia"],
+                                                                         whole=True)
+    assert menutree.title_places(None) == {}
+
+
+def test_a_pop_up_is_a_way_in_of_its_own_after_the_root():
+    """A page the remote's pop-up key opens ("popups") starts ways of its own, after the root's: The Great Mouse
+    Detective's pop-up Menus button plays 50, no button on the main menu opening its page (before 2026-12-14 that
+    title reached by no way, coverage's "all ways" gap). A page both reach keeps the root's way."""
+    tree = menutree.new("test")
+    menutree.add_button(tree, "MM", "MM/BF", {"opens": "BF"})
+    menutree.add_button(tree, "BF", "BF/1", {"plays": 130, "chapter": None})
+    menutree.add_button(tree, "PU", "PU/Menus", {"plays": 50, "chapter": None})
+    menutree.add_button(tree, "PU", "PU/BF", {"opens": "BF"})
+    tree["root"] = "MM"
+    assert menutree.title_ways(tree) == {130: ["MM/BF", "BF/1"]}
+    assert menutree.missing(menutree.coverage(tree)) == ["all ways", "pictures"]
+    tree["popups"] = ["PU", "no such page"]
+    assert menutree.page_ways(tree) == {"MM": [], "PU": [], "BF": ["MM/BF"]}
+    assert menutree.title_ways(tree) == {130: ["MM/BF", "BF/1"], 50: ["PU/Menus"]}
+    assert menutree.missing(menutree.coverage(tree)) == ["pictures"]
+    tree["root"] = None             # (no root, no ways: a pop-up alone isn't the menu)
+    assert menutree.page_ways(tree) == {}
+
+
+def test_a_partial_tree_keeps_what_its_files_say_and_names_what_they_dont():
+    """Every reader fills the tree, even one whose files give only part of it (the user, 2026-12-14): Sony's menu
+    project names what its buttons play and nothing of its pages -- buttons on no page, no pictures. What they play
+    still counts (played); the checklist names the parts left out."""
+    sony = menutree.new("test")
+    menutree.add_button(sony, None, "project/1", {"plays": 1, "chapter": None})
+    menutree.add_button(sony, None, "project/2", {"plays": 40, "chapter": 0})
+    menutree.add_button(sony, None, "project/3", {"plays": 40, "chapter": 3})      # (a scene: not its own title)
+    assert sony["pages"] == {} and sony["buttons"]["project/1"]["page"] is None
+    assert menutree.played(sony) == {1: ["project/1"], 40: ["project/2"]}
+    assert menutree.title_places(sony) == {} and menutree.heading(sony, "anything") is None
+    cov = menutree.coverage(sony)
+    assert (cov["buttons"], cov["loose"], cov["plays"], cov["played"], cov["titles"]) == (3, 3, 3, 2, 0)
+    assert menutree.missing(cov) == ["pages", "button pages", "root", "ways", "pictures"]
+
+    # (most of a tree known, one page's way in not: Toy Story 3's scrolling list, its other extras on no linked page)
+    t = hocus()
+    menutree.add_button(t, "LIST", "LIST/1", {"plays": 150, "chapter": 0}, picture="list.png")
+    assert 150 in menutree.played(t) and 150 not in menutree.title_places(t)
+    assert menutree.missing(menutree.coverage(t)) == ["all ways"]
+
+
+def test_every_readers_trail_names_pages_the_same_way():
+    """One rule for every trail (since 2026-12-14: the crawl's, the file readers' kept every worded step): a Next,
+    a Back, an arrow names no page and is left out, a name twice running kept once -- but a way through a Next is
+    still read whole (the code-table reader keeps only whole trails)."""
+    t = hocus()
+    menutree.add_button(t, "TR", "TR/next", {"opens": "TR2"}, words="Next")
+    menutree.add_button(t, "TR2", "TR2/again", {"opens": "TR3"}, words=" We Love Hocus Pocus:\nTrivia And Treats Edition")
+    menutree.add_button(t, "TR3", "TR3/1", {"plays": 140, "chapter": 0}, words="Play")
+    place = menutree.title_places(t)[140]
+    assert place["trail"] == ["Bonus Features", "We Love Hocus Pocus: Trivia And Treats Edition"] and place["whole"]
+    assert menutree.step_names(t, ["MM/BF", "nowhere", "TR/next"]) == ["Bonus Features"]
+
+
+def test_a_crawls_way_in_is_the_one_it_took_as_far_back_as_known():
+    """A crawl knows how it reached each page ("by": its route's last press): the way in follows those back to the
+    first menu, or to a page whose way in isn't known; round a loop, short of the page it came back to."""
+    t = menutree.new("test")
+    menutree.add_button(t, "MM", "MM/BF", {"opens": "BF"}, words="Bonus Features")
+    menutree.add_button(t, "BF", "BF/next", {"opens": "BF2"}, words="Next")
+    menutree.add_button(t, "BF2", "BF2/back", {"opens": "BF"}, words="Back")
+    t["pages"]["BF"]["by"], t["pages"]["BF2"]["by"] = "MM/BF", "BF/next"
+    assert menutree.way_in(t, "BF2") == ["MM/BF", "BF/next"] and menutree.way_in(t, "MM") == []
+    t["pages"]["BF"]["by"] = "BF2/back"                                     # (a loop: BF from BF2, BF2 from BF)
+    assert menutree.way_in(t, "BF2") == ["BF/next"]
+
+
 def test_no_root_no_ways():
     t = hocus()
     t["root"] = None

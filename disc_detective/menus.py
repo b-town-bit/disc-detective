@@ -6185,49 +6185,82 @@ NAV_RE = re.compile(r"^\W*(?:(?:next|back|previous|prev|more|return|go\s*back|ex
                     r"(?:main\s*|top\s*|root\s*)?menu|page\s*\d+|\d+)(?:\s*page)?)?\W*$", re.I)
 
 
-def page_from(pages, s):
-    """The name of the button a menu page is reached by: its route's last press, on the page before it, else the
-    nearest one before that saying something (a Next, a Back, an arrow, an unread one passed over: NAV_RE), on
-    DVDs and Blu-rays alike (a Blu-ray menu brought up by a menu page's playlist, its route carried on from the
-    button that brought it: Harry Potter 1's yearbook pages, an arrow apart, "Yearbook Character Clips"). A hub's
-    ("Special Features") names a page as well as any. "" for the first menu, or nothing read on the way."""
-    seen, cur = set(), s
-    while cur not in seen:
-        seen.add(cur)
-        parent = _menu_parent(pages, cur)
-        route = (pages.get(cur) or {}).get("route") or []
-        if parent is None or not route:
-            return ""
-        b = next((x for x in pages[parent].get("buttons") or [] if x["n"] == route[-1]["button"]), None)
-        text = " ".join(((b or {}).get("text") or "").split())
-        if re.search(r"[A-Za-z]{2}", text) and not NAV_RE.match(text):
-            return text
-        cur = parent
-    return ""
+def page_id(s):
+    """A crawl page's id in its menu tree (crawl_tree): its state (domain, page, program) as "bd/2/1"."""
+    return "%s/%s/%s" % tuple(s)
 
 
-def page_trail(pages, s):
-    """The names of the pages on the way to a menu page, from the first menu's down to its own (page_from of each:
-    ["Bonus Features", "Odette's Friends", "Jean-Bob"]), a name passed twice once: for telling apart pages named
-    alike, the buttons of each friend's story on The Swan Princess. [] for the first menu."""
-    names = []
-    for page in reversed(_menu_path(pages, s)[:-1] if s in pages else []):
-        name = page_from(pages, page)
-        if name and (not names or names[-1] != name):
-            names.append(name)
-    return names
+def crawl_tree(pages):
+    """A crawl's pages ({(domain, page, program): page}, DVD's and Blu-ray's alike: menus.crawl, bdhdmv) as a menu
+    tree (menutree): each page by page_id, its heading its name, its state kept ("state": [domain, page, program]);
+    each button ("bd/2/1#3") its words and what it
+    plays ({"plays": title, "chapter"}) or opens ({"opens": page id}, where its page is crawled). Each page's way in
+    the crawl's own ("by": its route's last press, on the page _menu_parent says it was reached from; a press on a
+    button the crawl didn't keep kept as one, no words). The root the first page with no route."""
+    from . import menutree
+    tree = menutree.new("the crawl's pages")
+    for s, p in pages.items():
+        menutree.add_page(tree, page_id(s), name=p.get("heading") or None)["state"] = list(s)
+        for b in p.get("buttons") or []:
+            g, play = b.get("goes_to") or {}, b.get("plays") or {}
+            # (a page it goes to: one stated; a DVD button's several, one per choice made before, none here)
+            to = (s[0], g.get("page"), g.get("program", 1)) if isinstance(g, dict) else None
+            action = {"plays": play["title"], "chapter": play.get("chapter")} if play.get("title") is not None else \
+                {"opens": page_id(to)} if to in pages else None
+            text = " ".join((b.get("text") or "").split())
+            menutree.add_button(tree, page_id(s), "%s#%s" % (page_id(s), b["n"]), action, words=text or None)
+    for s in pages:
+        parent = _menu_parent(pages, s)
+        if parent is None:
+            continue
+        by = "%s#%s" % (page_id(parent), pages[s]["route"][-1]["button"])
+        if by not in tree["buttons"]:
+            menutree.add_button(tree, page_id(parent), by, {"opens": page_id(s)})
+        tree["pages"][page_id(s)]["by"] = by
+    tree["root"] = next((page_id(s) for s, p in pages.items() if not p.get("route")), None)
+    return tree
 
 
-def route_names(pages, presses):
+def _names_a_page(text):
+    """Whether a button's words name the page it opens: words, not a Next, a Back, an arrow (NAV_RE)."""
+    return bool(text and re.search(r"[A-Za-z]{2}", text) and not NAV_RE.match(text))
+
+
+def page_from(tree, s):
+    """The name of the button a menu page is reached by (tree: crawl_tree's): the last press on its way in, on the
+    page before it, else the nearest one before that saying something (a Next, a Back, an arrow, an unread one
+    passed over: _names_a_page), on DVDs and Blu-rays alike (a Blu-ray menu brought up by a menu page's playlist,
+    its route carried on from the button that brought it: Harry Potter 1's yearbook pages, an arrow apart,
+    "Yearbook Character Clips"). A hub's ("Special Features") names a page as well as any. "" for the first menu,
+    or nothing read on the way."""
+    return next((t for t in reversed(page_trail(tree, s))), "")
+
+
+def page_trail(tree, s):
+    """The names of the pages on the way to a menu page (tree: crawl_tree's), from the first menu's down to its own:
+    the words of each press on its way in that name a page (menutree.step_names; ["Bonus Features", "Odette's
+    Friends", "Jean-Bob"]), a name passed twice running once: for telling apart pages named alike, the buttons of each
+    friend's story on The Swan Princess. [] for the first menu."""
+    from . import menutree
+    return menutree.step_names(tree, menutree.way_in(tree, page_id(s)))
+
+
+def way_words(tree, s):
+    """The words of each press on a crawl page's way in (tree: crawl_tree's), the first furthest back, "" for a
+    button with none read: the namers' evidence for a page's kind and ads, beside its heading (menu_titles,
+    tv_titles). The tree's way, not the route's presses looked up by page number alone, which on a disc of several
+    films took a press on its first menu for one on the film's page of that number (Abbott & Costello's "PLAY" for
+    "WHO DONE IT?"; test_the_words_on_a_pages_way_in_are_the_buttons_pressed_there)."""
+    from . import menutree
+    return [tree["buttons"][b]["words"] or "" for b in menutree.way_in(tree, page_id(s))]
+
+
+def route_names(tree, presses):
     """The buttons' words along a way the disc's program went ([[domain, page, program, button], ...],
-    dvdvm.explore's routes), as page_trail has a page's: the named ones, a Next or an arrow passed over."""
-    names = []
-    for d, pg, prog, n in presses or []:
-        b = next((x for x in (pages.get((d, pg, prog)) or {}).get("buttons") or [] if x["n"] == n), None)
-        text = " ".join(((b or {}).get("text") or "").split())
-        if re.search(r"[A-Za-z]{2}", text) and not NAV_RE.match(text) and (not names or names[-1] != text):
-            names.append(text)
-    return names
+    dvdvm.explore's routes; tree: crawl_tree's), as page_trail has a page's: the named ones, a Next or an arrow
+    passed over, a button the crawl didn't keep none."""
+    from . import menutree
+    return menutree.step_names(tree, ["%s#%s" % (page_id((d, pg, prog)), n) for d, pg, prog, n in presses or []])
 
 
 def heading_kind(heading):
@@ -6293,16 +6326,16 @@ def menu_titles(out):
     A running time on the menu ("10:35") is kept as "listed", to check the name belongs to the
     title."""
     pages = {(p["domain"], p["page"], p["program"]): p for p in out["pages"]}
-    words = {(s, b["n"]): b["text"] for s, p in pages.items() for b in p["buttons"]}
+    tree = crawl_tree(pages)                    # (each page's way in: its trail and the words on its way)
     # (each title's chapters: a DVD's by its number, a Blu-ray's by its playlist, "00060.mpls")
     chapters = {(int(t) if str(t).isdigit() else t): n for t, n in (out.get("chapters") or {}).items()}
     plays = []
     for s, p in pages.items():
-        on_way = [(s[0], r["page"], r["program"]) for r in p["route"]]
         # the buttons pressed on the way, and this page's heading (not those of the pages passed
         # through: a main menu's words, its "Sneak Peeks" label among them, say nothing of its
-        # Bonus Features page; The Sorcerer's Apprentice's labels sit beside its buttons)
-        way = [words.get((x, r["button"]), "") for x, r in zip(on_way, p["route"])]
+        # Bonus Features page; The Sorcerer's Apprentice's labels sit beside its buttons) -- the presses on its way
+        # in, the tree's (way_words: a disc's first menu's button, not its film's page of that number)
+        way = way_words(tree, s)
         via = " ".join(way + [p.get("heading") or ""])
         # what the page holds: its heading and the button on the way there, alike (page_type)
         kind = page_type(p, way)
@@ -6483,12 +6516,12 @@ def menu_titles(out):
             name += " (another version)"
         page = next((list(x["page"]) for x in xs if x.get("page")), None)
         # (the names of the pages on its way: for the namer, a name alike on another page -- told_apart)
-        trail = page_trail(pages, tuple(page)) if page and tuple(page) in pages else []
+        trail = page_trail(tree, tuple(page)) if page and tuple(page) in pages else []
         sure = (out.get("sure") or {}).get(text)            # (how sure RapidOCR was of it)
         # (its other readings, less sure: for when the surest isn't words, plain_names)
         also = [nice_name(_unicon(LISTED_RE.sub("", a), icons)) for a in (out.get("also") or {}).get(text) or []] \
             if name else []
-        film = _film_of(xs, pages, film_pages) if features else None
+        film = _film_of(xs, pages, film_pages, tree) if features else None
         # (the words on the way to it and its page's heading: for the namer, a page of the film's TV spots)
         via = next((x["via"] for x in xs if x.get("via")), "")
         # (the words under its button describing it, if its menu prints any: kept with its name, kinds.join_title)
@@ -6556,7 +6589,9 @@ def _menu_parent(pages, s):
     def leads_here(c):                    # (its button pressed on the way goes to this page)
         b = next((b for b in pages[c]["buttons"] if b["n"] == r["button"]), None)
         g = (b or {}).get("goes_to") or {}
-        return g.get("page") == s[1] and g.get("program", 1) in (s[2], None)
+        # (a page only where one is stated: not "auto", a menu's own timeout -- until crawl_tree, 2026-12-14, asked
+        # every page's parent, only pages on a trail were, and none of those had another)
+        return isinstance(g, dict) and g.get("page") == s[1] and g.get("program", 1) in (s[2], None)
     # (October Collections: both films in one menu set, the second's page reached from the disc's
     # own first menu, not from the first film's page of the same number)
     if here:
@@ -6566,18 +6601,15 @@ def _menu_parent(pages, s):
     return next((c for c in pages if c != s and c[1:] == (r["page"], r["program"]) and leads_here(c)), None)
 
 
-def _menu_path(pages, s):
-    """A page and the pages above it, up to the first menu: [s, its parent, ..., the first]."""
-    path = [s]
-    while len(path) < 40:
-        p = _menu_parent(pages, path[-1])
-        if p is None or p in path:
-            break
-        path.append(p)
-    return path
+def _menu_path(tree, s):
+    """A page and the pages above it (tree: crawl_tree's), up to the first menu: [s, its parent, ..., the first],
+    by its way in (menutree.way_in)."""
+    from . import menutree
+    return [s] + [tuple(tree["pages"][tree["buttons"][b]["page"]]["state"])
+                  for b in reversed(menutree.way_in(tree, page_id(s)))]
 
 
-def _film_of(xs, pages, film_pages):
+def _film_of(xs, pages, film_pages, tree):
     """Whose film an extra is, of a disc of several films, by where it sits in the menus: the
     film whose own menu page is nearest its page, going in from the first menu (the pages above
     each, not "Menu" or "Back" buttons, which reach everything): the film's own page, or a page
@@ -6585,7 +6617,7 @@ def _film_of(xs, pages, film_pages):
     alike (both Plays on one page, Rush Hour and Rush Hour 2's; a Bonus page off the first menu):
     the disc's, None. A film whose Play is on the first menu itself doesn't claim the pages under
     that, the whole disc's. The film's title number, or None."""
-    paths = {f: _menu_path(pages, f) for f in film_pages if f in pages}
+    paths = {f: _menu_path(tree, f) for f in film_pages if f in pages}
     # (a film's page the other films' pages hang under: the disc's hub, its Play on the first
     # menu; what's nearest it is the disc's, not that film's)
     hubs = {f for f in paths if any(f in p[1:] for g, p in paths.items() if g != f)}
@@ -6594,7 +6626,7 @@ def _film_of(xs, pages, film_pages):
         s = tuple(x.get("page") or ())
         if s not in pages:
             continue
-        up = _menu_path(pages, s)
+        up = _menu_path(tree, s)
         for f, fup in paths.items():
             common = next((a for a in up if a in fup), None)
             if common is None:
@@ -7112,11 +7144,12 @@ def title_pictures(out, out_dir, anchored=None):
                 named_by[t] = text
     # (and each page's name, by the button it's reached by: the picture's heading says which page it is)
     states = {(p["domain"], p["page"], p["program"]): p for p in out["pages"] if "domain" in p}
+    tree = crawl_tree(states)
     for p in out["pages"]:
         if not p.get("image"):
             continue
-        came = page_from(states, (p["domain"], p["page"], p["program"])) if "domain" in p else ""
-        trail = page_trail(states, (p["domain"], p["page"], p["program"])) if "domain" in p else []
+        came = page_from(tree, (p["domain"], p["page"], p["program"])) if "domain" in p else ""
+        trail = page_trail(tree, (p["domain"], p["page"], p["program"])) if "domain" in p else []
         for b in p["buttons"]:
             t = (b.get("plays") or {}).get("title")
             if not t:
@@ -7149,7 +7182,7 @@ def title_pictures(out, out_dir, anchored=None):
             # another title the button plays, chosen on the way (each friend's story on The Swan Princess, the
             # friend picked a page before): the same button, its own way there, named by the choice
             for o in b["plays"].get("others") or []:
-                way = route_names(states, o.get("by"))
+                way = route_names(tree, o.get("by"))
                 if o["title"] not in best and way:
                     best[o["title"]] = ((0,), {"image": os.path.join(out_dir, b.get("picture") or p["image"]),
                                                "rect": list(b["rect"]), "text": b.get("text") or "",
@@ -7310,7 +7343,7 @@ def tv_titles(out):
     on a page of bonus materials (Psych's International Pilot, as long as an episode). A title with
     any other button isn't a bonus: Smallville's Special Features play its episodes, audio switched."""
     pages = {(p["domain"], p["page"], p["program"]): p for p in out["pages"]}
-    words = {(s, b["n"]): b["text"] for s, p in pages.items() for b in p["buttons"]}
+    tree = crawl_tree(pages)
 
     def scene_title(domain, goes):
         """The title of the scene page a button leads to."""
@@ -7321,8 +7354,7 @@ def tv_titles(out):
 
     seen, promos, promo_said, runs, versions = {}, [], {}, [], []
     for s, p in pages.items():
-        on_way = [(s[0], r["page"], r["program"]) for r in p["route"]]
-        way = [words.get((x, r["button"]), "") for x, r in zip(on_way, p["route"])]
+        way = way_words(tree, s)                  # (as menu_titles': the presses on its way in)
         via = " ".join(way + [p.get("heading") or ""])
         kind = page_type(p, way)
         bonus = bool(TV_BONUS_RE.search(way[-1] if way else "") or TV_BONUS_RE.search(p.get("heading") or ""))
@@ -7619,11 +7651,12 @@ def tv_pictures(tv, out_dir, pictures=None, pages=None):
     crawl's, for each reading's page's name and the way to it from the main menu, as a film's have."""
     out = dict(pictures or {})
     states = {(p["domain"], p["page"], p["program"]): p for p in pages or [] if "domain" in p}
+    tree = crawl_tree(states)
     for r in tv.get("readings") or []:
         if r.get("image"):
             st = tuple(r["page"]) if r.get("page") else None
-            came = page_from(states, st) if st in states else ""
-            trail = page_trail(states, st) if st in states else []
+            came = page_from(tree, st) if st in states else ""
+            trail = page_trail(tree, st) if st in states else []
             # (its button drawn lit, the crawl's draw_highlights: the page's button where the reading is)
             lit_by = next((x["highlight"] for x in (states.get(st) or {}).get("buttons") or []
                            if x.get("highlight") and list(x["rect"]) == list(r["rect"])), None)

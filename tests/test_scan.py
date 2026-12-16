@@ -1107,3 +1107,13 @@ def test_the_report_says_each_titles_name_from_its_label():
         'as on another disc: Extra "Outtakes"'
     assert said("your label: Extra", {"type": "Extra", "title": "Outtakes", "source": "user"}) == \
         'your label: Extra "Outtakes"'
+
+
+def test_a_copy_of_the_film_waits_under_show_more_whatever_its_down_as():
+    """The Matrix (Blu-ray): 00000 and 00004 the same video, yours 00000 the film, 00004 its copy -- but TheDiscDB
+    calls 00004 the main movie, and a main movie was always in view: the copy sat second in Edit titles, before
+    the extras, and would count UNCONFIRMED. A copy waits under Show more whatever it's down as."""
+    from disc_detective import app
+    from disc_detective.kinds import Role
+    assert app.under_more(Role.DUPLICATE, "MainMovie", False) and app.under_more(Role.DUPLICATE, "Episode", True)
+    assert not app.under_more(Role.FEATURE, "MainMovie", False) and not app.under_more(Role.EPISODE, "Episode", False)

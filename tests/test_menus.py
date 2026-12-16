@@ -2150,10 +2150,31 @@ def test_an_extra_is_the_film_nearest_it_in_the_menus():
     films = {(1, 1, 1): 1, (2, 1, 1): 2}
     on = lambda s: [{"page": list(s)}]
     assert menus._menu_parent(pages, (1, 9, 1)) == ("vmgm", 1, 1)          # (off the first menu, not film 1's)
-    assert menus._film_of(on((2, 13, 1)), pages, films) == 2
-    assert menus._film_of(on((1, 1, 1)), pages, films) == 1
-    assert menus._film_of(on((1, 9, 1)), pages, films) is None             # as near both: the disc's
-    assert menus._film_of(on((1, 9, 1)), pages, {("vmgm", 1, 1): 1, (2, 1, 1): 2}) is None   # (a Play on the first menu)
+    assert menus._film_of(on((2, 13, 1)), pages, films, menus.crawl_tree(pages)) == 2
+    assert menus._film_of(on((1, 1, 1)), pages, films, menus.crawl_tree(pages)) == 1
+    assert menus._film_of(on((1, 9, 1)), pages, films, menus.crawl_tree(pages)) is None             # as near both: the disc's
+    assert menus._film_of(on((1, 9, 1)), pages, {("vmgm", 1, 1): 1, (2, 1, 1): 2},
+                          menus.crawl_tree(pages)) is None   # (a Play on the first menu)
+
+
+def test_the_words_on_a_pages_way_in_are_the_buttons_pressed_there():
+    """Abbott & Costello's 2-film DVDs: a film's bonus page is reached by its button on the disc's own first menu
+    ("WHO DONE IT?"); its route says page 1, button 1, and the namers looked that up in the film's own menus, where
+    page 1's button 1 is "PLAY" -- the wrong page's words as the way's (until 2026-12-14). Now the crawl tree's way
+    in (way_words), in both namers' evidence (menu_titles' via; tv_titles' alike)."""
+    def page(d, n, route, buttons, heading=""):
+        return {"domain": d, "page": n, "program": 1, "route": route, "buttons": buttons, "heading": heading}
+    rect = [0, 0, 9, 9]
+    go = lambda n, text, to: {"n": n, "rect": rect, "text": text, "goes_to": {"page": to, "program": 1}}
+    play = lambda n, text, t, secs: {"n": n, "rect": rect, "text": text, "plays": {"title": t, "chapter": 1, "seconds": secs}}
+    pages = [page("vmgm", 1, [], [go(1, "WHO DONE IT?", 13)]),
+             page(1, 1, [{"page": 1, "program": 1, "button": 9}], [play(1, "PLAY", 1, 4500.0)]),    # (the film's page 1)
+             page(1, 13, [{"page": 1, "program": 1, "button": 1}], [play(2, "Theatrical Trailer", 3, 120.0)],
+                  "BONUS MATERIALS")]
+    tree = menus.crawl_tree({(p["domain"], p["page"], p["program"]): p for p in pages})
+    assert menus.way_words(tree, (1, 13, 1)) == ["WHO DONE IT?"] and menus.way_words(tree, ("vmgm", 1, 1)) == []
+    extra = menus.menu_titles({"pages": pages, "chapters": {}})["extras"][0]
+    assert (extra["title"], extra["via"]) == (3, "WHO DONE IT? BONUS MATERIALS")
 
 
 def test_a_discs_readings_put_one_another_right():
@@ -2574,12 +2595,37 @@ def test_a_story_per_friend_picked_before_has_its_own_picture_and_way_there(tmp_
               {"n": 3, "text": "friends", "goes_to": {"page": 2, "program": 3}, "rect": rect}], image="page_10_2_5.png"),
     ])
     # (the friends page's parent: in another title set's menus)
-    assert menus.page_trail(pages, (10, 2, 5)) == ["SPECIAL FEATURES", "ODETTE'S BOOK OF WONDERFUL FRIENDS", "Jean-Bob"]
-    assert menus.route_names(pages, story["others"][0]["by"])[-1] == "Speed"
+    assert menus.page_trail(menus.crawl_tree(pages), (10, 2, 5)) == ["SPECIAL FEATURES", "ODETTE'S BOOK OF WONDERFUL FRIENDS", "Jean-Bob"]
+    assert menus.route_names(menus.crawl_tree(pages), story["others"][0]["by"])[-1] == "Speed"
     pics = menus.title_pictures({"pages": list(pages.values()), "found": {"feature": 1, "extras": []}}, str(tmp_path))
     assert (pics[16]["page_from"], pics[17]["page_from"], pics[18]["page_from"]) == ("Jean-Bob", "Speed", "Puffin")
     assert pics[17]["page_trail"] == ["SPECIAL FEATURES", "ODETTE'S BOOK OF WONDERFUL FRIENDS", "Speed"]
     assert pics[17]["image"] == pics[16]["image"] and pics[17]["text"] == "Odette Reads"
+
+
+def test_a_crawls_pages_are_a_menu_tree_each_page_by_the_way_the_crawl_came():
+    """Since 2026-12-14 a crawl's pages (DVD's and Blu-ray's) are a menu tree, the namer's trails read there: each
+    page and button, what a button plays or opens, each page's way in the crawl's own (its route's last press; one
+    on a button the crawl didn't keep kept as one, no words). A menu's own timeout ("auto") opens nothing -- it
+    crashed the parent search once every page's was asked."""
+    page = lambda n, route, buttons: (("bd", n, 1), {"domain": "bd", "page": n, "program": 1, "route": route,
+                                                     "buttons": buttons, "heading": "PAGE %d" % n})
+    pages = dict([
+        page(0, [], [{"n": 1, "text": "SPECIAL FEATURES", "goes_to": {"page": 1, "program": 1}},
+                     {"n": 2, "text": "", "goes_to": "auto"}]),
+        page(1, [{"page": 0, "program": 1, "button": 1}],
+             [{"n": 6, "text": "Gag Reel", "plays": {"title": "00009.mpls", "chapter": 1}}]),
+        page(2, [{"page": 1, "program": 1, "button": 7}], []),
+    ])
+    tree = menus.crawl_tree(pages)
+    assert tree["root"] == "bd/0/1" and tree["pages"]["bd/1/1"]["name"] == "PAGE 1"
+    b = tree["buttons"]
+    assert (b["bd/0/1#1"]["action"], b["bd/0/1#2"]["action"]) == ({"opens": "bd/1/1"}, None)
+    assert b["bd/1/1#6"] == {"page": "bd/1/1", "picture": None, "words": "Gag Reel",
+                             "action": {"plays": "00009.mpls", "chapter": 1}}
+    assert (tree["pages"]["bd/1/1"]["by"], tree["pages"]["bd/2/1"]["by"]) == ("bd/0/1#1", "bd/1/1#7")
+    assert b["bd/1/1#7"] == {"page": "bd/1/1", "picture": None, "words": None, "action": {"opens": "bd/2/1"}}
+    assert menus.page_trail(tree, ("bd", 2, 1)) == ["SPECIAL FEATURES"]
 
 
 def test_a_page_is_named_by_the_button_its_reached_by_past_any_next_or_arrow():
@@ -2599,14 +2645,15 @@ def test_a_page_is_named_by_the_button_its_reached_by_past_any_next_or_arrow():
         page(4, [{"page": 0, "program": 1, "button": 1}, {"page": 1, "program": 1, "button": 6},
                  {"page": 2, "program": 1, "button": 5}, {"page": 3, "program": 1, "button": 9}], []),
     ])
-    assert menus.page_from(pages, ("bd", 0, 1)) == ""
-    assert menus.page_from(pages, ("bd", 1, 1)) == "SPECIAL FEATURES"
-    assert menus.page_from(pages, ("bd", 2, 1)) == "Yearbook Character Clips"
-    assert menus.page_from(pages, ("bd", 3, 1)) == "Yearbook Character Clips"          # (past an arrow)
-    assert menus.page_from(pages, ("bd", 4, 1)) == "Yearbook Character Clips"          # (past an arrow and a Next)
+    tree = menus.crawl_tree(pages)                  # (the crawl's pages as a menu tree, each page's way in its own)
+    assert menus.page_from(tree, ("bd", 0, 1)) == ""
+    assert menus.page_from(tree, ("bd", 1, 1)) == "SPECIAL FEATURES"
+    assert menus.page_from(tree, ("bd", 2, 1)) == "Yearbook Character Clips"
+    assert menus.page_from(tree, ("bd", 3, 1)) == "Yearbook Character Clips"          # (past an arrow)
+    assert menus.page_from(tree, ("bd", 4, 1)) == "Yearbook Character Clips"          # (past an arrow and a Next)
     # the way to it from the first menu, each name once (the arrow and Next pages named as the one before)
-    assert menus.page_trail(pages, ("bd", 4, 1)) == ["SPECIAL FEATURES", "Yearbook Character Clips"]
-    assert menus.page_trail(pages, ("bd", 1, 1)) == ["SPECIAL FEATURES"] and menus.page_trail(pages, ("bd", 0, 1)) == []
+    assert menus.page_trail(tree, ("bd", 4, 1)) == ["SPECIAL FEATURES", "Yearbook Character Clips"]
+    assert menus.page_trail(tree, ("bd", 1, 1)) == ["SPECIAL FEATURES"] and menus.page_trail(tree, ("bd", 0, 1)) == []
     from disc_detective import app
     assert app.menu_trail(["SPECIAL FEATURES", "Odette's Friends", "Jean-Bob"]) == \
         "Main Menu › Special Features › Odette's Friends › Jean-Bob"

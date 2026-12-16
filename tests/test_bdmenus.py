@@ -1,8 +1,9 @@
 """A Blu-ray's menus from its own files: which program runs them, and a studio framework's menu
 project naming the disc's playlists (Sony's BD-J, Muppets from Space's Blu-ray)."""
+import os
 import struct
 
-from disc_detective import bdmenus
+from disc_detective import bdmenus, menutree
 
 
 def entry(name, playlist, fps, seconds):
@@ -220,6 +221,13 @@ def test_the_menus_own_words_from_its_code(tmp_path):
     assert labels["00751.mpls"]["title"] == "Expectorating Extraterrestrials"
     assert labels["00745.mpls"]["note"] == 'its menu button reads "Cardshark Serenade"'
     assert labels["00002.mpls"]["title"] == "Easter Egg"                   # (no button text: the project's)
+    # (the page tables are a partial menu tree, since 2026-12-14: the English page alone, its buttons in order,
+    # what each plays and its words; no links between pages, no main menu -- the code's tables say none)
+    tree = bdmenus._project_tree(root, bdmenus.menu_project(root))
+    assert list(tree["pages"]) == ["00000.jar:dp.class#0"]
+    assert [(b["action"]["plays"], b["words"]) for b in tree["buttons"].values()] == [
+        (745, "Cardshark Serenade"), (751, "Expectorating Extraterrestrials"), (756, "Theatrical Trailer")]
+    assert menutree.missing(menutree.coverage(tree)) == ["root", "ways"]
     # the music video's button: Music, its name the song's
     sung = bdmenus.project_labels(titles(), bdmenus.menu_project(root), "Muppets from Space", None,
                                   {"00758.mpls": "Music Video: “Shining Star” by The Dust Brothers"})
@@ -647,6 +655,53 @@ def test_a_menu_templates_files_name_each_title_by_its_button(tmp_path):
     assert labels["00009.mpls"]["type"] == "Promo"
 
 
+def test_a_menu_templates_pages_fill_the_menu_tree_even_its_main_menu_with_no_actions(tmp_path):
+    """The template's pages are a menu tree (since 2026-12-14, the shared form), its titles and headings worked out
+    there: each subpage by its path, opened by its button; a video's button plays its playlist. Spider-Man's main
+    menu ("root") lists its buttons' words but not what they do (the framework's): kept as a partial page, the
+    tree's root, no action guessed."""
+    root = write_template(tmp_path)
+    template = os.path.join(root, "BDMV", "JAR", "00000", "template.xml")
+    with open(template, encoding="utf-8") as fh:
+        text = fh.read()
+    with open(template, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("<template>\n", "<template>\n<root><button-text>sf_0,sf_4</button-text></root>\n"))
+    tree, feature = bdmenus._template_tree(root)
+    assert feature == 1 and tree["root"] == "root"
+    assert [tree["buttons"][b]["action"] for b in tree["pages"]["root"]["buttons"]] == [None, None]
+    sf = tree["pages"]["special_features"]["buttons"]
+    assert [tree["buttons"][b]["action"] for b in sf] == [
+        {"opens": "special_features/GAME"}, {"opens": "special_features/AV_1"}, {"plays": 317, "chapter": None},
+        {"opens": "special_features/AV_2"}, {"plays": 9, "chapter": None}]
+    assert tree["pages"]["special_features/GAME"]["buttons"] == []          # (a trivia game: no button words)
+    assert menutree.heading(tree, "special_features/AV_1") == "Behind the Scenes of Spider-Man"
+    # (the menu's order, a page's buttons where its button opens it)
+    assert list(menutree.played(tree)) == [345, 306, 317, 331, 9]
+    assert menutree.missing(menutree.coverage(tree)) == ["ways"]           # (the main menu opens nothing known)
+
+
+def test_a_menu_templates_fixed_buttons_open_the_pages_their_keys_name(tmp_path):
+    """Spider-Man's main menu has no <button> list (the framework fixes what its buttons do), but each key names a
+    top page: "Special Features" special_features (a last "s" either way: "Languages" language). Those buttons
+    open those pages -- every title then has its way from the main menu, its trail, and a title on Special
+    Features itself that page's heading; a key naming no page (Play Movie) opens nothing."""
+    root = write_template(tmp_path)
+    jar = os.path.join(root, "BDMV", "JAR", "00000")
+    with open(os.path.join(jar, "template.xml"), encoding="utf-8") as fh:
+        text = fh.read()
+    with open(os.path.join(jar, "template.xml"), "w", encoding="utf-8") as fh:
+        fh.write(text.replace("<template>\n", "<template>\n<root><button-text>Play Movie,Special Features"
+                                              "</button-text></root>\n"))
+    with open(os.path.join(jar, "dictionary.txt"), "ab") as fh:
+        fh.write(b"Play Movie\tPLAY MOVIE\tREPRODUCIR\nSpecial Features\tSPECIAL FEATURES\tEXTRAS\n")
+    tree, _feature = bdmenus._template_tree(root)
+    assert [tree["buttons"][b]["action"] for b in tree["pages"]["root"]["buttons"]] == [None, {"opens": "special_features"}]
+    assert menutree.missing(menutree.coverage(tree)) == []
+    got = {e["playlist"]: (e.get("trail"), e.get("under")) for e in bdmenus.template_film(root)[0]}
+    assert got["00306.mpls"] == (["Special Features", "Behind the Scenes of Spider-Man"], "Behind the Scenes of Spider-Man")
+    assert got["00317.mpls"] == (["Special Features"], "Special Features")
+
+
 def test_makemkvs_library_found_on_each_system(monkeypatch, tmp_path):
     """MakeMKV's libmmbd (the unlock: menus, credits, a Play All's episodes) found on Linux and macOS too: in its
     usual places, or beside makemkvcon wherever that's installed (its lib folder); none, None."""
@@ -700,6 +755,69 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
     assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
     assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
+
+
+def test_warners_menu_file_fills_the_menu_tree_its_pages_where_a_button_opens_them(tmp_path):
+    """Warner's menu_base.prop as a menu tree (since 2026-12-14, the shared form; its titles' headings from there):
+    a page each object a button activates, a button each object opening a page or playing a clip, either form; a
+    button's page the nearest page climbing its parents (Deathly Hallows part 1's lastdays: focus_carousel, then
+    focus_Menu), none where no page is known -- kept all the same, partial. Starting a title (jumpTitle) is no
+    button here."""
+    path = tmp_path / "menu_base.prop"
+    path.write_text(
+        "sf_Menu.children=button_MMM,button_focusPt,millennium\n"
+        "button_MMM.onEnterPressed=featureController.jumpTitle,23\n"
+        "button_focusPt.images=sf_focus_nor_png,sf_focus_sel_png,sf_focus_sel_png\n"
+        "button_focusPt.onEnterPressed=menuController.activateMenu,focus_Menu\n"
+        "focus_Menu.children=focus_carousel\n"
+        "focus_carousel.children=button_lastdays\n"
+        "button_lastdays.images=sf_focus_lastdays_nor_png,sf_focus_lastdays_sel_png,sf_focus_lastdays_sel_png\n"
+        "button_lastdays.onEnterPressed=ecController.playEC,ec,201\n"
+        "millennium.videoStream=200,206000000000\n"
+        "millennium.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper,millennium_preview,special_features\n")
+    tree = bdmenus._wb_tree(bdmenus._props(str(path)))
+    assert list(tree["pages"]) == ["focus_Menu"] and tree["root"] is None
+    assert {b: (x["page"], x["action"], x["picture"]) for b, x in tree["buttons"].items()} == {
+        "button_focusPt": (None, {"opens": "focus_Menu"}, "sf_focus_sel_png"),
+        "button_lastdays": ("focus_Menu", {"plays": 201, "chapter": None}, "sf_focus_lastdays_sel_png"),
+        "millennium": (None, {"plays": 200, "chapter": None}, None)}
+    assert tree["buttons"]["button_lastdays"]["state"] == "ec" and "state" not in tree["buttons"]["millennium"]
+    assert menutree.heading(tree, "focus_Menu", {"sf_focus_sel_png": "FOCUS POINTS"}.get) == "FOCUS POINTS"
+    assert menutree.missing(menutree.coverage(tree)) == ["button pages", "root", "ways"]
+
+
+def test_warners_menu_file_fills_the_menu_tree_from_its_root_the_older_forms_openers_too(tmp_path):
+    """Warner's menu bar (the object named root: Half-Blood Prince's TopMenu, Deathly Hallows part 1's RootMenu) is
+    the tree's root page, and the older form's "special_features.activateMenu=special_features_popup,UP,38" opens a
+    page (Half-Blood Prince: before 2026-12-14 its 15 featurettes sat on no known page, with no way in and no
+    heading). A button that plays and names a page too keeps playing (its inmovie_on); a name opening nothing
+    in the file opens no page."""
+    path = tmp_path / "menu_base.prop"
+    path.write_text(
+        "root.children=special_features,bd_live\n"
+        "root.activateMenu=\n"
+        "special_features.image=mmm_nor_png,mmm_sel_png,mmm_sel_png\n"
+        "special_features.activateMenu=special_features_popup,UP,38\n"
+        "bd_live.activateMenu=no_such_page\n"
+        "special_features_popup.children=millennium,mmm_group\n"
+        "special_features_popup.activateMenu=\n"
+        "millennium.videoStream=200,206000000000\n"
+        "millennium.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper,millennium_preview,special_features\n"
+        "mmm_group.children=inmovie_on\n"
+        "inmovie_on.videoStream=100,9210000000000\n"
+        "inmovie_on.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper\n"
+        "inmovie_on.activateMenu=mmm_popup\n"
+        "mmm_popup.children=\n")
+    tree = bdmenus._wb_tree(bdmenus._props(str(path)))
+    assert tree["root"] == "root" and set(tree["pages"]) == {"root", "special_features_popup", "mmm_popup"}
+    assert {b: (x["page"], x["action"]) for b, x in tree["buttons"].items()} == {
+        "special_features": ("root", {"opens": "special_features_popup"}),
+        "millennium": ("special_features_popup", {"plays": 200, "chapter": None}),
+        "inmovie_on": ("special_features_popup", {"plays": 100, "chapter": None})}
+    places = menutree.title_places(tree, {"mmm_sel_png": "Maximum Movie Mode"}.get)
+    assert places[200]["trail"] == ["Maximum Movie Mode"]
+    assert menutree.heading(tree, "special_features_popup", {"mmm_sel_png": "Maximum Movie Mode"}.get) == \
+        "Maximum Movie Mode"
 
 
 def test_a_discs_menu_files_are_logged_with_the_playlists_they_name(tmp_path):
@@ -2055,6 +2173,28 @@ def test_a_menu_laid_out_in_xml_names_its_titles_by_its_buttons_pictures(tmp_pat
     assert "00050.mpls" not in labels and "00020.mpls" not in labels
     # (the menu model alone: nothing but the film, nothing)
     assert bdmenus.model_entries({"film": {"num": 100}}, lambda n: []) == ([], {})
+
+
+def test_a_layout_menus_pop_ups_are_the_pages_its_playlists_pop_up_key_shows(tmp_path):
+    """An XML layout's pop-ups (menutree's "popups"): the pages a playlist's onPopUpOn shows, in either form --
+    "showMenu,PU" (The Great Mouse Detective's), "showMenuCheckDiscTracker,none:PU_NO_RTF?Feature:02_PU" (Hocus
+    Pocus's: both its pages) -- each once, a name that's no page (Feature, dummy) left out. Before 2026-12-14 their
+    Menus button (playing 50) was on no way from the root."""
+    menu = tmp_path / "BDMV" / "JAR" / "00000"
+    menu.mkdir(parents=True)
+    (menu / "disc_eng.xml").write_text(
+        '<disc><playlist id="TopMenu" playlistID="50" onStart="showMenu,MM" loop="True"/>'
+        '<playlist id="Feature" playlistID="100" onPopUpOn="checkSurfing;showMenu,PU,dummy"/>'
+        '<playlist id="BF_01" playlistID="130" onPopUpOn="showMenuCheckDiscTracker,none:PU_NO_RTF?Feature:PU"/></disc>')
+    (menu / "layout_eng.xml").write_text(
+        '<layout><menu id="MM"><button key="MM_BF" enter="updateMenuAndHide,BF"/></menu>'
+        '<menu id="BF"><button key="BF_btn_01" enter="hideMenu;play,BF_01,0,self"/></menu>'
+        '<menu id="PU"><button key="PU_Menus" enter="play,TopMenu,0"/></menu>'
+        '<menu id="PU_NO_RTF"><button key="PU_Menus" enter="play,TopMenu,0"/></menu></layout>')
+    s = [s for s in bdmenus._layout_sets(str(tmp_path)) if s["layout"] is not None][0]
+    tree = bdmenus._layout_tree(s, None)
+    assert tree["root"] == "MM" and tree["popups"] == ["PU", "PU_NO_RTF"]
+    assert menutree.title_ways(tree) == {130: ["MM/MM_BF", "BF/BF_btn_01"], 50: ["PU/PU_Menus"]}
 
 
 def test_a_layout_menus_film_by_any_resumable_spelling_and_a_play_buttons_title_by_its_page(tmp_path):

@@ -321,43 +321,97 @@ def _own_image(o):
 _PLAY_EC = re.compile(r"ecController\.playEC,(\w+),(\d+)$")     # (Enter plays a clip: its state, its playlist)
 
 
-def _wb_pressed(props, own, words, leave=lambda name: False):
-    """The buttons of Warner's newer form whose Enter plays a clip ("onEnterPressed=ecController.playEC,ec,201":
-    HP7 part 1's featurettes, Arrow's extras), each playlist once: [{"object", "playlist" ("00201.mpls"), "read":
-    its art's words, "under": the words of the button opening its page, "button": its image's name}]. own(state):
-    whether a clip of that state counts (a box set's discs share one menu: each its own); leave(object): not
-    listed."""
-    opens = {}                      # (the page each button opens: "menuController.activateMenu,focus_Menu")
-    for o in props.values():
-        m = re.match(r"menuController\.activateMenu,(\w+)$", o.get("onEnterPressed") or "")
-        if m:
-            opens[m.group(1)] = o
-    pages = {}                      # (each object's page: the nearest that lists it among its children)
+_OPEN_MENU = re.compile(r"menuController\.activateMenu,(\w+)$")    # (Enter opens a page: its object)
+_OPEN_PROP = re.compile(r"(\w+)(?:,|$)")      # (the older form's "activateMenu=special_features_popup,UP,38": its page)
+_WB_ROOT = "root"       # (the object both forms' menu bar is: HP6's TopMenu, HP7 part 1's RootMenu)
+_WB_HELPER = "com.wb.bdj.menu.SpecialFeatureClipButtonHelper"      # (the older form's clip button)
+_WB_STREAM = re.compile(r"(\d+),(\d+)$")                           # (its videoStream: playlist, running time)
+WB_PAGE_HOPS = 8        # parents climbed to find a button's page: a loop's guard
+
+
+def _wb_tree(props):
+    """Warner's BD-J menu (menu_base.prop's objects, _props) as a menu tree (menutree): a page each object a button
+    opens; a button each object whose Enter opens a page ("onEnterPressed=menuController.activateMenu,focus_Menu")
+    or plays a clip ("ecController.playEC,ec,201": HP7 part 1's featurettes, Arrow's extras), each older clip
+    button (SpecialFeatureClipButtonHelper, "videoStream=200,206000000000": Half-Blood Prince's) and each object
+    the older form says opens a page ("special_features.activateMenu=special_features_popup,UP,38"; a button that
+    also plays keeps playing), by its object's name, in the file's order. The object named root (the menu bar) is
+    a page and the tree's root. A button's page the nearest page among the objects listing it as a child,
+    climbing; None where none is (partial). Its picture its image's name (_own_image: the sheet reader reads it).
+    Each button keeps its object ("object": its properties) and a played clip its state ("state": "ec"). Never
+    guesses a link the file doesn't state.
+
+    Example: HP7 part 1's button_lastdays plays 00201 on the page focus_Menu that button_focusPt opens, from
+    sf_Menu that the root's sfeatures opens."""
+    from . import menutree
+    def opens(o):
+        m = _OPEN_MENU.match(o.get("onEnterPressed") or "") or _OPEN_PROP.match(o.get("activateMenu") or "")
+        return m.group(1) if m and m.group(1) in props else None
+    root = _WB_ROOT if _WB_ROOT in props else None
+    opened = {p for o in props.values() for p in [opens(o)] if p} | ({root} if root else set())
+    parent = {}                     # (each object's parent: the nearest that lists it among its children)
     for page, o in props.items():
         pending, seen = [x for x in (o.get("children") or "").split(",") if x], set()
         while pending:
             child = pending.pop()
             if child not in seen:
                 seen.add(child)
-                pages.setdefault(child, page)
+                parent.setdefault(child, page)
                 pending.extend(x for x in (props.get(child, {}).get("children") or "").split(",") if x)
 
-    def opener(name):
-        at, hops = pages.get(name), 0
-        while at and hops < 8:
-            if at in opens:
-                return opens[at]
-            at, hops = pages.get(at), hops + 1
+    def page_of(name):
+        at, hops = parent.get(name), 0
+        while at and hops < WB_PAGE_HOPS:
+            if at in opened:
+                return at
+            at, hops = parent.get(at), hops + 1
         return None
-    out, listed = [], set()
+    tree = menutree.new("Warner's menu_base.prop")
     for name, o in props.items():
-        m = _PLAY_EC.match(o.get("onEnterPressed") or "")
-        if not m or not own(m.group(1)) or leave(name) or int(m.group(2)) in listed:
+        enter = o.get("onEnterPressed") or ""
+        play = _PLAY_EC.match(enter)
+        stream = _WB_STREAM.match(o.get("videoStream") or "") if (o.get("class") or "").startswith(_WB_HELPER) else None
+        # (Enter opening a page first, then a clip played, then the older form's page: HP6's inmovie_on plays the
+        # film and names mmm_popup too -- test_warners_menu_file_fills_the_menu_tree_from_its_root...)
+        if _OPEN_MENU.match(enter):
+            action = {"opens": opens(o)}
+        elif play or stream:
+            action = {"plays": int((play or stream).group(2 if play else 1)), "chapter": None}
+        elif opens(o):
+            action = {"opens": opens(o)}
+        else:
             continue
-        listed.add(int(m.group(2)))
-        by = opener(name)
-        out.append({"object": name, "playlist": "%05d.mpls" % int(m.group(2)), "read": words(_own_image(o)),
-                    "under": words(_own_image(by)) if by else "", "button": _own_image(o) or None})
+        page = page_of(name)
+        btn = menutree.add_button(tree, page, name, action, picture=_own_image(o) or None)
+        btn["object"] = o
+        if play:
+            btn["state"] = play.group(1)
+    for page in opened:
+        menutree.add_page(tree, page)
+    if root:
+        tree["root"] = root
+    return tree
+
+
+def _wb_pressed(props, own, words, leave=lambda name: False, tree=None):
+    """The buttons of Warner's newer form whose Enter plays a clip ("onEnterPressed=ecController.playEC,ec,201":
+    HP7 part 1's featurettes, Arrow's extras), each playlist once, from its menu tree (_wb_tree; tree: one made
+    already): [{"object", "playlist" ("00201.mpls"), "read": its art's words, "under": the words of the button
+    opening its page (menutree.heading), "button": its image's name}]. own(state): whether a clip of that state
+    counts (a box set's discs share one menu: each its own); leave(object): not listed."""
+    from . import menutree
+    tree = tree or _wb_tree(props)
+    out, listed = [], set()
+    for name, btn in tree["buttons"].items():
+        num = (btn["action"] or {}).get("plays")
+        if "state" not in btn or not own(btn["state"]) or leave(name) or num in listed:
+            continue
+        listed.add(num)
+        # (under: the words read off its page's opener, the first opening it -- before 2026-12-14 the last; no disc
+        # seen has two; a button on no known page none)
+        under = (menutree.heading(tree, btn["page"], words) or "") if btn["page"] is not None else ""
+        out.append({"object": name, "playlist": "%05d.mpls" % num, "read": words(btn["picture"] or ""),
+                    "under": under, "button": btn["picture"]})
     return out
 
 
@@ -375,7 +429,8 @@ def wb_film(root, read=None, crops=None):
       as Arrow's extras), named from its object ("SF_Lastdays"), with the words of the button opening its page
       (under: "FOCUS POINTS").
     texts: its button's art as read (a picture to its words) reads it ("The Millennium Bridge"; none without
-    read). ([], {}) for another kind of disc. crops: a dict given, each named extra's button picture put in it
+    read). Each extra the words of the button opening its page (under) and its way from the menu bar (trail:
+    menutree.title_places; read giving words). ([], {}) for another kind of disc. crops: a dict given, each named extra's button picture put in it
     ({"00201.mpls": the picture})."""
     folder, shared = _wb_folders(root)
     if not folder:
@@ -398,9 +453,12 @@ def wb_film(root, read=None, crops=None):
             "seconds": float(main["duration"]) / WB_TICKS if (main.get("duration") or "").isdigit() else None}
     titles, seen = [], {film["num"]}
     pic = lambda name: picture(name) if (crops is not None and name) else None
-    for o in props.values():
-        v = re.match(r"(\d+),(\d+)$", o.get("videoStream") or "")
-        if not v or not (o.get("class") or "").startswith("com.wb.bdj.menu.SpecialFeatureClipButtonHelper"):
+    from . import menutree
+    tree = _wb_tree(props)
+    for btn in tree["buttons"].values():
+        o = btn["object"]
+        v = _WB_STREAM.match(o.get("videoStream") or "")
+        if not v or not (o.get("class") or "").startswith(_WB_HELPER):
             continue
         num = int(v.group(1))
         if num in seen:
@@ -409,8 +467,9 @@ def wb_film(root, read=None, crops=None):
         # ("DirectorDavidYatesReturns" -> SF_Director_David_Yates_Returns: nice() makes it words)
         parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", o.get("name") or "")
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(parts), "seconds": int(v.group(2)) / WB_TICKS,
-                       "words": words(_own_image(o)), "picture": pic(_own_image(o)), "whole": False})
-    for b in _wb_pressed(props, lambda state: True, words):
+                       "words": words(_own_image(o)), "picture": pic(_own_image(o)), "whole": False,
+                       "under": (menutree.heading(tree, btn["page"], words) or "") if btn["page"] is not None else ""})
+    for b in _wb_pressed(props, lambda state: True, words, tree=tree):
         num = int(b["playlist"][:5])
         if num in seen:
             continue
@@ -419,6 +478,10 @@ def wb_film(root, read=None, crops=None):
         # (as any menu's: "THE RETURN OF GRIPHOOK", The Return of Griphook)
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(p.capitalize() for p in parts),
                        "words": b["read"], "picture": pic(b["button"]), "under": b["under"], "whole": False})
+    places = menutree.title_places(tree, words)      # (each title's way from the menu bar: "Special Features")
+    for t in titles:
+        if places.get(t["num"], {}).get("trail"):
+            t["trail"] = places[t["num"]]["trail"]
     clips, length = playlist_readers(root)
     return model_entries({"film": film, "titles": titles}, clips, crops=crops, length=length,
                          pieces=playlist_pieces(root))
@@ -495,49 +558,115 @@ def template_film(root):
     their texts' keys (<button-text>) and, in the same order, what each does (<button>: "#behind_3" plays that
     video, "AV_2" opens the page of that name under <menus>); dictionary.txt each key's words ("SPIDER
     WRANGLER"). Each entry carries the words of the button that opens its page ("under": "Behind the Scenes
-    of Spider-Man"); no running time (seconds None). ([], {}) for another kind of disc."""
-    from . import menus
+    of Spider-Man", menutree.heading); no running time (seconds None). ([], {}) for another kind of disc.
+    The pages and buttons: its menu tree (_template_tree); the titles each button with words playing a video, in
+    the menu's order, the film left out, each with its way from the main menu ("trail": ["Special Features",
+    "TV Spots"]) where the tree has one."""
+    from . import menutree
+    got = _template_tree(root)
+    if not got:
+        return [], {}
+    tree, feature = got
+    places = menutree.title_places(tree)      # (each title's way from the main menu: "Special Features › ...")
+    titles = []
+    for num, buttons in menutree.played(tree).items():
+        said = [b for b in buttons if tree["buttons"][b]["words"]]
+        if num == feature or not said:
+            continue
+        btn = tree["buttons"][said[0]]
+        play_all = bool(re.fullmatch(r"play\s*all", btn["words"], re.I))
+        # (under: the words of the button opening its page, the shared heading's -- before 2026-12-14 the reader's own
+        # walk, which took a wordless opener's from the page above it; no disc seen has one)
+        titles.append({"num": num, "kind": "extra", "words": btn["words"],
+                       "under": menutree.heading(tree, btn["page"]) or "", "whole": play_all, "text_whole": True,
+                       "name": ("SF_Play_All_" if play_all else "SF_") + btn["video"],
+                       **({"trail": places[num]["trail"]} if places.get(num, {}).get("trail") else {})})
+    clips, length = playlist_readers(root)
+    return model_entries({"film": {"num": feature}, "titles": titles}, clips, length=length,
+                         pieces=playlist_pieces(root))
+
+
+TEMPLATE_DEPTH = 6        # (pages nested deeper than this under <menus> not followed: a loop's guard)
+
+
+def _template_tree(root):
+    """A menu template's pages as a menu tree (menutree), with its film's playlist number: (tree, feature), or None
+    without the template's files or a <feature>. Each page of template.xml with button words a page (a top one by
+    its tag, "root" the main menu; one under a page's <menus> by its path, "special_features/AV_2"); its buttons
+    in order, each with its words (dictionary.txt, by its <button-text> key) and, where its <button> list says, what
+    it does: "#behind_3" plays that video (streams.xml), "AV_2" opens that subpage. A page with no <button> list
+    (the main menu's, fixed by the framework): its buttons' words, each opening the top page its key names
+    (_template_link), any other no action. A button playing a video keeps its video's key ("video"). Never guesses
+    an action the files don't state.
+
+    Example: Spider-Man's special_features, its 8th button "Behind the Scenes of Spider-Man" opening
+    special_features/AV_2."""
+    from . import menus, menutree
     folder = _template_folder(root)
     if not folder:
-        return [], {}
+        return None
     try:
         streams, template = (_plain_text(os.path.join(folder, n)) for n in TEMPLATE_FILES[:2])
         words = _dictionary(os.path.join(folder, "dictionary.txt"))
     except (OSError, UnicodeError):
-        return [], {}
-    added = re.search(r"<added-value>(.*?)</added-value>", streams, re.S)
-    videos = {k: "%05d.mpls" % int(v) for k, v in re.findall(r"<(\w+)>\s*(\d{5})\s*</\1>", added.group(1))} if added else {}
+        return None
     feature = re.search(r"<feature>\s*(\d{5})\s*</feature>", streams)
     if not feature:
-        return [], {}
-    titles, seen = [], {"%05d.mpls" % int(feature.group(1))}
+        return None
+    added = re.search(r"<added-value>(.*?)</added-value>", streams, re.S)
+    videos = {k: int(v) for k, v in re.findall(r"<(\w+)>\s*(\d{5})\s*</\1>", added.group(1))} if added else {}
+    tree = menutree.new("its menu template's files")
 
-    def walk(block, under, depth=0):
+    def walk(page, block, depth=0):
         subs = re.search(r"<menus>(.*)</menus>", block, re.S)
         own = block[:subs.start()] + block[subs.end():] if subs else block
         pages = dict(_children(subs.group(1))) if subs else {}
         keys = re.search(r"<button-text>([^<]*)</button-text>", own)
         does = re.search(r"<button>([^<]*)</button>", own)
-        if not (keys and does):
+        if page in tree["pages"]:
             return
-        for key, act in zip(keys.group(1).split(","), does.group(1).split(",")):
-            key, act = key.strip(), act.strip()
-            said = menus.nice_name(words.get(key) or "")
-            if act.startswith("#") and act[1:] in videos and said and videos[act[1:]] not in seen:
-                pl = videos[act[1:]]
-                seen.add(pl)
-                play_all = bool(re.fullmatch(r"play\s*all", said, re.I))
-                titles.append({"num": int(pl[:5]), "kind": "extra", "words": said, "under": under, "whole": play_all,
-                               "text_whole": True, "name": ("SF_Play_All_" if play_all else "SF_") + act[1:]})
-            elif act in pages and depth < 6:
-                walk(pages[act], said or under, depth + 1)
+        menutree.add_page(tree, page)       # (one with no button words a page all the same: Spider-Man's trivia GAME)
+        if not keys:
+            return
+        acts = [a.strip() for a in does.group(1).split(",")] if does else []
+        for i, key in enumerate(k.strip() for k in keys.group(1).split(",")):
+            act = acts[i] if i < len(acts) else None
+            said = menus.nice_name(words.get(key) or "") or None
+            button = "%s/%d" % (page, i)
+            if act and act.startswith("#") and act[1:] in videos:
+                menutree.add_button(tree, page, button, {"plays": videos[act[1:]], "chapter": None},
+                                    words=said)["video"] = act[1:]
+            elif act in pages and depth < TEMPLATE_DEPTH:
+                sub = "%s/%s" % (page, act)
+                menutree.add_button(tree, page, button, {"opens": sub}, words=said)
+                walk(sub, pages[act], depth + 1)       # (its buttons next, in the menu's order)
+            else:
+                btn = menutree.add_button(tree, page, button, None, words=said)
+                if not does:
+                    btn["key"] = key        # (a framework's fixed button: linked by its key below, _template_link)
     for _tag, block in _children(re.sub(r"^\s*<\?xml[^>]*\?>", "", template.strip())):
-        for _tag, page in _children(block) or [(None, block)]:
+        for tag, page in _children(block) or [(None, block)]:
             if "<button-text>" in page:
-                walk(page, "")
-    clips, length = playlist_readers(root)
-    return model_entries({"film": {"num": int(feature.group(1))}, "titles": titles}, clips, length=length,
-                         pieces=playlist_pieces(root))
+                walk(tag, page)
+    _template_link(tree)
+    tree["root"] = "root" if "root" in tree["pages"] else None
+    return tree, int(feature.group(1))
+
+
+def _template_link(tree):
+    """A menu template's fixed buttons -- a page with no <button> list, its buttons the framework's (Spider-Man's main
+    menu: Play Movie, Main Menu, Languages, Scene Selections, Special Features) -- each opening the top page its
+    key names, where one does: "Special Features" special_features, "Languages" language (a last "s" either way).
+    Any other left with no action (Play Movie's, Scene Selections' are the framework's own). Since 2026-12-14
+    (test_a_menu_templates_fixed_buttons_open_the_pages_their_keys_name)."""
+    tops = {p for p in tree["pages"] if "/" not in p}
+    for btn in tree["buttons"].values():
+        if btn["action"] is not None or "key" not in btn:
+            continue
+        name = re.sub(r"\W+", "_", btn["key"].lower()).strip("_")
+        page = next((x for x in (name, name[:-1] if name.endswith("s") else name + "s") if x in tops), None)
+        if page and page != btn["page"]:
+            btn["action"] = {"opens": page}
 
 
 _STREAM_NAMED_RE = re.compile(r"<(\w+)>\s*(\d{5})\s*</\1>[ \t]*<!--(.*?)-->")
@@ -745,8 +874,8 @@ def _streams_tree(root):
     Pages and buttons: _streams_pages, in the film's language (_streams_menu_folder); pictures off the sprite
     sheets (_sprite_spots). A button plays what the code links it to (_streams_plays), else opens the page it
     names (_streams_opens), else, on a page named for a setting, sets it (_page_setting); any other button's
-    action is unknown (None), never guessed. The root is the first page the code makes. Beside the form,
-    "own_words": the words its files spell out (notes', pictures' and pages' names), to put readings right by.
+    action is unknown (None), never guessed. The root is the first page the code makes. Its "spellings": the
+    words its files spell out (notes', pictures' and pages' names), to put readings right by.
 
     Example: Enchanted's Blu-ray, MenuDeleted's buttons playing DS_0 .. DS_6 ("DS_" + n)."""
     from . import menutree
@@ -775,7 +904,7 @@ def _streams_tree(root):
         for code, note in notes.items():
             if keys.get(code):
                 menutree.add_note(tree, int(keys[code]), note.strip(), "authors' note")
-        tree["own_words"] = sorted(set().union(
+        tree["spellings"] = sorted(set().union(
             *(_words_of(n) for n in notes.values()), *(_words_of(p) for p in pages),
             *(_picture_words(pic) | _words_of(wid or "") for buttons in pages.values() for wid, pic in buttons)))
         return tree
@@ -812,18 +941,18 @@ def streams_film(root, read=None, crops=None):
         return [], {}
     from . import menutree
     tree = _streams_tree(root)
-    own_read = (lambda image: read(image, tree["own_words"])) if tree and read else None
+    own_read = (lambda image: read(image, tree["spellings"])) if tree and read else None
     if tree:
         # (each title's button picture, read for its name and shown in Edit titles; its way from the main menu, by
         # its buttons' words: "Bonus Features > Deleted Scenes")
-        ways = menutree.title_ways(tree)
+        places = menutree.title_places(tree, own_read)
         for t in titles:
             t["notes"] = menutree.notes(tree, t["num"])
-            way = ways.get(t["num"])
-            if way:
-                t["picture"] = tree["buttons"][way[-1]]["picture"]
+            place = places.get(t["num"])
+            if place:
+                t["picture"] = place["picture"]
                 if own_read:
-                    t["trail"] = menutree.trail(tree, way, own_read)
+                    t["trail"] = place["trail"]
     clips, length = playlist_readers(root)
     return model_entries({"film": {"num": feature} if feature else None, "titles": titles}, clips, own_read, crops,
                          length=length, pieces=playlist_pieces(root))
@@ -1263,7 +1392,9 @@ def _layout_action(button, page_link, playlists, pages):
 def _layout_tree(s, sheet):
     """A set of a layout's files (_layout_sets) as a menu tree (menutree): every page and button its layout lists,
     each button's picture off the sheet (unread), what it does. Its root the page its menu's backdrop shows (a
-    looping playlist's "showMenu", Hocus Pocus's TopMenu: 01_MMAO) from which the most pages are reached."""
+    looping playlist's "showMenu", Hocus Pocus's TopMenu: 01_MMAO) from which the most pages are reached; its
+    pop-ups (menutree's "popups") the pages a playlist's pop-up key shows ("onPopUpOn=showMenu,PU"; Hocus Pocus's
+    "showMenuCheckDiscTracker,none:PU_NO_RTF?Feature:02_PU": either), in the playlists' order."""
     from . import menutree
     tree = menutree.new("its menu's XML layout")
     lay = s["layout"]
@@ -1285,6 +1416,10 @@ def _layout_tree(s, sheet):
         tree["root"] = page
         reach[page] = len(menutree.page_ways(tree))
     tree["root"] = max(reach, key=reach.get) if reach else None
+    popups = [w for _n, (_num, attrs) in s["playlists"].items()
+              for w in re.findall(r"\w+", attrs.get("onPopUpOn") or "") if w in pages]
+    if popups:
+        tree["popups"] = list(dict.fromkeys(popups))
     return tree
 
 
@@ -1355,8 +1490,7 @@ def layout_film(root, read=None, crops=None):
         return words[key]
     buttons = plays(main)
     from . import menutree
-    tree = _layout_tree(main, sheet)
-    ways = menutree.title_ways(tree)
+    places = menutree.title_places(_layout_tree(main, sheet), read)
     # (each page's way in: the button opening it, on another page -- "updateMenuAndHide,BF")
     opener = {}
     for page, b, _name in buttons:
@@ -1376,8 +1510,8 @@ def layout_film(root, read=None, crops=None):
         key = b.get("key") or b.get("id") or ""
         t = {"num": num, "kind": "extra", "picture": _layout_picture(sheet, key) if read else None,
              "under": said(opener[page]) if page in opener else None}
-        if ways.get(num):             # (its way there from the main menu: the menu tree's, "Bonus Features › ...")
-            t["trail"] = menutree.trail(tree, ways[num], read)
+        if num in places:             # (its way there from the main menu: the menu tree's, "Bonus Features › ...")
+            t["trail"] = places[num]["trail"]
         copies = []
         for s in menus_sets:
             n = s["playlists"].get(name, (None,))[0]
@@ -1536,11 +1670,10 @@ def table_film(root, read=None, crops=None):
                        **({"copies": copies[num]} if copies.get(num) else {})})
     # (each title's way from the main menu, by its buttons' words: "Bonus Features" -- its pictures cut where read)
     from . import menutree
-    tree = _table_tree(root, menus_prp, links, cut, {r[0]: r[1] for r in rows})
-    ways = menutree.title_ways(tree) if tree else {}
+    places = menutree.title_places(_table_tree(root, menus_prp, links, cut, {r[0]: r[1] for r in rows}), read)
     for t in titles:
-        if read and ways.get(t["num"]):
-            t["trail"] = menutree.trail(tree, ways[t["num"]], read)
+        if read and t["num"] in places:
+            t["trail"] = places[t["num"]]["trail"]
     clips_of, length = playlist_readers(root)
     return model_entries({"film": film, "versions": versions, "titles": titles}, clips_of, crops=crops, length=length,
                          pieces=playlist_pieces(root))
@@ -2800,7 +2933,8 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
         for n in told:
             menutree.add_note(tree, num, n["text"], n["from"], n.get("section"))
     said_by = lambda name: words(name)[0]
-    ways = menutree.title_ways(tree)
+    # (the way to each title read only where its trail is asked for: trails)
+    places = menutree.title_places(tree, said_by if trails is not None else None)
     if menu is not None:
         menu.update(tree)
     out, under = {}, {}
@@ -2834,13 +2968,11 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
                 out[lists[li][j]] = text
             if heading:
                 under.setdefault(lists[li][j], heading)
-            way = ways.get(lists[li][j])
-            if trails is not None and way:
+            place = places.get(lists[li][j])
+            if trails is not None and place and place["whole"]:
                 # (its way from the main menu, every button on it read: "Bonus Features › Featurettes"; one not
                 # known -- a main menu whose pictures aren't -- none, never a way with a step left out)
-                steps = menutree.trail(tree, way, said_by)
-                if len(steps) == len(way) - 1:
-                    trails.setdefault(lists[li][j], steps)
+                trails.setdefault(lists[li][j], place["trail"])
             if crops is not None and cut.get(pages[k][i]) is not None:
                 crops.setdefault(lists[li][j], cut[pages[k][i]])
     return out, under
@@ -3215,7 +3347,8 @@ def wb_menu(root, label, read=None, pictures=False):
     model with its episodes in the film's place: {"season", "disc", "episodes": [{"num", "number", "words",
     "picture"}], "titles": [{"num", "kind": "extra", "words", "under", "of_episode", "picture"}]}, or None for
     another kind of disc, or one its files don't list by this label. "words": a button's words as read (a picture
-    to its words) reads them off the menu's sheets, its art ("" without read; an episode's without its number);
+    to its words) reads them off the menu's sheets, its art ("" without read; an episode's without its number,
+    nor what was read on with it at the start: "13] Betrayal", Betrayal);
     "under": the words of the button that leads to its page; "picture": its button's image (pictures), else None.
     A "scissor" button beside an episode ties a page's extra to that episode (of_episode)."""
     folder, shared = _wb_folders(root)
@@ -3233,7 +3366,10 @@ def wb_menu(root, label, read=None, pictures=False):
         m = re.match(r"episode(\d+)$", name)
         if m and o.get("type") == "EpisodeButton" and o.get("discName") == label and (o.get("playlistNumber") or "").isdigit():
             number = int(o.get("episodeStringName") or m.group(1))
-            said = re.sub(r"\b0*%d\b" % number, " ", words(_own_image(o)))
+            # (its number off: as a word anywhere, and leading with the icon's edge read on it -- Arrow S1 D3's "13]
+            # Betrayal"; test_an_episodes_number_comes_off_its_words_with_its_icons_edge)
+            said = re.sub(r"^\W*0*%d\S*" % number, " ", words(_own_image(o)).strip())
+            said = re.sub(r"\b0*%d\b" % number, " ", said)
             episodes.append({"num": int(o["playlistNumber"]), "number": number,
                              "words": re.sub(r"\s+", " ", said).strip(), "picture": pic(_own_image(o))})
     if not episodes:
@@ -3438,17 +3574,35 @@ def menu_texts(root, entries):
     whose ids are this disc's (another film's left in the framework aren't), each id one
     text; of a page's languages, the one whose words are most its ids' (English, on Muppets
     from Space: "Expectorating\\nExtraterrestrials" for SF_Expectorating). Lines joined:
-    "Expectorating Extraterrestrials". {} when there's none."""
+    "Expectorating Extraterrestrials". {} when there's none. Read off the menu tree (_project_tree): each title
+    its first button's words."""
+    tree = _project_tree(root, entries)
+    out = {}
+    for page in tree["pages"].values():
+        for b in page["buttons"]:
+            btn = tree["buttons"][b]
+            out.setdefault("%05d.mpls" % btn["action"]["plays"], btn["words"])
+    return out
+
+
+def _project_tree(root, entries):
+    """A menu project's pages as a menu tree (menutree), partial: each page table in the menu application's Java code
+    (BDMV/JAR/*.jar) naming this disc's titles (entries: menu_project()) a page, by its jar, class and method
+    ("00000.jar:a/b.class#3"); its buttons in order, each the title it plays and its words, lines joined. Of a
+    page's languages, the one whose words are most its ids' (menu_texts). No links between pages, no root, no
+    pictures: the code's tables say none. An empty tree when there's none."""
     import zipfile
+    from . import menutree
+    tree = menutree.new("its menu project's code")
     ids = {_key(e["name"]): e["playlist"] for e in entries}
     named = {e["playlist"]: e["name"] for e in entries}
     jar = os.path.join(root, "BDMV", "JAR")
     try:
         jars = [os.path.join(jar, f) for f in sorted(os.listdir(jar)) if f.lower().endswith(".jar")]
     except OSError:
-        return {}
+        return tree
     words = lambda s: set(re.findall(r"[a-z0-9]{3,}", s.lower().replace("_", " ")))
-    best = {}                                      # {the page's ids, as a set: (how English it is, {playlist: text})}
+    best = {}                                      # {the page's ids, as a set: (how English it is, {playlist: text}, its id)}
     for path in jars:
         try:
             z = zipfile.ZipFile(path)
@@ -3461,7 +3615,7 @@ def menu_texts(root, entries):
                 seqs = _class_strings(z.read(name))
             except (ValueError, IndexError, struct.error):
                 continue
-            for seq in seqs:
+            for k, seq in enumerate(seqs):
                 pairs = [(t, ids[_key(i)]) for t, i in button_texts(seq) if _key(i) in ids]
                 plays = [p for _, p in pairs]
                 if len(pairs) < 2 or len(set(plays)) != len(plays):      # (each title once: else unsure)
@@ -3469,20 +3623,24 @@ def menu_texts(root, entries):
                 fit = sum(len(words(t) & words(named[p])) for t, p in pairs) / len(pairs)
                 page = frozenset(plays)
                 if page not in best or fit > best[page][0]:
-                    best[page] = (fit, {p: t for t, p in pairs})
-    out = {}
-    for fit, texts in best.values():
+                    best[page] = (fit, {p: t for t, p in pairs}, "%s:%s#%d" % (os.path.basename(path), name, k))
+    for fit, texts, page in best.values():
         if fit <= 0:
             continue
-        for p, t in texts.items():
-            lines = [x.strip() for x in t.split("\n") if x.strip()]
-            joined = ""
-            for x in lines:
-                joined = joined + x if joined.endswith("-") or not joined else joined + " " + x
-            # (a space the menu's text keeps inside its quotes: '"Shining Star "')
-            joined = re.sub(r'"\s*([^"]*?)\s*"', r'"\1"', joined)
-            out.setdefault(p, joined)
-    return out
+        menutree.add_page(tree, page)
+        for i, (p, t) in enumerate(texts.items()):
+            menutree.add_button(tree, page, "%s/%d" % (page, i), {"plays": int(p[:5]), "chapter": None},
+                                words=_joined_lines(t))
+    return tree
+
+
+def _joined_lines(text):
+    """A menu text's lines as one ("Expectorating\\nExtraterrestrials": "Expectorating Extraterrestrials"), a line
+    ending "-" run on; a space kept inside quotes dropped ('"Shining Star "': '"Shining Star"')."""
+    joined = ""
+    for x in (x.strip() for x in text.split("\n") if x.strip()):
+        joined = joined + x if joined.endswith("-") or not joined else joined + " " + x
+    return re.sub(r'"\s*([^"]*?)\s*"', r'"\1"', joined)
 
 
 def nice(name):
