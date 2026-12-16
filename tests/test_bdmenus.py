@@ -1389,6 +1389,26 @@ def test_a_page_whose_buttons_each_give_their_place_after_their_pictures_is_foun
     assert bdmenus._state_pages([("ek.class", "<init>", nemo)], fields) == [("ek", ["b_one_n", "b_two_n"], {})]
 
 
+def test_a_huge_number_in_a_menus_code_is_no_list_of_buttons():
+    """Serenity's Blu-ray: its menu's code has 2147483647 (Java's largest whole number) after buttons set up, and
+    looking there for their list ("3 0 1 2") made a list of that many numbers: Detect titles took 30 GB, and Windows
+    ran out of memory. A count past the code's end is passed over, nothing made of it, and the list after it found."""
+    import tracemalloc
+    huge = 5_000_000         # (big enough to show, small enough to fail safely: 200 MB)
+    fields = {"f0": "b_one_n", "f2": "b_two_n"}
+    buttons = [("int", 2), ("int", 0), ("get", "f0"), ("int", 1), ("get", "f1"), ("int", 2), ("int", 0), ("get", "f2"),
+               ("int", 1), ("get", "f3"), ("str", "buttons"), ("get", "x"), ("get", "y"), ("int", huge)]
+    tracemalloc.start()
+    try:
+        none = bdmenus._state_pages([("a.class", "<init>", buttons)], fields)
+        listed = bdmenus._state_pages([("a.class", "<init>", buttons + [("int", 2), ("int", 0), ("int", 1)])], fields)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (none, listed) == ([], [("a", ["b_one_n", "b_two_n"], {})])
+    assert peak < 1_000_000
+
+
 def test_a_settings_button_names_nothing_and_a_part_takes_its_label():
     """Thor: The Dark World's Featurettes page: "Play Part 1" and "Play Part 2" were named as read ("Play Part1"),
     under a label its page places beside them, "A Brother's Journey: Thor & Loki" (button_featurettes01_a, placed

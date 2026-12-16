@@ -1870,8 +1870,10 @@ def _state_pages(methods, fields):
             """The page's buttons listed after `after` by their order: n, then 0 .. n-1 (n two or more; its list
             counting its other buttons too, not its lights: Thor's Deleted Scenes, 14 for its 11 scenes, Play All
             and its commentary's On and Off)."""
-            return any(ints[i] is not None and ints[i] >= 2 and ints[i + 1:i + 1 + ints[i]] == list(range(ints[i]))
-                       for i in range(after, len(seq)))
+            # (a count past the method's end is no list's, its numbers never made: Serenity's code has 2147483647,
+            # a list of which took 30 GB; test_a_huge_number_in_a_menus_code_is_no_list_of_buttons)
+            return any(n is not None and 2 <= n < len(ints) - i and ints[i + 1:i + 1 + n] == list(range(n))
+                       for i, n in enumerate(ints[after:], after))
 
         def next_group(k):
             """The next button's set-up at k, or after its place there: whole numbers (Thor's "216 596 100 12", or
