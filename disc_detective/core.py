@@ -71,7 +71,7 @@ from . import tools
 from .i18n import N_, N_log, Said, ui, ui_n
 from .kinds import Role, Type, join_title, no_mark, title_parts
 
-VERSION = "0.5.1"      # (between releases: the release's own, "0.6", set just before its tag)
+VERSION = "0.5.2"      # (between releases: the release's own, "0.6", set just before its tag)
 USER_AGENT = "disc-detective/" + VERSION
 # helper programs (ffmpeg, tesseract, git, makemkvcon) are console programs: on Windows each
 # would flash a console window from the app, so they start without one
@@ -9630,8 +9630,9 @@ def run_makemkv(drive="disc:0"):
                  program=exe, drive=drive))
     if re.fullmatch(r"[A-Za-z]:[\\/]?", drive):
         drive = "dev:%s" % drive[:2].upper()            # a drive letter: MakeMKV's own name for it
-    # --noscan: MakeMKV opens only this drive, not every drive in the machine
-    out = subprocess.run([exe, "-r", "--noscan", "--cache=1", "--minlength=0", "info", drive], capture_output=True,
+    # --noscan: MakeMKV opens only this drive, not every drive in the machine (makemkv.MAKEMKV_SWITCHES' words:
+    # that module imports this one)
+    out = subprocess.run([exe, "-r", "--noscan", "--minlength=0", "info", drive], capture_output=True,
                          text=True, encoding="utf-8", errors="replace", timeout=900, **NO_CONSOLE)
     if "TINFO:" not in out.stdout:
         raise SystemExit("MakeMKV returned no titles (is the disc in %s?)" % drive)
