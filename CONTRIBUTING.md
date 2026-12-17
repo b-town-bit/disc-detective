@@ -33,6 +33,11 @@ version (`0.4.dev0`), so a copy from source never passes for a release. To relea
 release's own (`0.4`), merge that, then tag `v0.4` on main; a tag that doesn't match `VERSION`
 stops the build. After publishing, set it to the next development version (`0.5.dev0`).
 
+A patch release when main already holds unreleased work: branch from the last release's tag
+(`v0.5.1`), make the fix there and set `VERSION` to the patch's (`0.5.2`), then tag `v0.5.2` on that
+branch; the build runs from any version tag. Then bring the fix into main, which keeps its
+development version.
+
 A package added to the app that ships
 no licence file stops the build: put its licence's text in `release/licenses` and name it in
 `NO_FILE` in `release/build.py`.

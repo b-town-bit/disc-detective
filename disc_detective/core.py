@@ -9630,8 +9630,9 @@ def run_makemkv(drive="disc:0"):
                  program=exe, drive=drive))
     if re.fullmatch(r"[A-Za-z]:[\\/]?", drive):
         drive = "dev:%s" % drive[:2].upper()            # a drive letter: MakeMKV's own name for it
-    # --noscan: MakeMKV opens only this drive, not every drive in the machine
-    out = subprocess.run([exe, "-r", "--noscan", "--cache=1", "--minlength=0", "info", drive], capture_output=True,
+    # --noscan: MakeMKV opens only this drive, not every drive in the machine (makemkv.MAKEMKV_SWITCHES' words:
+    # that module imports this one)
+    out = subprocess.run([exe, "-r", "--noscan", "--minlength=0", "info", drive], capture_output=True,
                          text=True, encoding="utf-8", errors="replace", timeout=900, **NO_CONSOLE)
     if "TINFO:" not in out.stdout:
         raise SystemExit("MakeMKV returned no titles (is the disc in %s?)" % drive)

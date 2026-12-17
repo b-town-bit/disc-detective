@@ -17,8 +17,10 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashi
 # MakeMKV's switches for every run: robot output; --noscan: it opens only the drive it's given, not
 # every drive in the machine (a sensitive drive left alone while another is read); and no minimum
 # length, whatever MakeMKV is set to: every title listed, however short (the app sorts out which
-# are worth ripping), numbered the same in every reading and rip, and as TheDiscDB's logs are
-MAKEMKV_SWITCHES = ["-r", "--noscan", "--cache=1", "--minlength=0"]
+# are worth ripping), numbered the same in every reading and rip, and as TheDiscDB's logs are.
+# Never --cache=1 (a 1 MB read cache, from MakeMKV's drive-list example): Braveheart's 4K rip ran at
+# 3 MB/s with it, 17 without, and its reading took 50 s, 32 without (test_no_makemkv_run_...)
+MAKEMKV_SWITCHES = ["-r", "--noscan", "--minlength=0"]
 READ_LIMIT = 900            # seconds MakeMKV's reading of a disc may take
 STALL_LIMIT = 120           # seconds of nothing but read errors before a reading is given up
 # What can go wrong setting up a sting: the rip goes on without it
