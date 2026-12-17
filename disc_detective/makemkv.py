@@ -21,7 +21,9 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashi
 # Never --cache=1 (a 1 MB read cache, from MakeMKV's drive-list example): Braveheart's 4K rip ran at
 # 3 MB/s with it, 17 without, and its reading took 50 s, 32 without (test_no_makemkv_run_...)
 MAKEMKV_SWITCHES = ["-r", "--noscan", "--minlength=0"]
-READ_LIMIT = 900            # seconds MakeMKV's reading of a disc may take
+# seconds MakeMKV's reading of a disc may go without a new line before it's given up: a healthy one pauses
+# up to 94 s (the Iron Giant DVD, 16 minutes in all); a stuck drive went quiet for 10 minutes
+QUIET_LIMIT = 300
 STALL_LIMIT = 120           # seconds of nothing but read errors before a reading is given up
 # What can go wrong setting up a sting: the rip goes on without it
 STING_ERRORS = (OSError, RuntimeError, ValueError, IndexError, struct.error, subprocess.SubprocessError)
@@ -72,7 +74,9 @@ class Rip:
         read as they come: a part of the disc it can't read is logged as soon as it says so (each spot once),
         and if it does nothing but retry such spots for STALL_LIMIT seconds, the reading is given up (a
         damaged disc: The Iron Giant's VTS_03_1.VOB, 25 retries and counting at 15 minutes); so is one
-        that takes READ_LIMIT seconds. SystemExit then: the disc, not a fault of the program's."""
+        that says nothing new for QUIET_LIMIT seconds. A reading still saying new things runs as long as
+        it takes (the Iron Giant in a healthy drive: 16 minutes). SystemExit then: the disc, not a fault
+        of the program's."""
         import queue
         import threading
         self.proc = proc = subprocess.Popen([self.exe, *MAKEMKV_SWITCHES, "info", source], stdout=subprocess.PIPE,
@@ -87,8 +91,8 @@ class Rip:
             finally:
                 lines.put(None)
         threading.Thread(target=pump, daemon=True, name="makemkv-reading").start()
-        got, spots = [], {}
-        t0 = last_progress = time.time()
+        got, spots, seen = [], {}, set()
+        last_progress = time.time()
         given_up = None
         while True:
             try:
@@ -107,16 +111,17 @@ class Rip:
                                                 "(retrying; a dirty or damaged disc?)", file=spot[0],
                                                 mb=spot[1] / 1048576))
                     spots[spot] = spots.get(spot, 0) + 1
-                else:
+                elif line not in seen:             # (a line said again is no progress: a loop)
+                    seen.add(line)
                     last_progress = now
             if spots and now - last_progress > STALL_LIMIT:
                 given_up = i18n.log("MakeMKV gave up reading the disc ({source}): it couldn't read {spots} (tried {n} times "
                                     "in {seconds:.0f} s); the disc may need cleaning", source=source,
                                     spots=", ".join("%s at %.0f MB" % (f, at / 1048576) for f, at in spots),
                                     n=sum(spots.values()), seconds=now - last_progress)
-            elif now - t0 > READ_LIMIT:
-                given_up = i18n.log("MakeMKV gave no reading of the disc ({source}) in {minutes} minutes", source=source,
-                                    minutes=READ_LIMIT // 60)
+            elif now - last_progress > QUIET_LIMIT:
+                given_up = i18n.log("MakeMKV stopped making progress reading the disc ({source}): nothing new in "
+                                    "{minutes} minutes", source=source, minutes=QUIET_LIMIT // 60)
             if given_up:
                 proc.kill()
                 break

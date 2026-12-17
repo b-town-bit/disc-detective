@@ -1,5 +1,6 @@
 """MakeMKV's title numbers belong to one scan: a rip must get the title it planned, not a number's."""
 import os
+import threading
 import types
 
 import pytest
@@ -297,20 +298,23 @@ BAD = ("MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR
 
 
 class Endless:
-    """makemkvcon reading a disc it never finishes: its first lines, then `then` for ever, until it's killed."""
+    """makemkvcon reading a disc it never finishes: its first lines, then `then` for ever (None: nothing at
+    all), until it's killed."""
 
     def __init__(self, first, then):
-        self.killed, self.returncode = False, None
+        self.killed, self.returncode, self.done = False, None, threading.Event()
         test = self
 
         def lines():
             yield from first
-            while not test.killed:
+            while not test.killed and then is not None:
                 yield then
+            test.done.wait()                 # (then None: quiet till it's killed)
         self.stdout = lines()
 
     def kill(self):
         self.killed, self.returncode = True, -9
+        self.done.set()
 
     terminate = kill
 
@@ -343,12 +347,41 @@ def test_a_damaged_spot_is_logged_and_the_reading_given_up_when_it_never_recover
     assert mk.read_error(ADDED) is None and mk.read_error(BAD) == ("/VIDEO_TS/VTS_03_1.VOB", 20193280)
 
 
-def test_a_reading_that_never_ends_says_so(monkeypatch):
+def test_a_reading_that_says_the_same_thing_for_ever_is_given_up(monkeypatch):
+    """MakeMKV caught in a loop, one line again and again: a line said before is no progress, so after
+    QUIET_LIMIT seconds of nothing new the reading is given up, saying so."""
     clock = iter(range(0, 10 ** 6, 30))
     monkeypatch.setattr(mk.time, "time", lambda: next(clock))
-    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: Endless([], ADDED))
-    with pytest.raises(SystemExit, match=r"no reading of the disc \(dev:E:\) in 15 minutes"):
+    proc = Endless([], ADDED)
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: proc)
+    with pytest.raises(SystemExit, match=r"progress reading the disc \(dev:E:\): nothing new in 5 minutes"):
         mk.Rip("makemkvcon").read_titles("dev:E:")
+    assert proc.killed
+
+
+def test_a_slow_reading_still_saying_new_things_runs_to_its_end(monkeypatch):
+    """The Iron Giant DVD in a healthy drive (2026-12-16): MakeMKV listed every title in 16 minutes, a new
+    line at least every 94 s; a 15-minute limit on the whole reading would have stopped it a minute short.
+    A reading still saying new things runs as long as it takes."""
+    clock = iter(range(0, 10 ** 6, 90))
+    monkeypatch.setattr(mk.time, "time", lambda: next(clock))
+    lines = ['MSG:3034,0,2,"Audio stream #2 in title #%d looks empty and was skipped"\n' % n for n in range(20)]
+    lines += ['TINFO:0,9,0,"1:29:32"\n', 'TINFO:0,2,0,"The Iron Giant"\n']
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: Reading("".join(lines)))
+    text = mk.Rip("makemkvcon").read_titles("dev:E:")       # (some 30 minutes on the fake clock)
+    assert text.endswith('"The Iron Giant"\n')
+
+
+def test_a_reading_gone_quiet_is_given_up(monkeypatch):
+    """A drive stuck on a disc (the Pioneer and the Iron Giant, 2026-11-30): MakeMKV said nothing for 10
+    minutes. QUIET_LIMIT seconds with no line at all gives the reading up."""
+    clock = iter(range(0, 10 ** 6, 200))
+    monkeypatch.setattr(mk.time, "time", lambda: next(clock))
+    proc = Endless([ADDED], None)
+    monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: proc)
+    with pytest.raises(SystemExit, match="nothing new in 5 minutes"):
+        mk.Rip("makemkvcon").read_titles("dev:E:")
+    assert proc.killed
 
 
 def test_no_makemkv_run_uses_the_small_read_cache(monkeypatch):
