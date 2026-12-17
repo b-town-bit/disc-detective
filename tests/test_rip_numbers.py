@@ -349,3 +349,33 @@ def test_a_reading_that_never_ends_says_so(monkeypatch):
     monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, **kw: Endless([], ADDED))
     with pytest.raises(SystemExit, match=r"no reading of the disc \(dev:E:\) in 15 minutes"):
         mk.Rip("makemkvcon").read_titles("dev:E:")
+
+
+def test_no_makemkv_run_uses_the_small_read_cache(monkeypatch):
+    """Braveheart's 4K film (93 GB, 2026-12-17): --cache=1, a 1 MB read cache taken from MakeMKV's
+    drive-list example, held its rip to 3 MB/s (9 hours; 17 without) and its reading to 50 s (32
+    without, the same titles). No run has it: a rip, a reading, the drive list, the command line's."""
+    runs = []
+
+    class Proc:
+        returncode = 0
+
+        def __init__(self, cmd, **kw):
+            runs.append(cmd)
+            self.stdout = iter(())
+
+        def wait(self, timeout=None):
+            return 0
+    ran = lambda cmd, **kw: runs.append(cmd) or types.SimpleNamespace(stdout="", returncode=0)
+    monkeypatch.setattr(mk.subprocess, "Popen", Proc)
+    monkeypatch.setattr(mk.subprocess, "run", ran)
+    monkeypatch.setattr(core.subprocess, "run", ran)
+    monkeypatch.setattr(core, "find_makemkvcon", lambda: "makemkvcon")
+    rip = mk.Rip("makemkvcon")
+    rip.title("dev:D:", 4, "work")
+    for call in (lambda: rip.read_titles("dev:D:"), lambda: rip.discatt("D:", "sting"),
+                 lambda: core.run_makemkv("D:")):
+        with pytest.raises((RuntimeError, SystemExit)):          # (the fakes list nothing)
+            call()
+    assert len(runs) == 4                    # (the rip, the reading, the drive list, the command line's)
+    assert not [r for r in runs if "--cache=1" in r]

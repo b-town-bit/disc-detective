@@ -2421,7 +2421,7 @@ def test_makemkv_reads_a_confirmed_disc_ahead(gui, tmp_path, monkeypatch):
     app.prescan(rep)
     job = app.mkv_scan
     assert job and pump(lambda: runs, 5)
-    assert runs[-1][1:] == ["-r", "--noscan", "--cache=1", "--minlength=0", "info", "dev:E:"]   # this drive, every title
+    assert runs[-1][1:] == ["-r", "--noscan", "--minlength=0", "info", "dev:E:"]   # this drive, every title
     # the rip card's lab light: it breathes while the lab works, then says it's done
     assert app.bg_box.winfo_manager() and app.bg_lbl.cget("text") == "The lab is examining the disc…"
     assert app.bg_dot._pulse
