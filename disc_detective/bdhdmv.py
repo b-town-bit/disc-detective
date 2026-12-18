@@ -467,6 +467,20 @@ def _opening(plan_menus, title_for):
     return out
 
 
+def java_gateway(plan_menus):
+    """The Java titles an HDMV menu only leads on to, or None: every button on the menus reached that plays
+    something goes on to a Java (BD-J) title once it has played (the library's link "java", hdmv-menus 0.1.8
+    on), so the disc's real menus are Java's. None when any such button doesn't, or none plays anything.
+
+    Example: Serenity's language menu over its own loop -- each language plays a clip in it, then its Java
+    main menu (title 26, JAR 00002, for one)."""
+    playing = [x for m in plan_menus if m.get("reached") for x in m.get("links") or []
+               if (x.get("outcome") or {}).get("kind") == "play"]
+    if not playing or any(not x.get("java") for x in playing):
+        return None
+    return sorted({x["java"]["title"] for x in playing})
+
+
 TRIES = menus.TITLE_TRIES       # a title's pages read at most (scope "titles"), while each reading fails
 SCOPES = ("titles", "language", "all")
 
@@ -519,19 +533,30 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
             raise menus.Unsupported("BD-J (its first play goes on to Java)")
         log(i18n.log("hdmv-menus: no menu reached from the first play"))
         return None
+    gone_on = java_gateway(plan["menus"])
+    if gone_on:
+        # (its HDMV menu only a way into Java menus: a language picker's buttons each a clip, then Java -- not
+        # the disc's menus, its clips no extras; Serenity's. test_an_hdmv_menu_that_only_leads_to_java_is_bdj)
+        log(i18n.log("hdmv-menus: every button that plays something goes on to Java (titles {titles}): BD-J menus",
+                     titles=", ".join(map(str, gone_on))))
+        raise menus.Unsupported("BD-J (its HDMV menu leads on to Java)")
     lengths = {t["id"]: t.get("duration") for t in titles}
     title_for = lambda playlist: "%05d.mpls" % playlist if "%05d.mpls" % playlist in lengths else None
     unreadable = unreadable_menus(plan, title_for, log)
     opening = _opening(plan["menus"], title_for)
+    from .core import Role
+    info = {t["id"]: t for t in titles}
     # (what plays while a menu shows, the first play let run, nothing pressed: a pop-up's film, the menu in
-    # its own stream; Chamber of Secrets' 00023 under menu 00157)
+    # its own stream; Chamber of Secrets' 00023 under menu 00157. Never a loop the scan saw: that's the menu's
+    # own background going round, however long -- Serenity's 00998 under its language menu, 4 hours;
+    # test_a_long_loop_under_the_first_menu_is_not_what_plays_under_it)
     under_menu = []
     for m in plan["menus"]:
         steps = m.get("path") or []
         if m.get("reached") and steps[:1] == ["first play"] and not any(" button " in x for x in steps):
             hit = re.fullmatch(r"plays (\d+)", steps[-1]) if len(steps) > 1 else None
             t = title_for(int(hit.group(1))) if hit else None
-            if t and t not in [u["title"] for u in under_menu]:
+            if t and info[t].get("role") != Role.LOOP and t not in [u["title"] for u in under_menu]:
                 under_menu.append({"title": t, "seconds": lengths.get(t)})
     loaded = {}                         # (clip, pid): the menu, decoded, what its buttons do, its pages' routes
     t_menus = time.time()
@@ -563,8 +588,6 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
     # clip over and over): the menu's background, its video going round under it (Hoodwinked's 00004, 39 s twenty
     # times under menu 00005, the pop-ups' Main Menu buttons playing it). A loop no menu sits on (Finding Nemo's
     # Aquarium, a button's) is a title still. {playlist: the menu it brings up}
-    from .core import Role
-    info = {t["id"]: t for t in titles}
     menu_pages = {}
     for k, m in loaded.items():
         if ((m["menu"].composition or {}).get("ui_model") or "").lower().replace("_", "-") == "pop-up":

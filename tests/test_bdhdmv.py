@@ -634,6 +634,44 @@ def test_a_loop_a_menu_sits_on_is_the_menu_however_long(library, tmp_path, monke
     assert any("00004 (menu 00005)" in m for m in logged)
 
 
+def test_a_long_loop_under_the_first_menu_is_not_what_plays_under_it(library, tmp_path, monkeypatch):
+    """Serenity: its first play brings up a language menu over 00998, one clip looped 242 times (4 hours): the
+    scan's loop. It went in under_menu as a pop-up's film would, and menu_titles made it the Feature. A film a
+    menu shows over (Chamber of Secrets' 00023, no loop) still goes in."""
+    from disc_detective.core import Role
+
+    class Main(Menu):
+        composition = {"width": 1920, "height": 1080, "ui_model": "always-on", "stream_model": "multiplexed"}
+    play = lambda page, b, pl, title: {"page": page, "button": b, "outcome": {"kind": "play", "playlist": pl, "mark": None, "title": title}}
+    own = {"00285": ["00998"], "00157": ["00023"]}
+    monkeypatch.setattr(sys.modules[__name__], "stream",
+                        lambda clip, lang="eng": {"clip": clip, "pid": 0x1400, "lang": lang, "playlists": own[clip]})
+    library.shown = [("00285", Main(), [play(2, 25, 60, 5)], ["first play", "plays 00998"]),
+                     ("00157", Main(), [play(2, 25, 60, 5)], ["first play", "plays 00023"])]
+    titles = [{"id": "00998.mpls", "duration": 14292.0, "chapters": 1, "clip_list": "00002", "role": Role.LOOP},
+              {"id": "00023.mpls", "duration": 9656.0, "chapters": 30, "clip_list": "00023"},
+              {"id": "00060.mpls", "duration": 28.0, "chapters": 1, "clip_list": "00060"}]
+    got = bdhdmv.read(DISC, titles, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name)
+    assert [u["title"] for u in got["under_menu"]] == ["00023.mpls"]
+
+
+def test_an_hdmv_menu_that_only_leads_to_java_is_bdj(library, tmp_path):
+    """Serenity: its first play brings up an HDMV language menu; each language button plays a clip in that
+    language (25-35 s), then jumps to a Java title, the disc's real main menu. Read as the disc's menus, the
+    clips became 16 extras named by language and one of them the feature. A menu where some button plays a
+    title and stays in HDMV is read as before."""
+    java = lambda page, b, pl, title: {"page": page, "button": b, "java": {"title": title, "jar": "%05d" % (title - 24)},
+                                       "outcome": {"kind": "play", "playlist": pl, "mark": None, "title": 5}}
+    library.shown = [("00285", Menu(), [java(0, 1, 60, 25), java(0, 2, 61, 26), {"page": 0, "button": 3, "outcome": {"kind": "ended"}}],
+                      ["first play", "plays 00097", "plays 00998"])]
+    logged = []
+    with pytest.raises(menus.Unsupported):
+        bdhdmv.read(DISC, TITLES, str(tmp_path), log=logged.append, aacs="libaacs.dll", read_words=read_name)
+    assert any("Java (titles 25, 26)" in m for m in logged)
+    library.shown = [("00285", Menu(), [java(0, 1, 60, 25)] + LINKS, ["first play", "plays 00060"])]
+    assert bdhdmv.read(DISC, TITLES, str(tmp_path), log=lambda m: None, aacs="libaacs.dll", read_words=read_name)
+
+
 def test_a_jump_into_the_playing_play_all_at_an_episodes_clip_plays_that_episode(monkeypatch):
     """Chuck Season 2's pop-up episode buttons: each jumps to a mark in the Play All playing under it (00001), at its
     episode clip's first chapter; the scan lists each clip as a title of its own ("00016.m2ts"). A jump into a clip

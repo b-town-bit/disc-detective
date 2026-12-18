@@ -19,7 +19,7 @@ requires-python = ">=3.9,<3.15"
 # couldn't give, listed in the crawl plan and never read again, for the READ ERRORS warnings; 0.1.6: a disc usable,
 # and let go, from any thread -- serve's kept unlock let go when its disc leaves the drive; 0.1.7: a jump within the
 # playlist playing names that playlist, and a titles crawl keeps such a pop-up -- Pushing Daisies' Episodes)
-dependencies = ["Pillow", "rapidocr", "onnxruntime", "hdmv-menus>=0.1.7,<0.2"]
+dependencies = ["Pillow", "rapidocr", "onnxruntime", "hdmv-menus>=0.1.8,<0.2"]
 
 [project.optional-dependencies]
 # Babel: the translations' templates and catalogs (release/messages.py)
