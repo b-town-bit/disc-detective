@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-17 08:14-0600\n"
+"POT-Creation-Date: 2026-12-17 10:06-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -282,6 +282,13 @@ msgstr ""
 
 #: disc_detective/bdhdmv.py
 msgid "hdmv-menus: no menu reached from the first play"
+msgstr ""
+
+#: disc_detective/bdhdmv.py
+#, python-brace-format
+msgid ""
+"hdmv-menus: every button that plays something goes on to Java (titles "
+"{titles}): BD-J menus"
 msgstr ""
 
 #: disc_detective/bdhdmv.py
