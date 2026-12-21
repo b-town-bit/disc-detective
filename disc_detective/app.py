@@ -1585,11 +1585,24 @@ class App:
             self.progress.config(mode="indeterminate" if indeterminate else "determinate", maximum=1000, value=0)
             if indeterminate:
                 self.progress.start(12)
+            else:
+                self.progress.stop()           # (a moving run left from before: still)
         else:
             self.progress.stop()
             self.progress.pack_forget()
             self.status_pct.config(text="")
             self.set_status(self.status.cget("text"), getattr(self, "_status_tone", "info"))      # folds away if nothing's left to say
+
+    def show_share(self, share):
+        """The status bar at share (0-1) of the whole job; with nothing done yet (0), or nothing to say yet (None), a
+        moving bar, not an empty one that looks stuck (MakeMKV opening the disc before a rip's first title: 48 s for a
+        6-s Serenity extra; test_a_rip_shows_a_moving_bar_until_its_time_left_is_told). Its mode changes only when it
+        has to."""
+        moving = share is None or share <= 0
+        if (str(self.progress.cget("mode")) == "indeterminate") != moving:
+            self.show_progress(True, indeterminate=moving)
+        if not moving:
+            self.progress.configure(value=int(1000 * share))
 
     def set_busy(self, busy, ripping=False):
         self.busy, self.ripping = busy, ripping
@@ -3334,7 +3347,7 @@ class App:
         self.remember()
         self.cancelled = False
         self.set_busy(True, ripping=True)
-        self.show_progress(True)
+        self.show_progress(True, indeterminate=True)      # (moving until its first title does: show_share)
         th.pulse_dot(self.rip_dot, th.BRASS_600, th.CARD)     # the rip card's light breathes while it rips
         self.set_status(_("Sending the disc to the lab (MakeMKV)…"))
         # read every setting here, on the Tk thread; the worker only gets plain values
@@ -3360,16 +3373,27 @@ class App:
         if not self.still_the_disc(rep):     # (another disc in the drive since the scan: not ripped)
             return
 
+        told_left, bagging = [False], [None]
+
         def told(ev):
             kind = ev.get("event")
             if kind == "progress" and ev.get("stage") == "rip":
                 k, n, fraction = ev["k"], ev["n"], ev.get("fraction") or 0.0
+                # (MakeMKV opens the disc again before each title, up to minutes with the bar moving: said so; then
+                # its ripping)
                 if fraction == 0:
+                    bagging[0] = None
+                    self.post(self.set_status, _("Opening the disc for evidence {number} of {total}: {file}…",
+                                                 number=k, total=n, file=ev.get("file")))
+                elif bagging[0] != k:
+                    bagging[0] = k
                     self.post(self.set_status, _("Bagging the evidence, {number} of {total}: {file}", number=k,
                                                  total=n, file=ev.get("file")))
                 done = ev.get("done")         # (by length: a film counts for more than a trailer; else by count)
-                self.post(self.progress.configure, {"value": int(1000 * (done if done is not None else
-                                                                         (k - 1 + fraction) / max(1, n)))})
+                # (the bar moving till its time left is first told, ~20 s into ripping: percentage and time together)
+                told_left[0] = told_left[0] or ev.get("seconds_left") is not None
+                self.post(self.show_share, (done if done is not None else (k - 1 + fraction) / max(1, n))
+                          if told_left[0] else None)
                 self.post(self.show_left, ev.get("seconds_left"))
             elif kind == "notice" and ev.get("what") == "sting":
                 self.post(self.set_status, _("Setting up a sting…"))

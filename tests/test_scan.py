@@ -304,7 +304,8 @@ def test_rip_and_makemkv_are_commands_of_their_own(tmp_path, isolated, capsys, m
     core.write_state(state, {"content_hash": "D" * 32, "titles": []})
     asked = []
 
-    def fake_rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=None, disc_gone=None):
+    def fake_rip(drive, rep, out, exe, job, extras=False, selected=None, reading_file=None, disc_gone=None,
+                 library=None):
         asked.append((drive, rep["content_hash"], out, selected, reading_file))
         return {"files": [out + "/Film.mkv"], "planned": planned, "missing": [], "failed": [], "problem": None,
                 "short": [], "cancelled": False, "removed": False}
@@ -333,10 +334,236 @@ def test_a_rip_tells_its_time_left_once_it_s_run_a_while(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(ripping.time, "time", lambda: now[0])
     eta = ripping._Eta([{"seconds": 3000}, {"seconds": 1000}])
-    assert eta.left(0, 0.1) is None      # (too soon to say)
+    assert eta.left(0, 0.0001) is None   # (too soon to say)
     now[0] += 300                        # (a quarter of the whole done in five minutes: fifteen to go)
     assert eta.left(0, 1 / 3) == 900
 
+
+def test_a_rips_time_left_follows_its_speed_now():
+    """Serenity's film in the Pioneer (2026-12-18): the drive read 3.5 times as fast by its middle as at its start,
+    so the speed since the start told it 60-180% too long most of the way. The titles still to come go at the speed of
+    the last RATE_WINDOW seconds instead: here, 2 s of film a second for five minutes, then 4 -- not the 3 of the
+    whole."""
+    from disc_detective import ripping
+    now = [0.0]
+    eta = ripping._Eta([{"seconds": 1800}, {"seconds": 1800}], clock=lambda: now[0])
+    for t in range(0, 601, 10):
+        now[0] = float(t)
+        film = 2 * t if t <= 300 else 600 + 4 * (t - 300)
+        eta.left(0, max(film, 1) / 1800)
+    assert eta.left(1, 0.0) == 1800 // 4    # (the next title's 1800 s at 4 a second, not 600 s at the whole's 3)
+
+
+def test_a_rips_time_left_follows_the_discs_speed_curve(monkeypatch):
+    """A disc spun at one speed is read faster further out: its speed squared grows in step with what's read
+    (Serenity's film: 5.4 at 2% done, 21.2 at 58%). Along that curve, its time left is right from a few minutes in,
+    where the speed so far told it half as long again. Never faster than OUTER_SPEEDUP times the slowest seen: the
+    curve can't run on past a disc's edge."""
+    from disc_detective import ripping
+    monkeypatch.setattr(ripping, "FALLS_AT_MOST", 1e9)      # (the curve's own time: easing has its test)
+    a, b = 1e-6, 3e-6                   # (speed squared, in the film's fraction a second: 3 times as fast by the end)
+    now, f, eta = [0.0], 0.0, ripping._Eta([{"seconds": 7000}], clock=lambda: now[0])
+    while f < 0.15:
+        now[0] += 0.5
+        f += 0.5 * (a + b * f) ** 0.5
+        left = eta.left(0, f)
+    truth = ripping.curve_seconds((a, b), f, a ** 0.5)   # (its slowest: at its start)
+    assert abs(left - truth) / truth < 0.03
+    assert ripping.curve_seconds((a, 1.0), 0.0, 0.001) == pytest.approx(1 / (0.001 * ripping.OUTER_SPEEDUP))
+
+
+def test_a_rips_time_left_turns_where_its_title_changes_layer(monkeypatch):
+    """A two-layer disc's second layer is read from its edge back in: its speed falls from where the title changes
+    layer as it rose before (Enchanted's DVD film from 50.7%, Serenity's from 63.2%). Unfolded, the curve ran on
+    rising and told both films 10-25% short through their second half; folded at the turn the drive and Windows
+    give (layers.turns_in), 1-2%."""
+    from disc_detective import ripping
+    monkeypatch.setattr(ripping, "FALLS_AT_MOST", 1e9)      # (the curve's own time: easing has its test)
+    assert ripping.folded(0.3, [0.5]) == 0.3 and ripping.folded(0.8, [0.632]) == pytest.approx(0.464)
+    assert ripping.folded(0.9, [0.4, 0.7]) == pytest.approx(0.3)      # (a 4K disc's three layers: out, in, out)
+    a, b, turn = 1e-6, 3e-6, 0.5
+    speed = lambda f: (a + b * ripping.folded(f, [turn])) ** 0.5
+    told = {}
+    for turns in ([turn], []):
+        now, f = [0.0], 0.0
+        eta = ripping._Eta([{"seconds": 7000, "turns": turns}], clock=lambda now=now: now[0])
+        while f < 0.6:
+            now[0] += 0.5
+            f += 0.5 * speed(f)
+            left = eta.left(0, f)
+        told[bool(turns)] = left
+    truth = ripping.curve_seconds((a, b), f, a ** 0.5, [turn])
+    assert abs(told[True] - truth) / truth < 0.03
+    assert (truth - told[False]) / truth > 0.15                       # (unfolded: well short)
+
+
+def test_a_rips_time_left_eases_past_a_short_swing():
+    """Batman Begins' 4K in the Pioneer (2026-12-18): a steady 17 MB/s, but its first minutes' fit told 40 min of
+    58 left, then 51 again; Gladiator's extended cut ran 3-4 min short after a layer change. The time told falls at
+    most FALLS_AT_MOST a second and rises at most RISES_AT_MOST, so a swing that short barely shows; a title's end
+    is news, so the next one's time is told as it is."""
+    from disc_detective import ripping
+    assert ripping.eased(None, 500, 0) == 500
+    assert ripping.eased(1000, 400, 10) == 1000 - 10 * ripping.FALLS_AT_MOST       # (a swing down: followed slowly)
+    assert ripping.eased(1000, 1200, 10) == 1000 + 10 * ripping.RISES_AT_MOST      # (up: slowly too)
+    assert ripping.eased(1000, 995, 10) == 995                                     # (within: as it is)
+    now = [0.0]
+    eta = ripping._Eta([{"seconds": 3600}, {"seconds": 600}], clock=lambda: now[0])
+    told, done = [], 0.0
+    for t in range(0, 900):                     # (2 s of film a second, but 6 for a minute at 300 s: a swing)
+        now[0] = float(t)
+        done += 6 if 300 <= t < 360 else 2
+        left = eta.left(0, done / 3600)
+        if left is not None:
+            told.append(left)
+    assert all(b - a >= -ripping.FALLS_AT_MOST - 1 for a, b in zip(told, told[1:]))   # (never faster: 1 s rounding)
+    now[0] += 1                                 # (the next title's time: as it is, not eased)
+    assert eta.left(1, 0.0) < told[-1] - 100
+
+
+def test_a_rips_time_left_times_later_titles_by_where_they_sit():
+    """Enchanted's DVD (2026-12-19): each title ripped at 0.21 MB/s per mm of radius, its extras in the middle at
+    5.5 MB/s, its film out to the edge at 9.8 -- so the film told at the extras' pace in bytes came out 75% too long
+    (by length it happened to fit). With each title's place on the disc (layers.spots) and its bytes, a title still to
+    come is timed at the speed its places are read at: here one extra in the middle, the slope the radius gives (no
+    two places apart yet to fit one). No place known: by length, as before; never bytes alone."""
+    from disc_detective import ripping
+    layer = 2_295_104
+    film_at = [600_000 + 70_000 * k for k in range(20)]
+    plan = [{"seconds": 120, "bytes": 60e6, "spots": [100_000] * 20}, {"seconds": 6400, "bytes": 5.7e9, "spots": film_at}]
+    assert ripping.sizes(plan) == [120, 6400] and ripping.sizes(plan, layer) == [60e6, 5.7e9]
+    assert ripping.sizes([plan[0], dict(plan[1], spots=[])], layer) == [120, 6400]
+    now = [0.0]
+    eta = ripping._Eta(plan, clock=lambda: now[0], layer=layer)
+    for t in range(0, 31):                      # (the extra at 2 MB a second: 30 s)
+        now[0] = float(t)
+        eta.left(0, max(t, 0.5) / 30)
+    rho = (ripping.OUTER_SPEEDUP ** 2 - 1) / layer
+    a = 2e6 ** 2 / (1 + rho * 100_000)
+    want = sum(5.7e9 / 20 / (a * (1 + rho * x)) ** 0.5 for x in film_at)
+    assert eta.left(1, 0.0) == pytest.approx(want, abs=2)
+    assert want < 0.6 * 5.7e9 / 2e6             # (not its bytes at the extra's pace)
+
+
+def test_a_places_speed_stays_between_the_slowest_and_the_edges():
+    """Serenity's 20 extras (2026-12-19): a line fitted to a few titles' speeds dipped below nothing near the disc's
+    middle, and a title there was told 2.8 million minutes (eased away on screen, still wrong). A place's speed is kept
+    between the slowest stretch's seen and OUTER_SPEEDUP times that, as along a title's own curve."""
+    from disc_detective import ripping
+    plan = [{"bytes": 1e8, "spots": [5e6] * 20}, {"bytes": 1e8, "spots": [9e6] * 20}, {"bytes": 1e8, "spots": [1e5] * 20}]
+    places = ripping._Places(plan, 12_219_392)
+    places.add(0, 0.0, 1.0, 10.0)                         # (10 and 20 MB a second: the line crosses zero near the middle)
+    places.add(1, 0.0, 1.0, 5.0)
+    places.fit()
+    a, b = places.line
+    assert a + b * 1e5 < 0
+    assert places.seconds(2) == pytest.approx(10.0)      # (at the slowest title's speed, not a crawl)
+    places.line = (1e18, 0.0)
+    assert places.seconds(2) == pytest.approx(10.0 / ripping.OUTER_SPEEDUP)
+
+
+def test_a_titles_part_way_spot_counts_for_what_is_left_of_it():
+    """Batman 4K's film (2026-12-19): what's left of a title was added up spot by spot, the spot it was part way
+    through counted whole: up to a twentieth of the film too much, told 3 min long for most of an hour."""
+    from disc_detective import ripping
+    places = ripping._Places([{"bytes": 2e9, "spots": [1e6] * 20}], 12_219_392)
+    places.line = (1e14, 0.0)                              # (10 MB a second throughout: 200 s in all)
+    assert places.seconds(0) == pytest.approx(200.0)
+    assert places.seconds(0, 0.049) == pytest.approx(200.0 * 0.951)
+    assert places.seconds(0, 0.75) == pytest.approx(50.0)
+
+
+def test_a_places_slope_waits_for_stretches_spread_across_the_disc():
+    """Batman 4K's film (2026-12-19): its first 5 minutes' stretches, a few percent of a layer from the disc's centre,
+    six at 17.1 MB/s or so, then three a spot further out wobbling 17-19; fitted alone, that told the film's outer half
+    1.7x as fast and the film 10 min short, on a drive reading 4K at one speed (its profile's slope 0). The profile's
+    slope holds till stretches spread across the disc; their level counts at once."""
+    from disc_detective import ripping
+    plan = [{"bytes": 64e9, "spots": [7.9e5 + 1.57e6 * k for k in range(10)] + [1.54e7 - 1.57e6 * k for k in range(10)]}]
+    places = ripping._Places(plan, 15_946_975, {"speed": 18.6e6, "slope": 0.0})
+    for k, speed in enumerate((16.7, 17.1, 17.1, 17.1, 17.1, 17.1, 19.0, 17.0, 18.9)):
+        at = 0.008 * k if k < 6 else 0.05 + 0.008 * (k - 6)       # (the first six at its first spot, then its second)
+        places.add(0, at, at + 0.008, 64e9 * 0.008 / (speed * 1e6))
+    places.fit()
+    a, b = places.line
+    assert b * 15_946_975 < 0.3 * a                      # (the outer edge under 14% faster, not 1.7x)
+    assert places.seconds(0, 0.074) == pytest.approx(64e9 * 0.926 / 17.6e6, rel=0.08)    # (the pace does the rest)
+
+
+def test_a_titles_time_left_keeps_to_its_place_past_the_drive_spinning_up():
+    """Batman 4K's film (2026-12-19): the drive spun up over its first minute (8.5 MB/s, then 18 flat); the film's own
+    speed curve, fitted to that, took the speed as still rising and told it 2-3 min short for minutes. The title
+    ripping is told along its place, at the pace its last minutes kept to it, the first 30 s of it left out of both
+    (the old way: 4% short at 5 min)."""
+    from disc_detective import ripping
+    size, layer = 20e9, 15_946_975
+    plan = [{"bytes": size, "spots": [8e5 + 7.4e5 * k for k in range(20)]}]
+    now = [0.0]
+    eta = ripping._Eta(plan, clock=lambda: now[0], layer=layer, profile={"speed": 18.0e6, "slope": 0.0})
+    eta.left(0, 0.0)
+    now[0], done = 30.0, 1e-6                              # (MakeMKV's opening: 30 s)
+    eta.left(0, done)
+    for t in range(1, 421):                                # (7 min of ripping, told each second)
+        speed = 12e6 + 6e6 * min(1.0, t / 30)             # (spinning up over 30 s, then 18 MB/s)
+        done += speed / size
+        now[0] = 30.0 + t
+        left = eta.left(0, done)
+        if t % 60 == 0:
+            assert left == pytest.approx((1 - done) * size / 18e6, rel=0.015)
+
+
+def test_a_stalled_stretch_isnt_the_drives_speed():
+    """The Dark Knight Rises' Blu-ray (2026-12-20): the drive stalled twice ~35 s early in the film, retrying a damaged
+    spot (MakeMKV's read errors). Fitted as the disc's speed there, its line read 3 MB/s at the centre and a slope 9x
+    the drive's, the film told 9 min long and later 5 short. A stretch the rip stood still in for STALL_SECONDS is left
+    out of the fit: the speed the drive reads at is kept (the old way: 9.4 MB/s at the centre here, not 12)."""
+    from disc_detective import ripping
+    size, layer = 38e9, 10_624_127
+    spots = [1.5e5 + 5.2e5 * k for k in range(20)]
+    plan = [{"bytes": size, "spots": spots}]
+    now = [0.0]
+    eta = ripping._Eta(plan, clock=lambda: now[0], layer=layer, profile={"speed": 12.0e6, "slope": 3.8e-7})
+    eta.left(0, 0.0)
+    now[0], done = 60.0, 1e-6                              # (MakeMKV's opening: a minute)
+    eta.left(0, done)
+    for t in range(1, 301):                                # (5 min of ripping, told each second)
+        if not 40 <= t < 75 and not 100 <= t < 135:        # (still while it retries, twice; else as the profile says)
+            done += 12e6 * (1 + 3.8e-7 * spots[int(done * 20)]) ** 0.5 / size
+        now[0] = 60.0 + t
+        eta.left(0, done)
+    assert eta.places.line[0] ** 0.5 == pytest.approx(12e6, rel=0.05)
+    assert eta.places.line[1] / eta.places.line[0] == pytest.approx(3.8e-7, rel=0.2)
+
+
+def test_a_stall_holds_the_time_left_and_leaves_the_pace_alone():
+    """The Dark Knight Rises' Blu-ray (2026-12-20) stalled 35-46 s at a time on a damaged spot, MakeMKV still telling
+    the same fraction every few seconds. Its pace took them as the drive slowing: a 40 s stall in its 2-min window
+    read the drive 1.5x slower, the time left climbing through the stall and staying high till it left the window.
+    A stall is time nothing's ripped: the time left holds through it (its seconds added to the rip's), and the pace
+    after it is the drive's, the same as a rip that never stalled."""
+    from disc_detective import ripping
+    size, spots = 38e9, [1.5e5 + 5.2e5 * k for k in range(20)]
+
+    def run(stall):
+        now, done, told = [0.0], 1e-6, {}
+        eta = ripping._Eta([{"bytes": size, "spots": spots}], clock=lambda: now[0], layer=10_624_127,
+                           profile={"speed": 12.0e6, "slope": 3.8e-7})
+        eta.left(0, 0.0)
+        now[0] = 60.0                                      # (MakeMKV's opening: a minute)
+        eta.left(0, done)
+        for step in range(1, 401):                         # (told each second; the drive slower than its profile)
+            if stall and 200 <= step < 240:                # (still 40 s, retrying)
+                now[0] += 1
+                told[step] = eta.left(0, done)
+                continue
+            done += 0.8 * 12e6 * (1 + 3.8e-7 * spots[int(done * 20)]) ** 0.5 / size
+            now[0] += 1
+            told[step] = eta.left(0, done)
+        return told
+
+    calm, stalled = run(False), run(True)
+    assert abs(stalled[239] - stalled[200]) <= 2           # (held through the stall)
+    assert stalled[400] == pytest.approx(calm[360], rel=0.01)    # (the same fraction: the same time left)
 
 
 def test_a_rips_time_left_counts_makemkvs_reading_before_each_title_still_to_come():

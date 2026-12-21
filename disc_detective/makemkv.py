@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from . import i18n
-from .core import find_child, logger, parse_makemkv_log, parse_mpls, read_file, u16, u32
+from .core import find_child, logger, parse_makemkv_log, parse_mpls, read_file, reading_without_serials, u16, u32
 
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0   # keep makemkvcon from flashing a console
 # MakeMKV's switches for every run: robot output; --noscan: it opens only the drive it's given, not
@@ -24,6 +24,9 @@ MAKEMKV_SWITCHES = ["-r", "--noscan", "--minlength=0"]
 # seconds MakeMKV's reading of a disc may go without a new line before it's given up: a healthy one pauses
 # up to 94 s (the Iron Giant DVD, 16 minutes in all); a stuck drive went quiet for 10 minutes
 QUIET_LIMIT = 300
+# MakeMKV's code for the step that writes the files ("PRGT:5024,0,"Saving all titles to MKV files""): its progress
+# before that is its opening of the disc (a Blu-ray's clips, playlists, decryption: 30 s and more), not the rip's
+SAVING_TASK = 5024
 STALL_LIMIT = 120           # seconds of nothing but read errors before a reading is given up
 # What can go wrong setting up a sting: the rip goes on without it
 STING_ERRORS = (OSError, RuntimeError, ValueError, IndexError, struct.error, subprocess.SubprocessError)
@@ -55,6 +58,12 @@ def sting_root(drive):
     if re.fullmatch(r"[A-Za-z]:", d):
         return d.upper() + os.sep
     return None if os.name != "nt" and d.startswith("/dev/") else os.path.abspath(drive)
+
+
+def makemkv_task(line):
+    """The code of the step a "PRGT:" line of MakeMKV's says it's on (5024: saving), or None if it can't be read."""
+    head = line[5:].split(",", 1)[0]
+    return int(head) if head.strip().isdigit() else None
 
 
 class Rip:
@@ -134,19 +143,21 @@ class Rip:
             if given_up and not self.cancelled():
                 raise SystemExit(given_up)          # (logged by whoever runs the reading: the job)
             raise RuntimeError("MakeMKV found no titles on %s" % source)
-        return info
+        return reading_without_serials(info)
 
     def title(self, source, idx, work, expected=None, progress=lambda fraction: None):
         """Rip title idx. expected: the titles of the reading idx came from (makemkv_added). This
         run scans the disc for itself: numbered differently, it stops before saving anything, since
         idx would be some other title, and says so in numbers_changed. MakeMKV's last word on
-        anything going wrong stays in problem."""
+        anything going wrong stays in problem. progress(fraction): how far its saving has got, never
+        its opening of the disc before (SAVING_TASK; test_a_rips_progress_is_its_saving_not_makemkvs_opening)."""
         cmd = [self.exe, *MAKEMKV_SWITCHES, "--progress=-same", "mkv", source, str(idx), work]
         logger.info("  " + i18n.log("run: {command}", command=subprocess.list2cmdline(cmd)))
         self.numbers_changed, self.problem, self.exit_code = False, None, None
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                      encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
         saved, scanned = None, []
+        saving = True                    # (until a step's code says otherwise: an older MakeMKV's run told as before)
         for line in self.proc.stdout:
             if expected and line.startswith("MSG:") and not self.numbers_changed:
                 scanned.append(line)
@@ -155,7 +166,9 @@ class Rip:
                     if now and now != expected:
                         self.numbers_changed = True
                         self.proc.terminate()
-            if line.startswith("PRGV:"):
+            if line.startswith("PRGT:"):
+                saving = makemkv_task(line) in (None, SAVING_TASK)
+            elif line.startswith("PRGV:") and saving:
                 try:
                     cur, tot, mx = (int(x) for x in line[5:].split(","))
                     progress((tot / mx) if mx else 0)

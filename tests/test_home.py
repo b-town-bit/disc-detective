@@ -627,6 +627,22 @@ def test_a_copy_makemkv_lists_instead_carries_your_label(tmp_path, monkeypatch):
     assert core.carried_labels(ours, mine, {"00800.mpls", "00801.mpls"})[1] == {}
 
 
+def test_our_list_translates_to_makemkvs_one_way_for_rips_and_submissions():
+    """MakeMKV keeps one of a disc's duplicates, not always the scan's: Batman Begins 4K lists the film's copy 00033
+    (the film 00020 left out), Gladiator 4K the original 00391 (its copy 00416 left out, asked for by name). One
+    translation (core.stood_for) for the rip plan and the TheDiscDB packet, so the two can't disagree; a hidden title
+    stood in for once (its first listed copy), never for a title MakeMKV lists."""
+    ours = [{"title_id": "00020.mpls", "role": "feature", "clips": "00030"},
+            {"title_id": "00033.mpls", "role": "duplicate", "clips": "00030", "note": "same video as 00020.mpls"},
+            {"title_id": "00034.mpls", "role": "duplicate", "clips": "00030"}]
+    assert core.stood_for(ours, ["00033.mpls", "00034.mpls"]) == {"00033.mpls": "00020.mpls"}
+    assert core.stood_for(ours, ["00020.mpls", "00033.mpls"]) == {}
+    assert core.stood_for(ours, ["00020.mpls"], picked={"00033.mpls"}) == {"00020.mpls": "00033.mpls"}
+    assert core.stood_for(ours, ["00033.mpls"], picked={"00033.mpls"}) == {}       # (the copy itself asked for)
+    mine = {"00020.mpls": {"type": "MainMovie", "title": "Batman Begins"}}
+    assert core.carried_labels(ours, mine, ["00033.mpls"])[1] == {"00033.mpls": "00020.mpls"}
+
+
 def test_a_packet_leaves_the_pieces_of_a_title_you_named_unlabelled(tmp_path):
     """Muppets from Space's Blu-ray: "Pepe's Pick Up Pointers (Versions 1, 2 & 3)" plays three clips,
     each another title's only one, as long as they are together. Its pieces are left unlabelled, as
