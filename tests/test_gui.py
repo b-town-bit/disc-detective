@@ -3699,7 +3699,15 @@ def test_a_rips_bar_moves_through_its_first_seconds_of_ripping(gui, tmp_path, mo
     heard, go = [], threading.Event()
     req = SimpleNamespace(cancel=lambda: None, wait=go.wait, error=None,
                           result={"files": [], "planned": 1, "problem": None})
-    monkeypatch.setattr(app.engine, "request", lambda cmd, state=None, on_event=None: heard.append(on_event) or req)
+    def request(cmd, state=None, on_event=None):
+        # (the app's own lookups (its drive models, asked on a thread at its start) answered as failed: Linux CI's
+        # reached here first on 3.9, and its empty listener was taken for the rip's)
+        if cmd[0] != "rip":
+            return SimpleNamespace(done=True, error={"message": "not in this test"}, result=None,
+                                   cancel=lambda: None, wait=lambda timeout=None: True)
+        heard.append(on_event)
+        return req
+    monkeypatch.setattr(app.engine, "request", request)
     app.show_progress(True, indeterminate=True)
     worker = threading.Thread(target=app._rip_worker, args=("makemkvcon", "E:/", str(tmp_path), app.rep,
                                                            {"extras": False, "selected": None, "prescan": None}))
