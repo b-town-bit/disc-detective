@@ -939,23 +939,25 @@ def parse_dvd(vts_dir):
 # --------------------------------------------------------------------------
 
 def parse_mpls(data):
+    """A playlist: its items [(clip, in, out)], chapters, duration, the first item's video (and its tracks), chapter
+    times, all of it as a whole; and its parts (mpls_parts), the titles MakeMKV makes of it."""
     if data[:4] != b"MPLS":
         raise ValueError("not an MPLS playlist")
     pl, marks = u32(data, 8), u32(data, 12)
     n_items = u16(data, pl + 6)
     o = pl + 10
-    items, video = [], None
+    items, streams = [], []
     for _ in range(n_items):
         length = u16(data, o)
         clip = data[o + 2:o + 7].decode("latin-1")
         t_in, t_out = u32(data, o + 14), u32(data, o + 18)
         items.append((clip, t_in, t_out))
-        if video is None:
-            try:
-                video = _stn_video(data[o + 2:o + 2 + length])
-            except (IndexError, struct.error):
-                video = {}
+        try:
+            streams.append(_stn_video(data[o + 2:o + 2 + length]))
+        except (IndexError, struct.error):
+            streams.append(None)
         o += length + 2
+    video = (streams[0] if streams else None) or {}
     n_marks = u16(data, marks + 4)
     per_item = [0] * len(items)
     starts, acc = [], 0
@@ -971,14 +973,76 @@ def parse_mpls(data):
                 per_item[ref] += 1
                 times.append((starts[ref] + u32(data, m + 4) - items[ref][1]) / 45000.0)
     duration = sum(max(0, t_out - t_in) for _, t_in, t_out in items) / 45000.0
-    video = video or {}
     try:
         if _mpls_3d(data):
             video["3d"] = True
     except (IndexError, struct.error):
         pass
     return {"items": items, "chapters": sum(per_item), "item_chapters": per_item, "duration": duration,
-            "video": video, "chapter_times": sorted(times)}
+            "video": video, "chapter_times": sorted(times), "parts": mpls_parts(streams), "item_video": streams}
+
+
+def _tracks(video):
+    """An item's audio and subtitle tracks (_stn_video's), as a key: two items with the same play as one title."""
+    return (tuple((a["lang"], a["codec"], a["channels"]) for a in video.get("audio", [])),
+            tuple(s["lang"] for s in video.get("subs", [])))
+
+
+def mpls_parts(streams):
+    """The parts of a playlist, as MakeMKV makes titles of them: [(first item, item after the last)], a new part
+    where an item's tracks (_tracks) differ from the item before's. Items whose tracks aren't read join the part
+    they're in. One part: the playlist whole.
+
+    Example: The Dark Knight Rises' 00091.mpls, its film (5 audio tracks, 6 subtitles) then 53 silent clips of
+    behind-the-scenes video: two parts, MakeMKV's 00091.mpls and 00091.mpls(1)."""
+    cuts = [k for k in range(1, len(streams))
+            if streams[k] and streams[k - 1] and _tracks(streams[k]) != _tracks(streams[k - 1])]
+    edges = [0] + cuts + [len(streams)]
+    return [(a, b) for a, b in zip(edges, edges[1:])]
+
+
+def part_id(playlist, k):
+    """A playlist's part k as a title's id, MakeMKV's way: "00091.mpls" for the first, "00091.mpls(1)" after."""
+    return playlist if k == 0 else "%s(%d)" % (playlist, k)
+
+
+def playlist_of(tid):
+    """(playlist file, part) of a Blu-ray playlist title's id: "00091.mpls(1)" -> ("00091.mpls", 1),
+    "00091.mpls" -> ("00091.mpls", 0); None for any other id (a stream file's, a DVD's)."""
+    m = re.fullmatch(r"(\d{5}\.mpls)(?:\((\d+)\))?", tid or "", re.I)
+    return (m.group(1), int(m.group(2) or 0)) if m else None
+
+
+def menus_mean(titles):
+    """{playlist: the title a menu playing it means}, for each playlist split into parts (mpls_parts) whose longest
+    part isn't its first: "00800.mpls" -> "00800.mpls(1)", a few seconds' warning, then the film. A menu plays a
+    playlist from its start, but what it offers is its main part; the plain id names the first part, as MakeMKV's.
+    Playlists needing nothing left out (menu_title: as they are)."""
+    best = {}
+    for t in titles:
+        whole = (playlist_of(t.get("id")) or (None,))[0]
+        if whole and (whole not in best or (t.get("duration") or 0) > (best[whole].get("duration") or 0)):
+            best[whole] = t
+    return {whole: t["id"] for whole, t in best.items() if t["id"] != whole}
+
+
+def menu_title(playlist, meant):
+    """The title id a menu's playlist ("00800.mpls") means, meant menus_mean's."""
+    return meant.get(playlist, playlist)
+
+
+def mpls_part(p, k):
+    """Part k of a parsed playlist (parse_mpls's parts) as a playlist of its own: its items, chapters, duration,
+    first item's video, chapter times from its start. The playlist itself for its only part."""
+    if len(p["parts"]) == 1:
+        return p
+    a, b = p["parts"][k]
+    lengths = [max(0, t_out - t_in) / 45000.0 for _, t_in, t_out in p["items"]]
+    start, duration = sum(lengths[:a]), sum(lengths[a:b])
+    video = dict(p["item_video"][a] or {}, **({"3d": True} if p["video"].get("3d") else {}))
+    return {"items": p["items"][a:b], "chapters": sum(p["item_chapters"][a:b]), "item_chapters": p["item_chapters"][a:b],
+            "duration": duration, "video": video, "parts": [(0, b - a)], "item_video": p["item_video"][a:b],
+            "chapter_times": [t - start for t in p["chapter_times"] if start <= t < start + duration]}
 
 
 BD_VIDEO_FORMAT = {1: 480, 2: 576, 3: 480, 4: 1080, 5: 720, 6: 1080, 7: 576, 8: 2160}
@@ -1257,6 +1321,35 @@ def read_bd_meta(bdmv):
     return meta
 
 
+def _playlist_title(tid, p, clip_aspect):
+    """A scan's title of a playlist (or its part: mpls_part), tid its id: its length, chapters, pieces, tracks,
+    picture (clip_aspect: a clip's aspect ratio), and whether it's one piece looped (a menu's background)."""
+    counts, spans = {}, {}
+    for c, t_in, t_out in p["items"]:
+        # (the same piece of a clip, over and over: not the clip's different pieces one after another --
+        # Robin Hood's Song Selection Play All, four songs out of the film's clip)
+        counts[(c, t_in, t_out)] = counts.get((c, t_in, t_out), 0) + 1
+        spans[(c, t_in, t_out)] = spans.get((c, t_in, t_out), 0) + max(0, t_out - t_in) / 45000
+    top_piece, top_n = max(counts.items(), key=lambda kv: kv[1]) if counts else (None, 0)
+    top_clip = top_piece[0] if top_piece else None
+    # (one piece repeated, most of its running time: a menu background loop -- not a 1-second blank between
+    # songs, Aladdin's Song Selection's)
+    loop = top_n >= 4 and top_n * 2 >= len(p["items"]) and spans.get(top_piece, 0) * 2 >= (p["duration"] or 0)
+    v = dict(p["video"])
+    bd_audio, bd_subs = v.pop("audio", []), v.pop("subs", [])
+    if p["items"]:
+        v["aspect"] = clip_aspect(p["items"][0][0])
+    return {
+        "id": tid, "source": tid, "group": "playlists", "video_info": v,
+        "loop": ("clip %s repeated %d times" % (top_clip, top_n)) if loop else None,
+        "duration": p["duration"], "chapters": p["chapters"], "item_chapters": p["item_chapters"],
+        "segments": tuple(p["items"]),
+        "clips": "+".join(c for c, _, _ in p["items"][:6]) + ("..." if len(p["items"]) > 6 else ""),
+        "clip_list": ",".join(dict.fromkeys(c for c, _, _ in p["items"])),
+        "audio": bd_audio, "subs": bd_subs, "video": video_text(v),
+    }
+
+
 def parse_bluray(bdmv):
     titles = []
     from .makemkv import clear_own_playlists
@@ -1283,33 +1376,14 @@ def parse_bluray(bdmv):
         if not fn.lower().endswith(".mpls"):
             continue
         try:
-            p = parse_mpls(read_file(os.path.join(pl_dir, fn)))
+            whole = parse_mpls(read_file(os.path.join(pl_dir, fn)))
         except (OSError, ValueError, struct.error, IndexError):
             continue
-        counts, spans = {}, {}
-        for c, t_in, t_out in p["items"]:
-            # (the same piece of a clip, over and over: not the clip's different pieces one after another --
-            # Robin Hood's Song Selection Play All, four songs out of the film's clip)
-            counts[(c, t_in, t_out)] = counts.get((c, t_in, t_out), 0) + 1
-            spans[(c, t_in, t_out)] = spans.get((c, t_in, t_out), 0) + max(0, t_out - t_in) / 45000
-        top_piece, top_n = max(counts.items(), key=lambda kv: kv[1]) if counts else (None, 0)
-        top_clip = top_piece[0] if top_piece else None
-        # (one piece repeated, most of its running time: a menu background loop -- not a 1-second blank between
-        # songs, Aladdin's Song Selection's)
-        loop = top_n >= 4 and top_n * 2 >= len(p["items"]) and spans.get(top_piece, 0) * 2 >= (p["duration"] or 0)
-        v = dict(p["video"])
-        bd_audio, bd_subs = v.pop("audio", []), v.pop("subs", [])
-        if p["items"]:
-            v["aspect"] = clip_aspect(p["items"][0][0])
-        titles.append({
-            "id": fn, "source": fn, "group": "playlists", "video_info": v,
-            "loop": ("clip %s repeated %d times" % (top_clip, top_n)) if loop else None,
-            "duration": p["duration"], "chapters": p["chapters"], "item_chapters": p["item_chapters"],
-            "segments": tuple(p["items"]),
-            "clips": "+".join(c for c, _, _ in p["items"][:6]) + ("..." if len(p["items"]) > 6 else ""),
-            "clip_list": ",".join(dict.fromkeys(c for c, _, _ in p["items"])),
-            "audio": bd_audio, "subs": bd_subs, "video": video_text(v),
-        })
+        # (a title of each part, as MakeMKV makes them: The Dark Knight Rises' film then its silent extras, one
+        # playlist; whole, the film was told 13 min short of MakeMKV's -- test_a_playlist_whose_tracks_change_is_two_titles)
+        for k in range(len(whole["parts"])):
+            titles.append(_playlist_title(part_id(fn, k), mpls_part(whole, k), clip_aspect))
+
     # Discs authored with Panasonic's tools may carry BDMV/JAR/*/PLsInfo.txt, which names
     # every playlist in order (FEATURE_EP_Pilot, VAM_Making, TRL_BUFFY, Fox_Logo...).
     names = authoring_names(bdmv)

@@ -1,6 +1,7 @@
 """Whole investigations on fake discs, the way the app and the command line run them."""
 import json
 import os
+import struct
 import subprocess
 import sys
 
@@ -263,6 +264,65 @@ def test_a_short_can_premiere_on_its_own_disc(tmp_path, imdb):
     for mastered, years in (("1994-06", [1989, 1993, 1995]), ("1993-06", [1989, 1993])):
         c = core.imdb_collection(imdb, [("Wallace And Gromit", False)], titles, {"mastered": mastered})
         assert [i["year"] for i in c["items"]] == years, mastered      # two years after: still too late
+
+
+def _bd_item(clip, seconds, audio):
+    """A playlist item with its tracks: a video stream, and an English audio track per audio (none: silent)."""
+    video = bytes([9, 1, 0, 0x10, 0x11, 0, 0, 0, 0, 0]) + bytes([5, 0x1B, 0x61, 0, 0, 0])
+    sound = bytes([9, 1, 0, 0x11, 0x00, 0, 0, 0, 0, 0]) + bytes([5, 0x81, 0x61, 0x65, 0x6E, 0x67])
+    entries = video + sound * audio
+    stn = struct.pack(">HH", 12 + len(entries) + 2, 0) + bytes([1, audio, 0, 0, 0, 0, 0]) + bytes(5) + entries
+    head = clip.encode() + b"M2TS" + bytes([0, 1, 0]) + struct.pack(">II", 1000, 1000 + seconds * 45000)
+    body = head + bytes(12) + stn
+    return struct.pack(">H", len(body)) + body
+
+
+def test_a_playlist_whose_tracks_change_is_two_titles(tmp_path):
+    """The Dark Knight Rises' Blu-ray (2026-12-21): 00091.mpls plays its film, then 53 silent clips of
+    behind-the-scenes video the menu jumps into. MakeMKV makes two titles of it where its tracks change, 00091.mpls
+    (the film) and 00091.mpls(1); taken whole, the film was 13 min longer than MakeMKV's and the rip said it came
+    out short. A title of each part, as MakeMKV's; a playlist whose tracks don't change stays whole."""
+    def playlist(items):
+        body = b"\0\0" + struct.pack(">HH", len(items), 0) + b"".join(items)
+        marks = struct.pack(">H", 0)
+        head = b"MPLS0200" + struct.pack(">III", 40, 44 + len(body), 0) + bytes(20)
+        return head + struct.pack(">I", len(body)) + body + struct.pack(">I", len(marks)) + marks
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    (pl / "00091.mpls").write_bytes(playlist([_bd_item("00004", 9873, 2), _bd_item("00035", 1, 0),
+                                              _bd_item("00036", 70, 0), _bd_item("00062", 1, 0)]))
+    (pl / "00100.mpls").write_bytes(playlist([_bd_item("00004", 9873, 2)]))
+    (pl / "00200.mpls").write_bytes(playlist([_bd_item("00005", 600, 2), _bd_item("00006", 600, 2)]))
+    got = {t["id"]: t for t in core.parse_bluray(str(tmp_path / "BDMV"))["titles"]}
+    assert sorted(got) == ["00091.mpls", "00091.mpls(1)", "00100.mpls", "00200.mpls"]
+    assert round(got["00091.mpls"]["duration"]) == 9873 and got["00091.mpls"]["clip_list"] == "00004"
+    assert round(got["00091.mpls(1)"]["duration"]) == 72 and got["00091.mpls(1)"]["clip_list"] == "00035,00036,00062"
+    assert got["00091.mpls(1)"]["audio"] == [] and len(got["00091.mpls"]["audio"]) == 2
+    assert got["00091.mpls"]["segments"] == got["00100.mpls"]["segments"]        # (the same film: a copy)
+    assert round(got["00200.mpls"]["duration"]) == 1200
+    assert core.playlist_of("00091.mpls(1)") == ("00091.mpls", 1) and core.playlist_of("Title 3") is None
+
+
+def test_a_menu_playing_a_split_playlist_means_its_main_part():
+    """Most playlists MakeMKV splits (1,591 of 1,829 in TheDiscDB, 2026-12-21) start with a few seconds of their own
+    (a warning, a logo), the film the part after: "00800.mpls(1)", the plain id the warning. A menu's button plays
+    the playlist, so a menu reader's "00800.mpls" means the film: every reader's playlists made the titles they
+    mean (core.menus_mean), else a name landed on the warning and the film's length never fit the menu's.
+    The Dark Knight Rises' film is its playlist's first part: as it is."""
+    from disc_detective import scan
+    titles = [{"id": "00800.mpls", "duration": 10}, {"id": "00800.mpls(1)", "duration": 7000},
+              {"id": "00091.mpls", "duration": 9873}, {"id": "00091.mpls(1)", "duration": 777},
+              {"id": "00200.mpls", "duration": 600}, {"id": "00016.m2ts", "duration": 1300}]
+    meant = core.menus_mean(titles)
+    assert meant == {"00800.mpls": "00800.mpls(1)"}
+    assert core.menu_title("00800.mpls", meant) == "00800.mpls(1)" and core.menu_title("00200.mpls", meant) == "00200.mpls"
+    entries = [{"name": "FPL_MainFeature", "playlist": "00800.mpls"}, {"name": "Trailer", "playlist": "00200.mpls",
+                                                                       "copy_of": "00800.mpls"}]
+    crops = {"00800.mpls": "picture", "00200.mpls": "its picture"}
+    got, texts, crops = scan.menus_meant(titles, entries, {"00800.mpls": "Play Movie"}, crops)
+    assert [e["playlist"] for e in got] == ["00800.mpls(1)", "00200.mpls"] and got[1]["copy_of"] == "00800.mpls(1)"
+    assert texts == {"00800.mpls(1)": "Play Movie"} and crops == {"00800.mpls(1)": "picture", "00200.mpls": "its picture"}
+    assert scan.menus_meant(titles[2:], entries, None, {}) == (entries, None, {})   # (nothing split to mean)
 
 
 def test_shorts_can_run_newest_first(imdb):

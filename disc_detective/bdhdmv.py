@@ -541,7 +541,10 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
                      titles=", ".join(map(str, gone_on))))
         raise menus.Unsupported("BD-J (its HDMV menu leads on to Java)")
     lengths = {t["id"]: t.get("duration") for t in titles}
-    title_for = lambda playlist: "%05d.mpls" % playlist if "%05d.mpls" % playlist in lengths else None
+    from . import core
+    meant = core.menus_mean(titles)                # (a playlist split in parts: the part it offers)
+    title_for = lambda playlist: (core.menu_title("%05d.mpls" % playlist, meant)
+                                  if core.menu_title("%05d.mpls" % playlist, meant) in lengths else None)
     unreadable = unreadable_menus(plan, title_for, log)
     opening = _opening(plan["menus"], title_for)
     from .core import Role

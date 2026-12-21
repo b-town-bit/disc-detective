@@ -4768,7 +4768,7 @@ class TitlesDialog:
         # (heard in the language a player set as yours would pick: a dub in its own -- preview_language)
         t = next((x for x in self.rep.get("titles") or [] if x["id"] == tid), {})
         lang = di.rip_language(self.rep, self.app.original.get())
-        if tid.endswith(".mpls") and (self.ffplay or not place):
+        if di.playlist_of(tid) and (self.ffplay or not place):      # (a playlist, or its part: "00091.mpls(1)")
             from . import bdmenus
             name = title_parts((self.state.get(tid) or {}).get("title"))[0]
             shown = name or tid
