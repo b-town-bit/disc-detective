@@ -28,7 +28,9 @@ def model_readings(model, titles, log=print, out_dir=None):
     disc's titles. An extra shorter than bdmenus.MENU_CARD_MAX is the menu's own card, not read. out_dir: each
     title's button picture saved there, to look at in Edit titles."""
     lengths = {t["id"]: t.get("duration") for t in titles}
-    pl = lambda num: "%05d.mpls" % num
+    from . import core
+    meant = core.menus_mean(titles)                # (a playlist split in parts: the part it offers)
+    pl = lambda num: core.menu_title("%05d.mpls" % num, meant)
     readings = []
     plain = dict(page=["bd", 0, 0], rect=None, image=None, switch=False, only_cut=False, commentaries=False)
 

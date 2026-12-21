@@ -4119,7 +4119,8 @@ def straight_pieces(source, playlist):
     such a playlist: Robin Hood's songs, an hour into the film's clip, read the clip up to it; The Lion King's song
     selections, 33 s into the film's first clip, had no sound (ffmpeg found no settings for their audio there, so
     ffplay played none; read straight, it does -- test_a_playlist_starting_partway_into_a_clip_is_read_straight).
-    Else None: played as a playlist."""
+    A playlist's later part ("00091.mpls(1)": core.mpls_parts) is always read straight: ffmpeg would play the
+    playlist from its start. Else None: played as a playlist."""
     from . import core
     bdmv = core.find_child(source, "BDMV") or os.path.join(source, "BDMV")
     num = int(re.match(r"\d+", os.path.basename(playlist)).group())
@@ -4131,11 +4132,13 @@ def straight_pieces(source, playlist):
             points[clip] = core.clpi_entry_points(core.read_file(os.path.join(info, clip + ".clpi")))
         return points[clip]
     try:
-        items = core.parse_mpls(core.read_file(os.path.join(core.find_child(bdmv, "PLAYLIST") or
-                                                           os.path.join(bdmv, "PLAYLIST"), "%05d.mpls" % num)))["items"]
+        whole = core.parse_mpls(core.read_file(os.path.join(core.find_child(bdmv, "PLAYLIST") or
+                                                            os.path.join(bdmv, "PLAYLIST"), "%05d.mpls" % num)))
+        part = (core.playlist_of(os.path.basename(playlist)) or (None, 0))[1]
+        items = core.mpls_part(whole, part)["items"] if part else whole["items"]
         main = [x for x in items if x[2] - x[1] > PIECE_BUMPER * 45000]
         first = entry_points(main[0][0]) if main else None
-        if not first or main[0][1] / 45000 - first[0][0] < PART_START:
+        if not first or not part and main[0][1] / 45000 - first[0][0] < PART_START:
             return None
         return [(clip + ".m2ts", clip_part(entry_points(clip), t_in, t_out)) for clip, t_in, t_out in (x[:3] for x in main)]
     except (OSError, ValueError, KeyError, IndexError, struct.error):

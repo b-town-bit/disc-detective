@@ -70,6 +70,21 @@ def menu_data(root, content_hash, vlc, log, t0=None, oldest=None):
     return structure
 
 
+def menus_meant(titles, entries, texts, crops):
+    """A Blu-ray's menu files' entries, button words (texts) and pictures (crops), each playlist as the title it
+    means (di.menus_mean: a playlist split in parts, its main part, "00800.mpls(1)"), every reader's at once.
+    As they were on a disc with nothing split."""
+    meant = di.menus_mean(titles)
+    if not meant:
+        return entries, texts, crops
+    to = lambda pl: di.menu_title(pl, meant)
+    entries = [dict(e, playlist=to(e["playlist"]), **({"copy_of": to(e["copy_of"])} if e.get("copy_of") else {}))
+               for e in entries]
+    texts = {to(k): v for k, v in texts.items()} if texts is not None else None
+    crops.update({to(k): crops.pop(k) for k in list(crops) if to(k) != k})
+    return entries, texts, crops
+
+
 def save_menu_label(con, h, mine, tid, lab):
     """A title's label as the disc's menu files say it for certain (lab: its "type", "title", "description",
     "season", "episode"), saved as the menus' (di.LABEL_MENUS), not yours: a title you've labelled is left be; one
@@ -1330,6 +1345,7 @@ class Scan:
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False
+            entries, texts, crops = menus_meant(rep.get("titles") or [], entries, texts, crops)
             film = naming_film(rep)
             con = di.imdb_open(getattr(args, "imdb_dir", None) or di.default_imdb_dir(), allow_download=False,
                                log=lambda m: None)

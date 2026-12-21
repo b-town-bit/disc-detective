@@ -519,6 +519,22 @@ def test_a_playlist_starting_partway_into_a_clip_is_read_straight(tmp_path, monk
     assert bdmenus.straight_pieces(str(tmp_path), "00701.mpls") is None      # (from its clip's start: sound found)
 
 
+def test_a_playlists_later_part_is_read_straight_from_its_own_pieces(tmp_path, monkeypatch):
+    """The Dark Knight Rises' 00091.mpls(1) (2026-12-21): the playlist's silent behind-the-scenes clips after its
+    film, a title of its own (core.mpls_parts). ffplay's bluray: input would play the playlist from the film's start,
+    so the part's own pieces are read straight, each clip whole (its 1-s bridges left out, as any playlist's bumpers);
+    the playlist's first part plays as ever."""
+    T = 45000
+    _pieces_disc(tmp_path, monkeypatch, {91: [("00004", int(11.7 * T), 9885 * T), ("00035", 0, T), ("00036", 0, 70 * T)]})
+    from disc_detective import core
+    parse = core.parse_mpls
+    monkeypatch.setattr(core, "parse_mpls", lambda data: dict(parse(data), parts=[(0, 1), (1, 3)], item_chapters=[1, 0, 1],
+                                                              chapter_times=[], video={}, item_video=[{}, {}, {}]))
+    pieces = bdmenus.straight_pieces(str(tmp_path), "00091.mpls(1)")
+    assert [c for c, _ in pieces] == ["00036.m2ts"] and pieces[0][1][0] == 0
+    assert bdmenus.straight_pieces(str(tmp_path), "00091.mpls") is None      # (its film: from its clip's start)
+
+
 def test_watching_a_playlist_of_a_piece_deep_in_a_clip_reads_that_part(monkeypatch):
     """The preview of such a playlist (Robin Hood's songs): its pieces read straight (watch_clip), not ffplay's
     bluray: input, which reads the clip up to it -- the outcome told as watch_clip's."""
