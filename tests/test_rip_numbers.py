@@ -142,6 +142,23 @@ def test_same_numbers_rip_as_planned_with_no_second_reading(tmp_path, monkeypatc
     assert mkv.rips == [0] and mkv.reads == 0
 
 
+def test_a_titles_wait_is_makemkvs_not_its_folders(tmp_path, monkeypatch):
+    """Spider-Man's DVD ripped into G: (2026-12-19): the drive asleep, making the first title's work folder took 27 s,
+    and its start, told before that, timed it as part of MakeMKV's opening - each of the 9 later titles told 32 s
+    longer to open (5 min too long through the film). Each title's start is told once its folder's made."""
+    from disc_detective import ripping
+    seen = []
+
+    class Watched(ripping._Eta):
+        def left(self, i, fraction):
+            if fraction == 0:
+                seen.append(any(n.startswith(".ripping_") for n in os.listdir(tmp_path / "out")))
+            return super().left(i, fraction)
+    monkeypatch.setattr(ripping, "_Eta", Watched)
+    got, _planned, _mkv, _ = rip(tmp_path, monkeypatch, reading(DEFAULT), DEFAULT, ids=(PLAY_ALL, EXTRA))
+    assert len(got) == 2 and seen and all(seen)
+
+
 def test_numbers_moved_rips_the_planned_title_not_the_old_number(tmp_path, monkeypatch):
     """The saved reading's numbers aren't the disc's now (read by another MakeMKV, say): number 0 is another title."""
     got, planned, mkv, store = rip(tmp_path, monkeypatch, reading(DEFAULT), EVERYTHING)
@@ -209,6 +226,60 @@ def test_a_short_one_clip_playlist_listed_as_its_stream_file_keeps_its_identity(
     assert 1 not in pairs                                  # (a menu loop stays nobody's title)
 
 
+BATMAN_4K = {"format": "Blu-ray", "content_hash": "4179467980BB399FD577E24C2D0746EE", "best_guess": "Batman Begins (2005)",
+             "titles": [{"id": "00009.mpls", "role": "extra", "duration": 341, "clip_list": "00008"},
+                        {"id": "00020.mpls", "role": "feature", "duration": 8404, "clip_list": "00030"},
+                        {"id": "00033.mpls", "role": "duplicate", "duration": 8404, "clip_list": "00030",
+                         "note": "same video as 00020.mpls"}]}
+
+
+def batman_listed(*sources):
+    """MakeMKV's list of Batman Begins 4K: the sources given, in order, at their lengths."""
+    seconds = {"00009.mpls": 341, "00020.mpls": 8404, "00033.mpls": 8404}
+    return [{"index": i, "source": s, "duration": seconds[s], "duration_text": "0:00:00"} for i, s in enumerate(sources)]
+
+
+def test_a_copy_makemkv_lists_in_place_of_the_film_is_ripped_as_the_film():
+    """Batman Begins 4K: MakeMKV keeps 00033.mpls of the film's two copies, the scan 00020.mpls. The film was
+    missing from the rip; 00033, MakeMKV's number for it, is ripped as the film."""
+    from disc_detective import plan
+    got = plan.plan_rip(BATMAN_4K, batman_listed("00009.mpls", "00033.mpls"), False)
+    assert [(p["mk"], p["title_id"], p["dest"]) for p in got] == [
+        (1, "00020.mpls", "Batman Begins (2005)/Batman Begins (2005).mkv")]
+    # (the copy asked for by name: that copy, as asked -- it was skipped, renamed the film; the film asked for: 00033)
+    picked = plan.plan_rip(BATMAN_4K, batman_listed("00009.mpls", "00033.mpls"), False, selected={"00033.mpls"})
+    assert [(p["mk"], p["title_id"]) for p in picked] == [(1, "00033.mpls")]
+    picked = plan.plan_rip(BATMAN_4K, batman_listed("00009.mpls", "00033.mpls"), False, selected={"00020.mpls"})
+    assert [(p["mk"], p["title_id"]) for p in picked] == [(1, "00020.mpls")]
+    # (the copy asked for, MakeMKV listing only the film: the film's rip, as the copy asked for -- Gladiator 4K's
+    # 00416, a copy of 00391, was "missing")
+    picked = plan.plan_rip(BATMAN_4K, batman_listed("00009.mpls", "00020.mpls"), False, selected={"00033.mpls"})
+    assert [(p["mk"], p["title_id"]) for p in picked] == [(1, "00033.mpls")]
+    # (both listed: each its own title, the copy left out)
+    assert [p["title_id"] for p in plan.plan_rip(BATMAN_4K, batman_listed("00020.mpls", "00033.mpls"), False)] == [
+        "00020.mpls"]
+
+
+def test_a_rip_plan_keeps_each_titles_length_for_its_time_left():
+    """The plan dropped its titles' lengths, so the rip's time left weighed them all alike: a 2-hour film the same as
+    a 5-minute extra (seen replaying Enchanted's DVD, film + extras)."""
+    from disc_detective import plan, ripping
+    got = plan.plan_rip(BATMAN_4K, batman_listed("00009.mpls", "00020.mpls"), True)
+    assert [p["seconds"] for p in got] == [341, 8404]
+    assert ripping._Eta(got).sizes == [341, 8404]     # (no bytes known: by length)
+
+
+def test_a_film_makemkv_doesnt_list_isnt_replaced_by_an_extra():
+    """Batman Begins 4K: with the film not paired, the rip's fallback (the longest title) named the 5-minute extra
+    00009 "Batman Begins (2005).mkv". The scan has the film: nothing stands in for it (the rip says it's missing)."""
+    from disc_detective import plan
+    rep = dict(BATMAN_4K, titles=BATMAN_4K["titles"][:2])
+    assert plan.plan_rip(rep, batman_listed("00009.mpls"), False) == []
+    # (nothing classified to rip: the longest title still stands in)
+    rep = dict(BATMAN_4K, titles=[dict(t, role="extra") for t in BATMAN_4K["titles"][:2]])
+    assert [p["title_id"] for p in plan.plan_rip(rep, batman_listed("00009.mpls"), False)] == ["00009.mpls"]
+
+
 READ_ERROR = ('MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR\' occurred while reading \'/VIDEO_TS/VTS_03_1.VOB\' at offset \'12787712\'",'
               '"Error \'%1\' occurred while reading \'%2\' at offset \'%3\'","Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR","/VIDEO_TS/VTS_03_1.VOB","12787712"\n')
 NONE_SAVED = 'MSG:5037,260,2,"Copy complete. 0 titles saved, 1 failed.","Copy complete. %1 titles saved, %2 failed.","0","1"\n'
@@ -219,6 +290,25 @@ def test_a_failed_rip_isnt_filed_even_with_a_partial_file_and_a_clean_exit(tmp_p
     assert got == {} and planned == 1
     assert "MEDIUM ERROR" in mkv.app.rip_problem
     assert not [f for f in os.listdir(tmp_path / "out") if f.endswith(".mkv")]
+
+
+def test_a_rip_whose_work_folder_went_says_makemkv_failed_and_goes_on(tmp_path, monkeypatch):
+    """Spider-Man's DVD into the scratchpad (2026-12-19): its work folder gone before MakeMKV wrote to it ("The system
+    cannot find the path specified"), the rip crashed listing it (FileNotFoundError) and stopped. The title's a
+    failure like any other, MakeMKV's words the problem, and the next title rips."""
+    real, calls = mk.Rip.title, []
+
+    def title(self, source, idx, work, *a, **kw):
+        calls.append(idx)
+        if len(calls) > 1:
+            return real(self, source, idx, work, *a, **kw)
+        os.rmdir(work)
+        self.problem = "Error 'OS error - The system cannot find the path specified' occurred while creating"
+        return False
+    monkeypatch.setattr(mk.Rip, "title", title)
+    got, planned, mkv, _ = rip(tmp_path, monkeypatch, reading(DEFAULT), DEFAULT, ids=(PLAY_ALL, EXTRA))
+    assert got == {EXTRA + ".mkv": EXTRA} and planned == 2
+    assert "cannot find the path" in mkv.app.rip_problem
 
 
 def test_no_count_in_the_messages_falls_back_on_the_exit_code(tmp_path, monkeypatch):
@@ -412,3 +502,20 @@ def test_no_makemkv_run_uses_the_small_read_cache(monkeypatch):
             call()
     assert len(runs) == 4                    # (the rip, the reading, the drive list, the command line's)
     assert not [r for r in runs if "--cache=1" in r]
+
+
+def test_a_rips_progress_is_its_saving_not_makemkvs_opening(monkeypatch):
+    """Serenity's film (2026-12-18): MakeMKV's progress through its opening of the disc (clips, playlists,
+    decryption: 0.2 to 0.5 in 30 s) was told as the rip's, "45 s left", then the rip began at 1%, two hours
+    left. Only its saving counts (SAVING_TASK); a run whose steps aren't named is told as before."""
+    opening = ['PRGT:3404,0,"Opening Blu-ray disc"', 'PRGC:3400,0,"Processing AV clips"', "PRGV:0,12800,65536",
+               "PRGV:0,33000,65536", 'MSG:5011,0,0,"Operation successfully completed","x"']
+    saving = ['PRGT:5024,0,"Saving all titles to MKV files"', 'PRGC:5057,0,"Analyzing seamless segments"',
+              "PRGV:0,0,65536", 'PRGC:5017,0,"Saving to MKV file"', "PRGV:0,32768,65536", "PRGV:0,65536,65536",
+              'MSG:5005,128,1,"1 titles saved","%1 titles saved","1"']
+    for lines, want in ((opening + saving, [0.0, 0.5, 1.0]), ([x for x in opening + saving if not x.startswith("PRG")]
+                                                               + ["PRGV:0,16384,65536"], [0.25])):
+        told, said = [], "\n".join(lines) + "\n"
+        monkeypatch.setattr(mk.subprocess, "Popen", lambda *a, said=said, **kw: Reading(said))
+        assert mk.Rip("makemkvcon").title("dev:E:", 0, "work", progress=told.append)
+        assert told == want

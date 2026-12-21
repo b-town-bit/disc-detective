@@ -3661,6 +3661,76 @@ def test_a_long_stakeouts_time_left_shows_beside_its_busy_bar(gui, monkeypatch):
     d.close(ask=False)
 
 
+def test_a_rip_shows_a_moving_bar_until_its_time_left_is_told(gui, monkeypatch):
+    """Serenity's 6-s extra sat at an empty bar for 48 s while MakeMKV opened the disc (2026-12-19): with nothing done,
+    or nothing to say yet (None: no time left told, the first ~20 s of ripping), the bar moves, no percentage; then it
+    fills, its moving run stopped. A later title's opening keeps the share done."""
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    app.show_progress(True, indeterminate=True)
+    app.show_share(0.0)
+    assert app.progress.cget("mode") == "indeterminate" and app.progress._job is not None
+    assert app.status_pct.cget("text") == ""
+    app.show_share(None)                                  # (ripping, its time left not told yet: still moving)
+    assert app.progress.cget("mode") == "indeterminate" and app.status_pct.cget("text") == ""
+    app.show_share(0.25)
+    assert app.progress.cget("mode") == "determinate" and app.progress._job is None
+    assert app.status_pct.cget("text") == "25%"
+    app.show_share(0.5)                                   # (a later title, MakeMKV opening it: still filled)
+    assert app.progress.cget("mode") == "determinate" and app.status_pct.cget("text") == "50%"
+    app.show_progress(False)
+
+
+def test_a_rips_bar_moves_through_its_first_seconds_of_ripping(gui, tmp_path, monkeypatch):
+    """The rip's own events (Serenity's extra, 2026-12-19): MakeMKV opening the disc (nothing done), then its first
+    seconds of ripping with no time left told yet -- the bar moving through both, no percentage that would sit beside
+    no time; the first time left told, the bar fills, percentage and time together. The status says MakeMKV's opening
+    the disc while it is (each title's), then that the title's being ripped."""
+    import threading
+    root, made, pump = gui
+    monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
+    app = dd_app.App(root)
+    app.rep = {"content_hash": "A" * 32, "format": "Blu-ray", "kind": "movie", "path": "E:/", "best_guess": "Film",
+               "titles": [], "labels": {}}
+    monkeypatch.setattr(app, "still_the_disc", lambda rep: True)
+    # (the drive watch's timer asks the real engine, which never answers here: a check left waiting hung the run)
+    monkeypatch.setattr(app, "list_drives", lambda: [])
+    heard, go = [], threading.Event()
+    req = SimpleNamespace(cancel=lambda: None, wait=go.wait, error=None,
+                          result={"files": [], "planned": 1, "problem": None})
+    def request(cmd, state=None, on_event=None):
+        # (the app's own lookups (its drive models, asked on a thread at its start) answered as failed: Linux CI's
+        # reached here first on 3.9, and its empty listener was taken for the rip's)
+        if cmd[0] != "rip":
+            return SimpleNamespace(done=True, error={"message": "not in this test"}, result=None,
+                                   cancel=lambda: None, wait=lambda timeout=None: True)
+        heard.append(on_event)
+        return req
+    monkeypatch.setattr(app.engine, "request", request)
+    app.show_progress(True, indeterminate=True)
+    worker = threading.Thread(target=app._rip_worker, args=("makemkvcon", "E:/", str(tmp_path), app.rep,
+                                                           {"extras": False, "selected": None, "prescan": None}))
+    worker.start()
+    try:                                                  # (the rip's end let go of even if a check fails)
+        assert pump(lambda: heard, 5)
+        step = lambda fraction, left: heard[0]({"event": "progress", "stage": "rip", "k": 1, "n": 1,
+                                                "fraction": fraction, "file": "Extra.mkv", "seconds_left": left,
+                                                "done": fraction})
+        step(0.0, None)
+        assert pump(lambda: app.status.cget("text").startswith("Opening the disc for evidence 1 of 1"), 5)
+        step(0.4, None)                                   # (ripping, no time left yet)
+        assert pump(lambda: app.status.cget("text") == "Bagging the evidence, 1 of 1: Extra.mkv", 5)
+        assert app.progress.cget("mode") == "indeterminate" and app.status_pct.cget("text") == ""
+        step(0.5, 30)
+        assert pump(lambda: app.progress.cget("mode") == "determinate", 5)
+        assert pump(lambda: app.status_pct.cget("text").startswith("50%"), 5)
+    finally:
+        go.set()
+        worker.join(5)
+        pump(lambda: False, 0.3)
+
+
 def test_time_left_shows_for_rips_downloads_and_the_credits_and_the_labs_time_taken(gui, monkeypatch):
     """Beside the status bar: a rip's percentage (by length) and its time left (the engine's); a download's, from
     its rate; the credits' parts on the status line, the opening's time left beside the busy bar, gone once read.

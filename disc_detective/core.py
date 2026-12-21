@@ -8527,11 +8527,15 @@ CREATE TABLE IF NOT EXISTS film_language (imdb_id TEXT PRIMARY KEY, lang TEXT, f
 CREATE TABLE IF NOT EXISTS clip_prints (hash TEXT, clip TEXT, encode TEXT, file TEXT, plain INT, seconds REAL,
     PRIMARY KEY (hash, clip));
 CREATE INDEX IF NOT EXISTS ix_clip_prints_encode ON clip_prints(encode);
+CREATE TABLE IF NOT EXISTS drive_profiles (drive TEXT, kind TEXT, speed REAL, slope REAL, rips INT, updated TEXT,
+    PRIMARY KEY (drive, kind));
 """
 # credits: the people of the films your discs are (cast, the characters they play, crew), from
 # the IMDb credits index or TMDB, once a film's identified; credits_fetched: whose are in (even
 # none). Searchable later, and words for reading their menus ("Hogarth Hughes").
 # titles: rewritten at every scan of the disc (tracks: its video / audio / subtitle tracks, JSON).
+# drive_profiles: each drive's speed by kind of disc, as its rips showed it (drive_profiles.py): a rip's time left
+# told from it before any ripping.
 # clip_prints: each Blu-ray clip's fingerprint from its clip info (clip_print), rewritten with the titles: the same
 # clip on another disc found by it (seen_elsewhere), its label carried over.
 # labels: what you say a title is (TheDiscDB's types and names); kept across rescans, used by
@@ -9196,17 +9200,44 @@ def copy_of(t, ours):
                  and x.get("clips") == t["clips"]), None)
 
 
+def stood_for(ours, listed, picked=()):
+    """Our list translated to MakeMKV's: {listed title id: the title of ours it's ripped and labelled as}, for each
+    title MakeMKV leaves out (it keeps one of a disc's duplicates, not always the one the scan keeps) that a listed
+    twin stands in for -- a title picked (ids asked for by name) by its twin either way, else the title a listed copy
+    copies (copy_of). ours: the scan's titles; listed: the ids MakeMKV lists, in its order (the first twin stands in).
+    Never stands one in for a title MakeMKV lists, nor for one picked by a title picked too. The one home of this
+    translation: rips (plan.plan_rip) and submissions (carried_labels) alike.
+
+    Examples: Batman Begins 4K, MakeMKV lists 00033.mpls, a copy of the film 00020.mpls, and not 00020: {00033:
+    00020}; Gladiator 4K, 00416.mpls asked for, MakeMKV listing only its original 00391.mpls: {00391: 00416}."""
+    by_id = {t["title_id"]: t for t in ours}
+    shown = set(listed)
+    hidden = [i for i in picked if i in by_id and i not in shown]
+    twins = lambda a, b: copy_of(by_id[a], ours) == b or copy_of(by_id[b], ours) == a
+    out, taken = {}, set()
+    for tid in listed:
+        if tid not in by_id or tid in picked:
+            continue
+        twin = next((h for h in hidden if twins(tid, h)), None)
+        was = copy_of(by_id[tid], ours)
+        if twin:
+            hidden.remove(twin)
+            out[tid] = twin
+        elif was and was not in shown and was not in taken:
+            taken.add(was)
+            out[tid] = was
+    return out
+
+
 def carried_labels(ours, mine, listed):
-    """Your labels as MakeMKV's list has the titles (listed: the ids it lists): a copy it lists in place of the title
-    it copies (that one left out: it keeps one of a disc's duplicates) carries that title's label, as the title
-    everyone's MakeMKV rips. {title id: label}, plus {copy: the title it carries} for the notes."""
+    """Your labels as MakeMKV's list has the titles (listed: the ids it lists, in its order): a copy it lists in place
+    of the title it copies (stood_for) carries that title's label, as the title everyone's MakeMKV rips. {title id:
+    label}, plus {copy: the title it carries} for the notes."""
     out, carried = dict(mine), {}
     if listed is None:
         return out, carried
-    for t in ours:
-        tid = t["title_id"]
-        was = copy_of(t, ours)
-        if tid in listed and tid not in mine and was and was not in listed and was in mine:
+    for tid, was in stood_for(ours, listed).items():
+        if tid not in mine and was in mine:
             out[tid] = mine[was]
             carried[tid] = was
     return out, carried
@@ -9289,7 +9320,7 @@ def submission_candidates(con, index=None, online=False):
             if lab_short_titles(text, ours, r["format"]):
                 needs.append("lab-short")      # a dirty or damaged disc: not a reading to share
             pairs = map_makemkv(parse_makemkv_log(text)["titles"], ours, r["format"])
-            listed = {t["title_id"] for t, _ in pairs.values() if t}
+            listed = [t["title_id"] for t, _ in pairs.values() if t]
         mine = get_labels(con, r["hash"])
         missing, open_extras = submission_labels(ours, mine, listed) if ours else ({}, 0)
         needs += [k for k in ("film", "episodes", "extras") if k in missing]
@@ -9636,7 +9667,26 @@ def run_makemkv(drive="disc:0"):
                          text=True, encoding="utf-8", errors="replace", timeout=900, **NO_CONSOLE)
     if "TINFO:" not in out.stdout:
         raise SystemExit("MakeMKV returned no titles (is the disc in %s?)" % drive)
-    return out.stdout
+    return reading_without_serials(out.stdout)
+
+
+def reading_without_serials(text):
+    """MakeMKV's reading with each drive's serial number taken off its drive line (DRV:): the drive's name ends at
+    its firmware ("BD-RE PIONEER BD-RW  BDR-XD07U 1.03", drive_profiles.without_serial), its spacing kept; every other
+    line as it was. Readings are kept and sent in TheDiscDB packets, and a serial is nobody's business."""
+    import csv
+    from .drive_profiles import without_serial
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("DRV:"):
+            try:
+                name = next(csv.reader([line[4:]]))[4]
+            except (csv.Error, StopIteration, IndexError):
+                name = ""
+            if name and without_serial(name) != " ".join(name.split()):
+                line = line.replace('"%s"' % name, '"%s"' % name.rstrip().rsplit(None, 1)[0], 1)
+        out.append(line)
+    return "".join(out)
 
 
 def parse_makemkv_log(text):
@@ -9825,7 +9875,7 @@ def packet_labels(con, h, log_text):
         raise SystemExit("the MakeMKV log has no titles")
     pairs = map_makemkv(mk["titles"], our, d["format"])
     pt = parse_truth(d["truth"] or d["best_guess"] or "")
-    listed = {t["title_id"] for t, _ in pairs.values() if t}
+    listed = [t["title_id"] for t, _ in pairs.values() if t]
     mine, carried = carried_labels(our, get_labels(con, h), listed)
     # (pieces of a title you've named: left unlabelled, as TheDiscDB's are, its copies)
     pieces = title_pieces([dict(t, id=t["title_id"]) for t in our],
@@ -9975,7 +10025,7 @@ def build_packet(con, prefix, log_text, out_dir, log_name=None, every_title=True
     disc_no = pt["disc"] or 1
     log_file = log_name or "disc%02d.txt" % disc_no
     with open(os.path.join(out_dir, log_file), "w", encoding="utf-8", newline="") as fh:
-        fh.write(log_text)
+        fh.write(reading_without_serials(log_text))     # (a reading given or kept before 2026-12-19 may have one)
     # (an older packet's other files: the guide has what they said now)
     edition = None
     if root and find_edition:
@@ -10756,7 +10806,7 @@ def command_job(path, args, state=None, unlocked=None, disc_gone=None):
                 rep = scanner(job).command("identify", path, args)
             return ripping.rip(path, rep, args.to, exe, job, extras=args.extras,
                                selected=set(args.titles) if args.titles else None, reading_file=args.makemkv_log,
-                               **({"original": True} if args.original_language else {}))
+                               library=args.db, **({"original": True} if args.original_language else {}))
         rep = scanner(job).command(command, path, args, state)
         if getattr(args, "save", None):
             write_state(args.save, rep)

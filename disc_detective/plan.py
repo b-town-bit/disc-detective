@@ -119,7 +119,9 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
     other pictures, the best by default (higher resolution, then HDR, then widescreen: a
     fullscreen copy is left out); the others are yours to tick. One language by default (core.rip_language:
     this computer's, or with original the film's own): the film's version in it ticked (the rest there to tick).
-    The rips as MakeMKV makes them, every audio track and subtitle in them: which plays is the player's choice."""
+    The rips as MakeMKV makes them, every audio track and subtitle in them: which plays is the player's choice.
+    A copy MakeMKV lists in place of the title it copies is ripped as that title (stand_ins); the longest title
+    stands in for the film only when the scan has nothing to rip."""
     ours = [{"title_id": t["id"], "role": t["role"], "duration": t["duration"],
              "clips": t.get("clip_list"), "episode_index": t.get("episode_index"), "edition": t.get("edition"),
              "note": t.get("note"),
@@ -127,7 +129,7 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
              "video_info": t.get("video_info"), "spoken": t.get("spoken"), "audio": t.get("audio")}
             for t in rep.get("titles") or []]
     lang = di.rip_language(rep, original)
-    pairs = di.map_makemkv(mk_titles, ours, rep["format"])
+    pairs = stand_ins(di.map_makemkv(mk_titles, ours, rep["format"]), ours, selected or ())
     names = {}
     for n in rep.get("plex_names") or []:
         src, _x, name = n.partition(" -> ")
@@ -213,7 +215,8 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
             dest = "%s/Other/%s - %s.mkv" % (base, show, (t["title_id"] if t else m["source"]).replace(".", "_"))
         plan.append({"mk": m["index"], "title_id": t["title_id"] if t else m["source"], "role": role,
                      "length": m["duration_text"], "dest": dest, "full": fullscreen(t, item),
-                     "picture": (t or {}).get("video_info"), "seconds": m.get("duration") or (t or {}).get("duration") or 0})
+                     "picture": (t or {}).get("video_info"), "seconds": m.get("duration") or (t or {}).get("duration") or 0,
+                     "bytes": m.get("bytes") or 0})
     copies = [p for p in plan if p["role"] in (Role.FEATURE, Role.VERSION, Role.LONGEST)]
     if selected is None and len(copies) > 1:
         # the better picture, by default: a copy of about the same length (the same film) in a
@@ -224,16 +227,29 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
             max(a["seconds"], b["seconds"]) <= 1.15 * min(a["seconds"], b["seconds"])
         worse = [p for p in copies if any(q is not p and near(p, q) and rank(q) > rank(p) for q in copies)]
         plan = [p for p in plan if p not in worse]
-    for p in plan:
-        del p["full"], p["picture"], p["seconds"]
-    if not plan and mk_titles and selected is None:   # nothing classified: the longest title (never a loop)
+    for p in plan:     # (its length and size, "seconds" and "bytes", kept: the rip's time left weighs titles by them)
+        del p["full"], p["picture"]
+    # nothing classified to rip: the longest title (never a loop). Not when the scan has the film or episodes and
+    # MakeMKV doesn't list them: they're missing, and the longest title left an extra (Batman Begins 4K's 00009 was
+    # named the film; test_a_film_makemkv_doesnt_list_isnt_replaced_by_an_extra)
+    if not plan and mk_titles and selected is None and not any(t["role"] in roles for t in ours):
         ok = lambda t: t.get("role") not in (Role.LOOP, Role.JUNK, Role.MENU, Role.DUPLICATE, Role.DECOY, Role.PLAY_ALL, Role.SEGMENT) \
             and not di.language_aside(t, rep, lang)
         real = [x for x in mk_titles if ok(pairs.get(x["index"], (None, None))[0] or {})] or mk_titles
         m = max(real, key=lambda x: x["duration"] or 0)
         plan.append({"mk": m["index"], "title_id": m["source"] or "title %d" % m["index"], "role": Role.LONGEST,
-                     "length": m["duration_text"], "dest": "%s/%s.mkv" % (base0, show0)})
+                     "length": m["duration_text"], "dest": "%s/%s.mkv" % (base0, show0), "seconds": m["duration"] or 0,
+                     "bytes": m.get("bytes") or 0})
     return plan
+
+
+def stand_ins(pairs, ours, picked=()):
+    """pairs (map_makemkv's: {MakeMKV's number: (our title, how)}) with each listed twin paired as the title of ours it
+    stands in for (core.stood_for: our list translated to MakeMKV's), so it's ripped and named as that title."""
+    by_id = {t["title_id"]: t for t in ours}
+    stands = di.stood_for(ours, [t["title_id"] for t, _x in pairs.values()], picked)
+    return {number: (by_id[stands[t["title_id"]]] if t["title_id"] in stands else t, how)
+            for number, (t, how) in pairs.items()}
 
 
 def in_language(t, role):

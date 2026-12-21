@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-17 10:06-0600\n"
+"POT-Creation-Date: 2026-12-19 16:52-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -731,6 +731,13 @@ msgstr ""
 msgid "MPA certificate numbers: {count}"
 msgstr ""
 
+#: disc_detective/drive_profiles.py
+#, python-brace-format
+msgid ""
+"drive profile for {drive} ({kind}) learned from {rips} rips: {speed} MB/s"
+" at the centre"
+msgstr ""
+
 #: disc_detective/jobs.py
 msgid "a job's listener failed"
 msgstr ""
@@ -762,6 +769,29 @@ msgstr ""
 #: disc_detective/jobs.py
 #, python-brace-format
 msgid "{job} of {drive} failed"
+msgstr ""
+
+#: disc_detective/layers.py
+msgid "layer turns: not read on this system"
+msgstr ""
+
+#: disc_detective/layers.py
+#, python-brace-format
+msgid "layer turns: {drive} isn't a disc drive"
+msgstr ""
+
+#: disc_detective/layers.py
+msgid "layer turns: the drive's answer doesn't say where its layers end"
+msgstr ""
+
+#: disc_detective/layers.py
+#, python-brace-format
+msgid "layer turns: not read ({error})"
+msgstr ""
+
+#: disc_detective/layers.py
+#, python-brace-format
+msgid "layer turns: layers end at sectors {ends}; titles crossing one: {titles}"
 msgstr ""
 
 #: disc_detective/makemkv.py
@@ -1154,6 +1184,16 @@ msgstr ""
 #: disc_detective/ripping.py
 #, python-brace-format
 msgid "MakeMKV reads {drive}"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "drive profile not read ({error})"
+msgstr ""
+
+#: disc_detective/ripping.py
+#, python-brace-format
+msgid "drive profile not kept ({error})"
 msgstr ""
 
 #: disc_detective/ripping.py
