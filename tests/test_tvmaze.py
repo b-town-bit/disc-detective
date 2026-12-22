@@ -100,6 +100,15 @@ def test_scan_names_episodes_from_tvmaze(tvmaze, tmp_path, imdb_dir, monkeypatch
     assert rep["episode_guess"]["source"] == "TVmaze aired order"
     assert rep["episode_guess"]["guess"][0] == "S01E01 Ep 1"
     assert any("s01e01 - Ep 1" in n for n in rep["plex_names"])
+    # (and by what's said in each title, where the scan compared it: the disc's order set aside -- dialogue.py)
+    order = [t["id"] for t in sorted((t for t in rep["titles"] if t["role"] == "episode"), key=lambda t: t["episode_index"])]
+    told = {"show": rep["candidates"][0]["imdb_id"], "season": 1,
+            "picks": {tid: (len(order) - k,) for k, tid in enumerate(order)}}
+    said, _ = run(disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True, no_art=True,
+                  tvmaze_dir=str(tmp_path / "tvm"), dialogue_episodes=told)
+    assert said["episode_guess"]["source"] == "dialogue"
+    assert said["episode_guess"]["guess"] == ["S01E%02d Ep %d" % (n, n) for n in range(len(order), 0, -1)]
+    assert "s01e%02d - Ep %d" % (len(order), len(order)) in said["plex_names"][0]
     rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True, no_art=True, no_tvmaze=True)
     assert rep.get("episode_guess", {}).get("source") != "TVmaze aired order"
 

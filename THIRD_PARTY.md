@@ -45,6 +45,11 @@ A Blu-ray's HDMV menus are read from its own files with [hdmv-menus](https://git
 (MIT), this project's own library, installed as a dependency. It ships no decryption: an encrypted disc is read
 through a libaacs-compatible library already on the computer (MakeMKV's).
 
+## SubDL (optional)
+With the user's own SubDL key, a suspected film's or season's subtitles are fetched from
+[SubDL](https://subdl.com), compared with the disc's own and dropped: held in memory for the scan,
+never written or passed on.
+
 ## TMDB (optional)
 With a TMDB key, posters and a fallback search come from [TMDB](https://www.themoviedb.org).
 

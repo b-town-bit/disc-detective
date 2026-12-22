@@ -14,7 +14,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # needed -- test_the_self_check_loads_every_module keeps the list whole)
 MODULES = ("app", "core", "scan", "jobs", "plan", "ripping", "serve", "client", "cases", "services", "drives", "menus",
            "bdmenus", "bdjclass", "menutree", "menunotes", "bdcrawl", "bdhdmv", "dvdvm", "dvdspu", "makemkv", "credits",
-           "kinds", "textblocks", "theme", "tools", "i18n", "layers", "layers_win", "drive_profiles")
+           "kinds", "textblocks", "theme", "tools", "i18n", "layers", "layers_win", "drive_profiles",
+           "dialogue", "subdl")
 
 
 def _modules():

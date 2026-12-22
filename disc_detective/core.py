@@ -206,7 +206,7 @@ def detect_format(root):
     return None, None
 
 
-SECRET_FLAGS = ("--tmdb-key", "--gemini-key")
+SECRET_FLAGS = ("--tmdb-key", "--gemini-key", "--subdl-key")
 
 
 def shown_cli(argv):
@@ -7601,6 +7601,15 @@ def identify(root, args):
                 rep["episode_guess"] = g
         except Exception as exc:
             rep["candidates_error"] = "TVmaze: %s" % exc
+    told = getattr(args, "dialogue_episodes", None)       # (which episode each title is, by what's said in it)
+    if told and top and top["kind"] == "tv" and top.get("imdb_id") == told["show"] and season == told["season"] \
+            and rep.get("episode_guess", {}).get("source") != "TheDiscDB":
+        from . import dialogue
+        order = [t["id"] for t in sorted(eps, key=lambda t: t.get("episode_index") or 0)]
+        name = lambda numbers: episode_name(top["imdb_id"], season, "-".join(map(str, numbers)), "aired",
+                                            getattr(args, "tvmaze_dir", None), not args.offline, args.imdb_dir)
+        rep["episode_guess"] = dialogue.episode_guess(order, told["picks"], season, name) \
+            or rep.get("episode_guess") or {}
     if rep.get("episode_guess", {}).get("guess") and rep.get("season_note"):
         g = rep["episode_guess"]
         g["note"] = "season %s: %s; %s" % (season, rep["season_note"], g["note"])
@@ -7646,6 +7655,9 @@ def identify(root, args):
         top0["score"] = round(max(top0["score"], CREDITS_FLOOR, rest + CREDITS_LEAD), 1)
         top0["why"] = "; ".join(x for x in (top0.get("why"), "each title's credits name its film") if x)
         rep["credits_confirmed"] = confirmed
+    against = getattr(args, "dialogue_against", None)     # (films whose subtitles say something else altogether)
+    if against and not db["hit"] and not personal:
+        rep["candidates"] = dialogue_against(rep["candidates"], against)
     if answer and not db["hit"] and not personal and not per_title_only and not confirmed:
         try:
             ccon = imdb_open(args.imdb_dir, allow_download=False, log=lambda m: None)
@@ -8168,7 +8180,7 @@ status_hook = None   # front ends show progress messages here (the app's status 
 
 # ---- secrets never logged (the user, 2026-12-03: logs may one day leave the machine -- crash reports, a site, a
 # web version -- so no key in them, whatever line writes it: a message, a library's error, a traceback)
-SECRET_ENV = ("TMDB_API_KEY", "GEMINI_API_KEY")
+SECRET_ENV = ("TMDB_API_KEY", "GEMINI_API_KEY", "SUBDL_API_KEY")
 SECRET_MIN = 8                   # (a value shorter than this isn't a key: hiding it would garble ordinary words)
 _secrets = set()
 
@@ -8236,6 +8248,8 @@ STEPS = {
     "stakeout": (N_log("Detect titles: the disc's menus read, each button's words and what it plays"),
                  N_("Staking out the suspects")),
     "ai": (N_log("asking Gemini what the disc's picture shows"), N_("Calling in an expert witness")),
+    "dialogue": (N_log("comparing the disc's dialogue with the subtitles of what it's thought to be"),
+                 N_("Listening to the wiretaps")),
     "photos": (N_log("looking up posters and box art"), N_("Pinning photos to the evidence board")),
     "lab": (N_log("running MakeMKV on the disc"), N_("Sending the disc to the lab")),
     "footage": (N_log("reading the film's own credits off the disc (nothing else named it for sure)"),
@@ -8471,6 +8485,18 @@ def credits_seen(rep, answer, con):
             by_id[c["imdb_id"]] = c
     rep["candidates"] = sorted(cands, key=lambda c: -c["score"])
     rep["credits_named"] = {"close": [f["imdb_id"] for f in close], "by": answer.get("by")}
+
+
+DIALOGUE_AGAINST = 30.0     # (off a film's score when its subtitles are another film's: below the next guess, still listed)
+
+
+def dialogue_against(cands, films):
+    """The candidates, those of films (imdb ids) whose subtitles aren't what's said on the disc put lower, the best
+    first. Lowered, not dropped: a wrong subtitle file can't take the right film off the list."""
+    out = [dict(c, score=round(c["score"] - DIALOGUE_AGAINST, 1),
+                why="; ".join(x for x in (c.get("why"), "its subtitles aren't what's said on the disc") if x))
+           if c.get("imdb_id") in films else c for c in cands]
+    return sorted(out, key=lambda c: -c["score"])
 
 
 CREDITS_FILM_TYPES = {"movie", "tvMovie"}   # (a second film its credits name: a feature, not a video or special --
@@ -10607,6 +10633,8 @@ def make_parser():
     ap.add_argument("--tmdb-key", help=ui("optional TMDB API key, used when IMDb isn't confident (or env TMDB_API_KEY)"))
     ap.add_argument("--gemini-key", help=ui("optional Gemini API key: when nothing confident is found and the disc "
                                          "has pictures, Gemini looks at them (or env GEMINI_API_KEY)"))
+    ap.add_argument("--subdl-key", help=ui("optional SubDL API key: a film or show the scan suspects is checked by its "
+                                        "dialogue, the disc's subtitles against SubDL's (or env SUBDL_API_KEY)"))
     ap.add_argument("--label", help=ui("override the volume label"))
     ap.add_argument("--out", help=ui("save extracted cover art to this folder"))
     ap.add_argument("--no-cover", action="store_true", help=ui("skip cover art extraction"))
@@ -10617,7 +10645,8 @@ def make_parser():
                     help=ui("print the scan's progress as JSON lines on stdout (\"api\": 1), its report in the last"))
     ap.add_argument("--steps", type=_scan_steps, metavar="STEPS",
                     help=ui("the scan's optional steps to run, comma-separated: menus (a look at a DVD's menus in VLC "
-                            "when nothing names the disc), detect (Detect titles), credits (its rating card and credits "
+                            "when nothing names the disc), detect (Detect titles), dialogue (what's said compared with "
+                            "the suspected film's subtitles, with a SubDL key), credits (its rating card and credits "
                             "read when nothing names it for sure). Default: all. The disc's own files are always read"))
     ap.add_argument("--skip", type=_scan_steps, default=(), metavar="STEPS", help=ui("optional steps to leave out"))
     ap.add_argument("--detect-when", choices=("uncertain", "unknown"), default="uncertain",
@@ -10714,7 +10743,7 @@ def write_state(path, rep):
     os.replace(tmp, path)
 
 
-SCAN_STEPS = ("menus", "detect", "credits")     # (a scan's steps that can be left out; identifying it always runs)
+SCAN_STEPS = ("menus", "detect", "dialogue", "credits")     # (a scan's steps that can be left out; identifying it always runs)
 
 
 def _scan_steps(text):
@@ -10748,7 +10777,7 @@ def cli_args(argv):
     in for every client)."""
     args = make_parser().parse_intermixed_args(list(argv))
     args.db = os.path.abspath(args.db)
-    hide_secrets(args.tmdb_key, args.gemini_key)
+    hide_secrets(args.tmdb_key, args.gemini_key, args.subdl_key)
     return args
 
 
@@ -10780,7 +10809,7 @@ def main():
     if argv[:1] and argv[0] in COMMANDS:     # (disc-detective scan E: ..., the same as disc-detective E: ...)
         command, argv = argv[0], argv[1:]
     args = ap.parse_intermixed_args(argv)     # (a disc's words after options too: label E: --db x "Title 3")
-    hide_secrets(args.tmdb_key, args.gemini_key)
+    hide_secrets(args.tmdb_key, args.gemini_key, args.subdl_key)
     args.command = command
     if command in DISC_COMMANDS and not args.paths:
         ap.error(ui("{command} needs a disc: disc-detective {command} E:", command=command))

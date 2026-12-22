@@ -124,6 +124,11 @@ def test_the_version_the_programs_the_keys_and_gemini(tmp_path, monkeypatch):
         got = ask(engine, "key-test", "tmdb", "--tmdb-key", "bad").result
         assert not got["ok"] and "401" in got["error"]
         assert ask(engine, "key-test", "tmdb").error["code"] == "bad-request"
+        from disc_detective import subdl
+        monkeypatch.setattr(subdl, "key_works", lambda key: None if key == "good" else
+                            (_ for _ in ()).throw(subdl.Refused("HTTP 403: Not Authorized")))
+        assert ask(engine, "key-test", "subdl", "--subdl-key", "good").result["ok"]
+        assert "Not Authorized" in ask(engine, "key-test", "subdl", "--subdl-key", "bad").result["error"]
         # Gemini on the disc's picture, with its report's clues
         asked = []
         monkeypatch.setattr(core, "gemini_ask", lambda key, q, image=None, **kw: asked.append((key, image)) or

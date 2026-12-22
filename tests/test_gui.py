@@ -114,6 +114,11 @@ def test_first_run_then_settings(gui, github, tmp_path, monkeypatch):
     sd.key.set("abc123")
     sd.test_key()
     assert pump(lambda: "works" in sd.key_note.cget("text"), 5)
+    from disc_detective import subdl
+    monkeypatch.setattr(subdl, "key_works", lambda key: None)
+    sd.skey.set("subdl123")
+    sd.test_subdl()
+    assert pump(lambda: "works" in sd.skey_note.cget("text"), 5)
     assert sd.order.get() == "aired"                 # Plex's default
     sd.order.set("dvd")
     sd.update("discdb")
@@ -123,6 +128,7 @@ def test_first_run_then_settings(gui, github, tmp_path, monkeypatch):
     assert args.tmdb_key == "abc123" and not args.no_art and not args.no_discdb_online   # (no choice in those)
     assert args.episode_order == "dvd"
     assert dd_app.load_settings()["tmdb_key"] == "abc123"
+    assert args.subdl_key == "subdl123" and "--subdl-key" in app.engine_words()
 
 
 def test_scan_shows_the_answer_and_plan(gui, tmp_path, imdb_dir, monkeypatch):
