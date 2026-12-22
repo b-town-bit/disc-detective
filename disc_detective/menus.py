@@ -466,6 +466,21 @@ def rapid_lines(image, least=None, corners=None):
             for b, t, s in zip(got.boxes, txts, got.scores) if s >= least]
 
 
+def rapid_line(pixels):
+    """What RapidOCR reads in a picture of one line of text (an array, grey), nowhere looked for: some fifty times
+    quicker than rapid_lines where the lines are known already (a disc's subtitles: dialogue.py). "" for one it isn't
+    sure of (RAPID_LEAST), None when RapidOCR isn't installed."""
+    with _rapid_lock:
+        if not _rapid_engine():
+            return None
+        try:
+            import numpy as np
+            got = _rapid(np.repeat(pixels[:, :, None], 3, axis=2), use_det=False, use_cls=False, use_rec=True)
+        except Exception:
+            return None
+    return " ".join(t for t, s in zip(got.txts or [], got.scores or []) if s >= RAPID_LEAST)
+
+
 _pages_read = {}                    # {(id, size): a page's rapid_lines}: each picture read once
 _pages_lock = threading.Lock()
 

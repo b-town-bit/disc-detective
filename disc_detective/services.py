@@ -27,7 +27,7 @@ label waiting.
   tools [KEY...] [--makemkvcon F] [--vlc DIR] [--ffmpeg F] [--tesseract F]
                                    where MakeMKV, VLC, FFmpeg and Tesseract are (those given first: whether they're
                                    there), or a copy that won't run
-  key-test tmdb|gemini             whether the key (--tmdb-key, --gemini-key) works
+  key-test tmdb|gemini|subdl       whether the key (--tmdb-key, --gemini-key, --subdl-key) works
   ask-ai IMAGE                     Gemini asked what film the disc's picture is (the state's report: its clues)
 """
 import os
@@ -301,17 +301,21 @@ def tools(args, words):
 
 
 def key_test(args, words):
-    """Whether a key works: TMDB's (asked for its configuration), Gemini's (asked for a word): {"ok", "model",
-    "error"}."""
+    """Whether a key works: TMDB's (asked for its configuration), Gemini's (asked for a word), SubDL's (a search):
+    {"ok", "model", "error"}."""
     which = words[0]
-    key = (getattr(args, "%s_key" % which, None) or "").strip() if which in ("tmdb", "gemini") else ""
-    if which not in ("tmdb", "gemini"):
-        raise di.CommandRefused(ui("key-test takes tmdb or gemini"), "bad-request")
+    key = (getattr(args, "%s_key" % which, None) or "").strip() if which in ("tmdb", "gemini", "subdl") else ""
+    if which not in ("tmdb", "gemini", "subdl"):
+        raise di.CommandRefused(ui("key-test takes tmdb, gemini or subdl"), "bad-request")
     if not key:
         raise di.CommandRefused(ui("key-test {which} needs its key (--{which}-key)", which=which), "bad-request")
     try:
         if which == "tmdb":
             di.tmdb_get(key, "/configuration")
+            return {"ok": True, "model": None, "error": None}
+        if which == "subdl":
+            from . import subdl
+            subdl.key_works(key)
             return {"ok": True, "model": None, "error": None}
         _text, model = di.gemini_ask(key, "Reply with the single word OK.")
         return {"ok": True, "model": model, "error": None}

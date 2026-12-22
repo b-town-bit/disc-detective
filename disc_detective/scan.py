@@ -493,7 +493,7 @@ CREDITS_GUESSES = 6           # (the scan's likeliest guesses handed to the cred
 
 def credits_guesses(rep):
     """What the disc's thought to be already, for the credits (credits.Scan's candidates): the scan's likeliest
-    films, a collection's own films among them, or its shows on a show's disc -- [{imdb_id, name, year, runtime}],
+    films, a collection's own films among them, or its shows on a show's disc -- [{imdb_id, name, year, runtime}, type and tmdb_id if known],
     the likeliest first."""
     tv = rep.get("kind") == "tv"
     out = []
@@ -501,7 +501,8 @@ def credits_guesses(rep):
         # (the disc's own answer whatever its kind: Rudolph's, a film, on a disc its two long titles make a show's)
         for x in (c.get("items") or []) if c.get("kind") == "collection" else [c]:
             if x.get("imdb_id") and x.get("name") and (k == 0 or (c.get("kind") == "tv") == tv) and x["imdb_id"] not in                     {y["imdb_id"] for y in out}:
-                out.append({k: x.get(k) for k in ("imdb_id", "name", "year", "runtime")})
+                out.append(dict({k: x.get(k) for k in ("imdb_id", "name", "year", "runtime")},
+                                **{k: x[k] for k in ("type", "tmdb_id") if x.get(k)}))
     return out[:CREDITS_GUESSES]
 
 
@@ -739,6 +740,8 @@ class Scan:
         self.bd_open = None       # {(path, fingerprint): the Blu-ray unlocked}, during a run (bd_disc)
         self.unlocked = unlocked  # (serve's: the same, kept across its commands -- the 14 s unlock paid once a disc)
         self.before = None        # the state handed to this run, the same disc's (menus)
+        self.talk = None          # (this run's dialogue.Check: what's said in its titles, the files compared)
+        self.said_films = {}      # {title id: the film its dialogue is, as credits.Scan answers}, this run's
         self.menus_again = None   # a fingerprint: Detect titles found several films, the menus read again
 
     def args(self):
@@ -778,6 +781,7 @@ class Scan:
         report, this disc's or not (a stakeout in it kept); menus_again: a fingerprint whose menus are to be read
         again (menus_witness). A disc taken out ends it (SystemExit, "the disc was removed")."""
         with self.session(args) as args:
+            self.talk, self.said_films, args.dialogue_episodes, args.dialogue_against = None, {}, None, None
             rep = self.identify(drive, args, state)
             self.shown_early(rep)
             self.cover_words(rep)
@@ -794,7 +798,10 @@ class Scan:
             self.seen_before(args, rep)
             # (a piece only one language's versions play in that language, as they are: its audio, its preview)
             di.pieces_spoken(rep.get("titles") or [])
-            return self.credits(drive, args, rep)
+            # (what's thought of already checked by what's said, sooner than any credits; again after them, for the
+            #  close films they leave and the episodes)
+            rep = self.credits(drive, args, self.dialogue(drive, args, rep))
+            return self.dialogue(drive, args, rep)
 
     @staticmethod
     def known_disc(rep):
@@ -1797,6 +1804,120 @@ class Scan:
         # one the menus, the disc's files or you have named is classified already, as one you saved is)
         return (Scan.more_films(rep) or bool(rep.get("unsure_titles"))) and bool(Scan.credits_titles(rep))
 
+    DIALOGUE_FILMS = 3        # films a title's dialogue is compared with, the likeliest first, each time it's asked
+
+    @staticmethod
+    def dialogue_key(args):
+        return getattr(args, "subdl_key", None) or os.environ.get("SUBDL_API_KEY") or None
+
+    def dialogue_wanted(self, args, rep):
+        """Whether the scan compares what's said on the disc with subtitles (dialogue.py): with your SubDL key, online,
+        a disc nothing has named for sure (as credits_wanted), or a show's whose episodes nothing has (episodes_due).
+        Not a disc of extras."""
+        if "dialogue" not in self.steps or not rep or rep.get("from_sample") or not rep.get("path") or \
+                getattr(args, "offline", False) or not self.dialogue_key(args):
+            return False
+        if rep.get("format") not in self.CREDITS_FORMATS or rep.get("extras_disc") or self.known_disc(rep):
+            return False
+        if rep.get("format") == "DVD" and not self.vlc():
+            return False
+        return bool(rep.get("candidates")) and (not di.is_probable(rep["candidates"]) or bool(self.episodes_due(args, rep)))
+
+    @staticmethod
+    def episodes_due(args, rep):
+        """A show's titles whose episodes are only guessed, by the disc's order, in that order: [] when its menus name
+        every one, the season isn't known, or the names are wanted in DVD order (subtitles are numbered as aired)."""
+        if rep.get("kind") != "tv" or not (rep.get("label_parsed") or {}).get("season") or \
+                getattr(args, "episode_order", "aired") != "aired" or getattr(args, "dialogue_episodes", None):
+            return []
+        eps = sorted((t for t in rep.get("titles") or [] if t.get("role") == Role.EPISODE),
+                     key=lambda t: t.get("episode_index") or 0)
+        named = {tid for tid, lab in (rep.get("detected") or {}).items() if lab.get("episode") not in (None, "")}
+        return [] if all(t["id"] in named for t in eps) else eps
+
+    def dialogue_check(self, args, rep):
+        """This run's dialogue.Check, made once: what's read and fetched kept for the next time it's asked."""
+        from . import credits, dialogue
+        if self.talk is None:
+            reader = dialogue.DvdReader(rep["path"], self.vlc()) if rep.get("format") == "DVD" else \
+                dialogue.BlurayReader(lambda t: credits.DiscSource(rep["path"], t["id"], disc=self.bd_disc(rep)))
+            self.talk = dialogue.subdl_check(reader, self.dialogue_key(args),
+                                             lambda line: di.logger.info(i18n.log("dialogue: {line}", line=line)))
+        return self.talk
+
+    def dialogue(self, drive, args, rep):
+        """What's said on the disc compared with the subtitles of what it's thought to be (dialogue_wanted): a film or
+        show it matches is the disc's, identified again as the credits' answer is; then a show's titles told apart by
+        episode. Never a reason for the scan to fail (a disc taken out still ends it)."""
+        if not self.dialogue_wanted(args, rep):
+            return rep
+        from . import jobs, menus, subdl
+        guesses = credits_guesses(rep)
+        try:
+            talk = self.dialogue_check(args, rep)
+            asked = {iid for _tid, iid in talk.judged} | {iid for iid, _season in talk.packs}
+            new = [g for g in guesses if g["imdb_id"] not in asked]
+            if not new:                  # (the same films as last time: nothing more to compare)
+                return rep
+            self.step("dialogue")
+            di.step("dialogue")
+            check = self.gone_check(drive)
+            try:
+                return self.dialogue_show(drive, args, rep, talk, new, check) if rep.get("kind") == "tv" else \
+                    self.dialogue_film(drive, args, rep, talk, new, check)
+            finally:
+                talk.close()                 # (the drive's one reader: free for the credits)
+                self.events("progress", stage="dialogue", part="done", k=0, n=0)
+        except (SystemExit, jobs.Cancelled, menus.Cancelled):
+            raise
+        except (menus.Lost, subdl.Refused, OSError, RuntimeError) as exc:     # (SubDL, the disc or VLC said no)
+            di.logger.warning(i18n.log("the dialogue couldn't be compared ({error}): the scan goes on without it",
+                                       error=exc))
+        except Exception:
+            di.logger.exception(i18n.log("comparing the dialogue failed: the scan goes on without it"))
+        return rep
+
+    def dialogue_film(self, drive, args, rep, talk, films, check):
+        """The film's main title compared with each film it may be (films, DIALOGUE_FILMS of them)."""
+        title = next(iter(self.credits_titles(rep)), None)
+        if title is None:
+            return rep
+        self.events("progress", stage="dialogue", part="dialogue", k=1, n=1)
+        film, same = talk.film(title, films[:self.DIALOGUE_FILMS], check)
+        if film is None:
+            args.dialogue_against = talk.ruled_out() or None
+            # (the guess gone ahead with isn't it: what's left told, and what the credits go by)
+            if (rep["candidates"][0].get("imdb_id")) in (args.dialogue_against or ()):
+                return self.identified_again(drive, args, rep, None, None)
+            return rep
+        return self.dialogue_named(drive, args, rep, title, film, same)
+
+    def dialogue_named(self, drive, args, rep, title, film, same):
+        """The disc identified again as the film or show a title's dialogue is."""
+        di.logger.info(i18n.log("the dialogue names {film} ({year}): {share:.0f}% of {title}'s words in its subtitles",
+                                film=film["name"], year=film.get("year"), share=100 * same, title=title["id"]))
+        answer = {"winner": dict(film, type=film.get("type") or "movie"), "window": [], "by": "dialogue", "grabs": 0,
+                  "why": "what's said on the disc is in its subtitles (%.0f%%)" % (100 * same)}
+        self.said_films[title["id"]] = answer
+        return self.identified_again(drive, args, rep, answer, {title["id"]: answer})
+
+    def dialogue_show(self, drive, args, rep, talk, shows, check):
+        """A show's titles told apart by episode, by the season's subtitles; the show itself, when it wasn't sure."""
+        season, titles = (rep.get("label_parsed") or {}).get("season"), self.episodes_due(args, rep)
+        told = lambda k, n: self.events("progress", stage="dialogue", part="dialogue", k=k, n=n)
+        sure = di.is_probable(rep.get("candidates"))
+        for show in shows[:1 if sure else self.DIALOGUE_FILMS] if titles else []:
+            picks = talk.episodes(show, season, titles, check, told)
+            if not picks:
+                continue
+            args.dialogue_episodes = {"show": show["imdb_id"], "season": season,
+                                      "picks": {tid: numbers for tid, (numbers, _same) in picks.items()}}
+            title = next(t for t in titles if t["id"] in picks)
+            if not sure:
+                return self.dialogue_named(drive, args, rep, title, show, picks[title["id"]][1])
+            return self.identified_again(drive, args, rep, None, None)
+        return rep
+
     def credits_vlc(self):
         """VLC's folder, for a DVD's frames (its decryption, the film's sectors scrambled), or None."""
         return self.vlc()
@@ -1954,7 +2075,9 @@ class Scan:
                 di.logger.info(i18n.log("{title} shows no credits at all (no rating card, no end crawl, no names): "
                                         "most likely an extra, not the film", title=title["id"]))
         rep["credits_read"] = read
-        answer = credits_together(answers)
+        # (with a film its dialogue told on another title: a double feature's, one told each way)
+        heard = {tid: a for tid, a in self.said_films.items() if tid not in {t["id"] for t in titles}}
+        answer = credits_together(list(heard.values()) + answers)
         win, close = answer.get("winner"), answer.get("window") or []
         grabs = sum(a.get("grabs") or 0 for a in answers)     # (every title read, not just the one that named it)
         # (read only to tell which of the disc's known films each title is: each title's own answer, its words that
@@ -1989,10 +2112,17 @@ class Scan:
         blank = {tid for tid, seen in read.items() if seen and not seen.get("any")} & set(rep.get("apart_ids") or [])
         if not (win or close or phrases or blank):
             return rep
+        return self.identified_again(drive, args, rep, answer,       # (each title's own: several films)
+                                     dict(heard, **{t["id"]: a for t, a in zip(titles, answers)}), [] if each else phrases)
+
+    def identified_again(self, drive, args, rep, answer, per_title, phrases=()):
+        """The disc identified again with what its own video says it is: answer, as credits.Scan gives it (the
+        credits', or the dialogue's), each title's (per_title), and words to search by (phrases). What the menus said
+        is kept, their titles named for the film as it is now."""
         args.credits_answer = answer
-        args.credits_per_title = {t["id"]: a for t, a in zip(titles, answers)}   # (each title's own: several films)
+        args.credits_per_title = per_title
         shown = list(getattr(args, "menu_phrases", None) or [])
-        args.menu_phrases = shown + ([] if each else [ph for ph in phrases if ph not in shown])
+        args.menu_phrases = shown + [ph for ph in phrases if ph not in shown]
         args.menu_named = menu_named(rep)
         try:
             again = di.identify(drive, args)

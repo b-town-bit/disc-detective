@@ -35,22 +35,22 @@ def test_the_app_s_settings_are_a_command_line(monkeypatch, tmp_path):
     """The scan reads no settings: the app's are put as the command line (app.settings_cli), parsed by the command
     line's own parser (core.cli_args) -- the same call either way. Its keys never shown in the log."""
     from disc_detective import app
-    argv = app.settings_cli({"tmdb_key": "k", "episode_order": "dvd", "menu_detect": True, "detect_in_scan": "weak",
+    argv = app.settings_cli({"tmdb_key": "k", "subdl_key": "s", "episode_order": "dvd", "menu_detect": True, "detect_in_scan": "weak",
                              "use_credits": False, "menu_every_title": True, "vlc": "C:/Program Files/VLC"})
     args = core.cli_args(argv)
-    assert args.tmdb_key == "k" and args.episode_order == "dvd" and args.vlc == "C:/Program Files/VLC"
-    assert core.scan_steps(args) == {"menus", "detect"} and args.detect_formats == ("DVD",)
+    assert args.tmdb_key == "k" and args.subdl_key == "s" and args.episode_order == "dvd" and args.vlc == "C:/Program Files/VLC"
+    assert core.scan_steps(args) == {"menus", "detect", "dialogue"} and args.detect_formats == ("DVD",)
     assert args.detect_when == "uncertain" and args.every_title
     assert "k" not in app.shown_cli(argv).split() and "***" in app.shown_cli(argv)
     # (and whatever line would write a key -- a message, its arguments, a library's error in a traceback: *** in
     # every handler's copy, the log files, the case notes, serve's notes alike)
     import logging
     monkeypatch.setattr(core, "_secrets", set())
-    core.cli_args(["--tmdb-key", "eyJtmdbSECRET", "--gemini-key", "AIzaGEMINI42"])
+    core.cli_args(["--tmdb-key", "eyJtmdbSECRET", "--gemini-key", "AIzaGEMINI42", "--subdl-key", "subdlSECRET9"])
     core.hide_secrets("short")                                            # (too short to be a key: left alone)
     monkeypatch.setattr(app, "SETTINGS", str(tmp_path / "settings.json"))
-    app.save_settings({"tmdb_key": "fromSETTINGS1"})                      # (your Settings' keys, saved or loaded)
-    assert {"eyJtmdbSECRET", "AIzaGEMINI42", "fromSETTINGS1"} == core._secrets
+    app.save_settings({"tmdb_key": "fromSETTINGS1", "subdl_key": "fromSETTINGS2"})                      # (your Settings' keys, saved or loaded)
+    assert {"eyJtmdbSECRET", "AIzaGEMINI42", "subdlSECRET9", "fromSETTINGS1", "fromSETTINGS2"} == core._secrets
     heard = []
     hear = logging.Handler()
     hear.emit = lambda r: heard.append(logging.Formatter("%(message)s").format(r))
@@ -74,7 +74,7 @@ def test_the_app_s_settings_are_a_command_line(monkeypatch, tmp_path):
     assert core.shown_cli(["scan", "E:", "--tmdb-key", "SECRET1", "--gemini-key=SECRET2"]) == \
         "scan E: --tmdb-key *** --gemini-key=***"
     # (the app's defaults: no Detect titles in a scan, credits on; a look at a DVD's menus always)
-    assert core.scan_steps(core.cli_args(app.settings_cli({}))) == {"menus", "credits"}
+    assert core.scan_steps(core.cli_args(app.settings_cli({}))) == {"menus", "dialogue", "credits"}
     both = core.cli_args(app.settings_cli({"menu_detect": True, "bluray_menus": True, "detect_in_scan": "unknown"}))
     assert both.detect_formats == ("DVD", "Blu-ray") and both.detect_when == "unknown"
     # (the command line's own defaults: every step)
@@ -1344,3 +1344,171 @@ def test_a_copy_of_the_film_waits_under_show_more_whatever_its_down_as():
     from disc_detective.kinds import Role
     assert app.under_more(Role.DUPLICATE, "MainMovie", False) and app.under_more(Role.DUPLICATE, "Episode", True)
     assert not app.under_more(Role.FEATURE, "MainMovie", False) and not app.under_more(Role.EPISODE, "Episode", False)
+
+
+# ---- the dialogue, compared (dialogue.py) ----------------------------------------------------------------------
+
+def talking(monkeypatch, tmp_path, verdicts=None, picks=None, *words):
+    """A scan with a SubDL key whose titles' dialogue is made up: verdicts {imdb id: share} (dialogue.Check.film's),
+    picks what its episodes are. (scan, what's asked: films compared and identify's settings)."""
+    from disc_detective import dialogue
+    s = scan.Scan(core.cli_args(["--subdl-key", "k" * 12, "--imdb-dir", str(tmp_path)] + list(words)))
+    s.vlc, s.disc_gone = lambda: "vlc", lambda drive: False
+    asked = {"films": [], "identified": [], "closed": 0}
+
+    class Talk:
+        def __init__(self):
+            self.judged, self.packs = {}, {}
+
+        def film(self, title, films, check=None):
+            for f in films:
+                asked["films"].append(f["imdb_id"])
+                self.judged[(title["id"], f["imdb_id"])] = (verdicts.get(f["imdb_id"], 0.05), 2)
+                if verdicts.get(f["imdb_id"], 0) >= dialogue.SAME:
+                    return f, verdicts[f["imdb_id"]]
+            return None, None
+
+        ruled_out = dialogue.Check.ruled_out
+
+        def episodes(self, show, season, titles, check=None, told=None):
+            self.packs[(show["imdb_id"], season)] = []
+            return picks or {}
+
+        def close(self):
+            asked["closed"] += 1
+    monkeypatch.setattr(dialogue, "subdl_check", lambda *a: Talk())
+
+    def identify(drive, args):
+        asked["identified"].append({k: getattr(args, k, None) for k in (
+            "credits_answer", "credits_per_title", "dialogue_episodes", "dialogue_against")})
+        return {"status": "probable", "candidates": [{"imdb_id": "tt2", "score": 95, "name": "B"}], "kind": "movie"}
+    monkeypatch.setattr(core, "identify", identify)
+    return s, asked
+
+
+def guessed(**more):
+    """A Blu-ray film nothing has named for sure: two guesses, near each other."""
+    return dict({"content_hash": "D" * 32, "format": "Blu-ray", "path": "E:\\", "kind": "movie",
+                 "titles": [{"id": "00001.mpls", "role": "feature", "duration": 6000}],
+                 "candidates": [{"kind": "movie", "imdb_id": "tt1", "name": "A", "year": 2006, "score": 70},
+                                {"kind": "movie", "imdb_id": "tt2", "name": "B", "year": 2009, "score": 68}]}, **more)
+
+
+def test_a_film_its_dialogue_matches_is_the_discs_before_any_credits(monkeypatch, tmp_path):
+    """The user's order (2026-12-21): what's suspected compared first, quicker than the credits; a match identifies the
+    disc again as a credits' winner does, and nothing's left for the credits to ask."""
+    s, asked = talking(monkeypatch, tmp_path, {"tt2": 0.99})
+    args = s.args()
+    got = s.dialogue("E:\\", args, guessed())
+    assert asked["films"] == ["tt1", "tt2"] and got["candidates"][0]["imdb_id"] == "tt2" and asked["closed"] == 1
+    answer = asked["identified"][0]["credits_answer"]
+    assert answer["winner"]["imdb_id"] == "tt2" and "99%" in answer["why"]
+    assert list(asked["identified"][0]["credits_per_title"]) == ["00001.mpls"]
+    assert not s.credits_wanted(got) and not s.dialogue_wanted(args, got)
+
+
+def test_the_dialogue_is_only_compared_with_a_key_and_a_guess(monkeypatch, tmp_path):
+    """No key, offline, left out, nothing guessed, or named already (yours, TheDiscDB's, surely): not compared."""
+    s, asked = talking(monkeypatch, tmp_path, {})
+    args, sure = s.args(), [{"kind": "movie", "imdb_id": "tt1", "name": "A", "score": 95}]
+    assert s.dialogue_wanted(args, guessed())
+    for rep in (guessed(candidates=[]), guessed(candidates=sure), guessed(personal_hit={"truth": "A"}),
+                guessed(discdb={"hit": {"title": "A"}}), guessed(extras_disc=True), guessed(format="CD")):
+        assert not s.dialogue_wanted(args, rep), rep
+    monkeypatch.delenv("SUBDL_API_KEY", raising=False)
+    assert not s.dialogue_wanted(core.cli_args([]), guessed())
+    s.options.offline = True
+    assert not s.dialogue_wanted(s.args(), guessed())
+    s, _asked = talking(monkeypatch, tmp_path, {}, None, "--skip", "dialogue")
+    assert not s.dialogue_wanted(s.args(), guessed())
+
+
+def test_after_the_credits_only_the_films_they_added_are_compared(monkeypatch, tmp_path):
+    """In the Navy and Hold That Ghost, left close by the credits: compared then, those compared before not again; and
+    with nothing new, nothing done."""
+    s, asked = talking(monkeypatch, tmp_path, {})
+    args, rep = s.args(), guessed()
+    assert s.dialogue("E:\\", args, rep)["candidates"]
+    asked["films"].clear()
+    steps = asked["closed"]
+    s.dialogue("E:\\", args, rep)
+    assert asked["films"] == [] and asked["closed"] == steps
+    rep["candidates"].insert(1, {"kind": "movie", "imdb_id": "tt3", "name": "C", "year": 1941, "score": 69})
+    s.dialogue("E:\\", args, rep)
+    assert asked["films"] == ["tt3"]
+
+
+def test_a_best_guess_whose_subtitles_say_otherwise_is_put_lower(monkeypatch, tmp_path):
+    """The film the scan would go ahead with ruled out: the disc identified again with that known."""
+    s, asked = talking(monkeypatch, tmp_path, {"tt1": 0.05, "tt2": 0.35})
+    s.dialogue("E:\\", s.args(), guessed())
+    assert asked["identified"][0]["dialogue_against"] == {"tt1"} and asked["identified"][0]["credits_answer"] is None
+    cands = core.dialogue_against([{"imdb_id": "tt1", "score": 70, "why": "name"}, {"imdb_id": "tt2", "score": 68}], {"tt1"})
+    assert [c["imdb_id"] for c in cands] == ["tt2", "tt1"] and cands[1]["score"] == 40 and "subtitles" in cands[1]["why"]
+    # (a guess lower down ruled out: nothing the answer goes by has changed)
+    s, asked = talking(monkeypatch, tmp_path, {"tt1": 0.35, "tt2": 0.05})
+    s.dialogue("E:\\", s.args(), guessed())
+    assert asked["identified"] == []
+
+
+def test_a_double_feature_keeps_the_film_its_dialogue_told(monkeypatch, tmp_path):
+    """One title's film told by its dialogue, the other's then by its credits (In the Navy and Hold That Ghost): the
+    disc identified again with both, neither the only winner."""
+    from disc_detective import credits
+    s, asked = talking(monkeypatch, tmp_path, {"tt1": 0.9})
+    args, rep = s.args(), guessed()
+    s.dialogue("E:\\", args, rep)
+    s.credits_wanted, s.credits_titles = lambda rep: True, lambda rep: [{"id": "00002.mpls"}]
+    s.bd_disc = lambda rep, say: None
+    monkeypatch.setattr(core, "imdb_credits_info", lambda d: True)
+    monkeypatch.setattr(credits, "Index", lambda d: type("I", (), {"close": lambda self: None})())
+    monkeypatch.setattr(credits, "Casts", lambda key, path: None)
+    monkeypatch.setattr(credits, "mpa_load", lambda d: {})
+    monkeypatch.setattr(credits, "DiscSource", lambda *a, **k: type("S", (), {"trouble": [], "close": lambda self: None})())
+    ghost = {"imdb_id": "tt9", "name": "Hold That Ghost", "year": 1941, "type": "movie"}
+    monkeypatch.setattr(credits, "Scan", lambda *a, **k: type("R", (), {"scan": lambda self, src, **kw: {
+        "winner": ghost, "window": [], "grabs": 2, "seen": {"any": True}}})())
+    s.credits("E:\\", args, rep)
+    last = asked["identified"][-1]
+    assert {t: a["winner"]["imdb_id"] for t, a in last["credits_per_title"].items()} == {"00001.mpls": "tt1", "00002.mpls": "tt9"}
+    assert last["credits_answer"]["winner"] is None and [f["imdb_id"] for f in last["credits_answer"]["window"]] == ["tt1", "tt9"]
+
+
+def shows_disc(**more):
+    """Friends season 6, disc 21, as identify leaves it: the show sure, its episodes guessed from the disc's number."""
+    return dict({"content_hash": "E" * 32, "format": "DVD", "path": "E:\\", "kind": "tv",
+                 "label_parsed": {"season": 6, "disc": 21},
+                 "titles": [{"id": "Title %d" % (n + 2), "role": "episode", "episode_index": n, "duration": 1300} for n in (2, 1)],
+                 "candidates": [{"kind": "tv", "imdb_id": "tt0108778", "name": "Friends", "year": 1994, "score": 105}]}, **more)
+
+
+def test_a_shows_episodes_are_told_by_their_dialogue(monkeypatch, tmp_path):
+    """Friends season 6, disc 21 guessed as episodes 20 on, its titles 1 to 6: identified again with which each is.
+    Not asked when the menus name them all, the season isn't known, or DVD order is wanted (files go as aired)."""
+    s, asked = talking(monkeypatch, tmp_path, {}, {"Title 3": ((1,), 0.8), "Title 4": ((2,), 0.9)})
+    args = s.args()
+    assert [t["id"] for t in s.episodes_due(args, shows_disc())] == ["Title 3", "Title 4"]
+    s.dialogue("E:\\", args, shows_disc())
+    assert asked["identified"][0]["dialogue_episodes"] == {
+        "show": "tt0108778", "season": 6, "picks": {"Title 3": (1,), "Title 4": (2,)}}
+    assert asked["identified"][0]["credits_answer"] is None                # (the show was sure already)
+    assert not s.dialogue_wanted(args, shows_disc())                       # (told once a scan)
+    s, _asked = talking(monkeypatch, tmp_path, {})
+    menus_say = {"Title 3": {"episode": 1}, "Title 4": {"episode": 2}}
+    assert not s.dialogue_wanted(s.args(), shows_disc(detected=menus_say))
+    assert s.dialogue_wanted(s.args(), shows_disc(detected={"Title 3": {"episode": 1}}))
+    assert not s.dialogue_wanted(s.args(), shows_disc(label_parsed={"season": None}))
+    s, _asked = talking(monkeypatch, tmp_path, {}, None, "--episode-order", "dvd")
+    assert not s.dialogue_wanted(s.args(), shows_disc())
+
+
+def test_subdl_refusing_never_stops_a_scan(monkeypatch, tmp_path):
+    """The day's downloads used up: said in the log, the scan goes on as without a key; called off, it stops."""
+    from disc_detective import jobs, subdl
+    s, asked = talking(monkeypatch, tmp_path, {})
+    rep = guessed()
+    s.dialogue_film = lambda *a: (_ for _ in ()).throw(subdl.Refused("HTTP 429: Daily Limit"))
+    assert s.dialogue("E:\\", s.args(), rep) is rep and asked["closed"] == 1
+    s.dialogue_film = lambda *a: (_ for _ in ()).throw(jobs.Cancelled())
+    with pytest.raises(jobs.Cancelled):
+        s.dialogue("E:\\", s.args(), rep)

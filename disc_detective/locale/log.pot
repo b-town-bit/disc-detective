@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-19 16:52-0600\n"
+"POT-Creation-Date: 2026-12-21 13:34-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -569,6 +569,12 @@ msgid "asking Gemini what the disc's picture shows"
 msgstr ""
 
 #: disc_detective/core.py
+msgid ""
+"comparing the disc's dialogue with the subtitles of what it's thought to "
+"be"
+msgstr ""
+
+#: disc_detective/core.py
 msgid "looking up posters and box art"
 msgstr ""
 
@@ -729,6 +735,50 @@ msgstr ""
 #: disc_detective/credits.py
 #, python-brace-format
 msgid "MPA certificate numbers: {count}"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{title} has no English subtitles to read"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format, python-format
+msgid ""
+"{title}: {count} words read in {seconds:.0f} s, from {place:.0f}% of the "
+"way in"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{title}: too few words to tell"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{title} against {film}: no subtitles found"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{title} against {film}: {share:.0f}% the same"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{show} season {season}: no subtitles found"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "{title} is episode {episode} ({share:.0f}% the same)"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid ""
+"{title} matches no episode of {show} season {season} (at most "
+"{share:.0f}%)"
 msgstr ""
 
 #: disc_detective/drive_profiles.py
@@ -1500,6 +1550,27 @@ msgstr ""
 msgid ""
 "its titles are {films_apart} films' worth of video, one named: another "
 "film?"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "dialogue: {line}"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid "the dialogue couldn't be compared ({error}): the scan goes on without it"
+msgstr ""
+
+#: disc_detective/scan.py
+msgid "comparing the dialogue failed: the scan goes on without it"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format, python-format
+msgid ""
+"the dialogue names {film} ({year}): {share:.0f}% of {title}'s words in "
+"its subtitles"
 msgstr ""
 
 #: disc_detective/scan.py

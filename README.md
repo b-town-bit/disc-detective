@@ -71,7 +71,10 @@ Detect titles on DVDs, and **FFmpeg** for previewing a Blu-ray's titles. Setting
 Integrations > Programs shows which you have. On Windows, Install there runs each one's own
 installer from its publisher, through winget, once you agree; elsewhere it gives the download
 page. Find… points it at a copy of your own (a portable one, say); Automatic goes back to the
-one it found. A free **TMDB** key (also in Settings) adds extra posters. Where RapidOCR can't
+one it found. A free **TMDB** key (also in Settings) adds extra posters. A free **SubDL**
+key lets a scan check a film it isn't sure of, and which episode is which, by comparing the disc's
+subtitles with SubDL's: it asks SubDL for the suspected film's files, and nothing read off the disc
+is sent. Where RapidOCR can't
 make out a DVD's menu buttons or cover art, Windows' own OCR has a go, then Tesseract if you
 already have it installed:
 `pip install "disc-detective[windows-ocr] @ git+https://github.com/b-town-bit/disc-detective"`
@@ -155,7 +158,8 @@ workflow once from the Actions tab after the first push.
 
 Disc data from [TheDiscDB](https://thediscdb.com), title data from IMDb's
 non-commercial datasets, episode lists from [TVmaze](https://www.tvmaze.com)
-(CC BY-SA), optional posters from TMDB. See [THIRD_PARTY.md](THIRD_PARTY.md).
+(CC BY-SA), optional posters from TMDB, optional subtitles from
+[SubDL](https://subdl.com) (compared, never kept). See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 Information courtesy of IMDb (https://www.imdb.com). Used with permission.
 This product uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.

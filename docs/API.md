@@ -161,7 +161,7 @@ answer as JSON.
 | `disc-check PATH HASH` | `{path, same}`: whether the disc there is the one with that fingerprint |
 | `version [--check]` | `{version, newer, checked, error}`: this version, and a newer one if one has been seen; `--check` asks GitHub first |
 | `tools [KEY...] [--makemkvcon F] [--vlc DIR] [--ffmpeg F] [--tesseract F]` | `{tools: {key: {path, chosen, chosen_ok, broken}}}`: where MakeMKV, VLC, FFmpeg and Tesseract are |
-| `key-test tmdb\|gemini` | `{ok, model, error}`: whether the key (`--tmdb-key`, `--gemini-key`) works |
+| `key-test tmdb\|gemini\|subdl` | `{ok, model, error}`: whether the key (`--tmdb-key`, `--gemini-key`, `--subdl-key`) works |
 | `ask-ai IMAGE` | `{text, model, answer, error}`: Gemini asked which film the picture is from, using the clues in the disc's report (the request's state) |
 
 A key that doesn't work, or a website that can't be reached, is an answer (`ok: false`,

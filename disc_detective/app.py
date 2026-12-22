@@ -66,7 +66,7 @@ def load_settings():
     except (OSError, ValueError):
         return {}
     if isinstance(got, dict):              # (your keys never written in the log: core.hide_secrets)
-        di.hide_secrets(got.get("tmdb_key"), got.get("gemini_key"))
+        di.hide_secrets(got.get("tmdb_key"), got.get("gemini_key"), got.get("subdl_key"))
     return got
 
 
@@ -80,7 +80,7 @@ def relaunch_command():
 
 
 def save_settings(d):
-    di.hide_secrets(d.get("tmdb_key"), d.get("gemini_key"))
+    di.hide_secrets(d.get("tmdb_key"), d.get("gemini_key"), d.get("subdl_key"))
     try:
         os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
         with open(SETTINGS, "w", encoding="utf-8") as fh:
@@ -562,7 +562,7 @@ def settings_cli(settings):
             argv += ["--" + key, st[key]]
     if st.get("episode_order", "aired") != "aired":
         argv += ["--episode-order", st["episode_order"]]
-    for flag, key in (("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key")):
+    for flag, key in (("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key"), ("--subdl-key", "subdl_key")):
         if st.get(key):
             argv += [flag, st[key]]
     return argv
@@ -2352,7 +2352,7 @@ class App:
         words = ["--db", a.db, "--imdb-dir", a.imdb_dir]
         for flag, key in (("--discdb-dir", "discdb_dir"), ("--art-dir", "art_dir"), ("--discdb-repo", "discdb_repo"),
                           ("--tvmaze-dir", "tvmaze_dir"), ("--tmdb-key", "tmdb_key"), ("--gemini-key", "gemini_key"),
-                          ("--vlc", "vlc")):
+                          ("--subdl-key", "subdl_key"), ("--vlc", "vlc")):
             if getattr(a, key, None):
                 words += [flag, str(getattr(a, key))]
         for flag, key in (("--ffmpeg", "ffmpeg"), ("--tesseract", "tesseract")):
@@ -2530,7 +2530,7 @@ class App:
         progress = self._crawl_progress()
 
         def told(event, **data):
-            if event == "progress" and data.get("stage") == "credits":
+            if event == "progress" and data.get("stage") in ("credits", "dialogue"):
                 self.post(self._credits_progress, data.get("part"), data.get("k", 0), data.get("n", 0),
                           data.get("seconds_left"))
             elif event == "progress":
@@ -2541,10 +2541,12 @@ class App:
 
     CREDITS_PARTS = {"card": N_("Reviewing the security footage: the rating card"),
                      "end": N_("Reviewing the security footage: the end credits"),
-                     "opening": N_("Reviewing the security footage: the opening credits")}
+                     "opening": N_("Reviewing the security footage: the opening credits"),
+                     "dialogue": N_("Listening to the wiretaps")}
 
     def _credits_progress(self, part, k, n, seconds_left):
-        """The credits step's part (credits.Scan's progress: the rating card, the end credits, the opening), title k
+        """The credits step's part (credits.Scan's progress: the rating card, the end credits, the opening), or the
+        dialogue's, title k
         of the n read, on the status line once each; the opening's time left beside the bar as it goes."""
         if part not in self.CREDITS_PARTS:    # ("done": the credits read, no time left told for the rest)
             self.show_left(None)
@@ -6920,6 +6922,20 @@ class SettingsDialog:
         self.key_note.bind("<Button-1>", lambda e: webbrowser.open("https://www.themoviedb.org/settings/api"))
         r += 1
 
+        head(_("Dialogue"))
+        ttk.Label(f, text=_("SubDL key")).grid(row=r, column=0, sticky="w", padx=(0, 12))
+        self.skey = tk.StringVar(value=st.get("subdl_key", ""))
+        ttk.Entry(f, textvariable=self.skey, show="•", width=38).grid(row=r, column=1, sticky="we")
+        ttk.Button(f, text=_("Test"), command=self.test_subdl).grid(row=r, column=2, sticky="e", padx=(6, 0))
+        r += 1
+        self.skey_note = ttk.Label(f, text=_("Optional: checks a film the scan isn't sure of, and which episode is "
+                                          "which, by comparing the disc's subtitles with SubDL's. Get a free key at "
+                                          "subdl.com"),
+                                   style="Sub.TLabel", cursor="hand2", wraplength=380, justify="left")
+        self.skey_note.grid(row=r, column=1, columnspan=2, sticky="w")
+        self.skey_note.bind("<Button-1>", lambda e: webbrowser.open("https://subdl.com/developers"))
+        r += 1
+
         head(_("AI Assistance"))
         ttk.Label(f, text=_("Gemini key")).grid(row=r, column=0, sticky="w", padx=(0, 12))
         self.gkey = tk.StringVar(value=st.get("gemini_key", ""))
@@ -6944,7 +6960,7 @@ class SettingsDialog:
         self.refresh_tools()
         for var in self.paths.values():
             var.trace_add("write", lambda *a: self.refresh_tools())
-        for var in (self.key, self.gkey, self.order, self.detect, self.bluray_menus, self.in_scan,
+        for var in (self.key, self.gkey, self.skey, self.order, self.detect, self.bluray_menus, self.in_scan,
                     self.every_title, self.use_credits, *self.paths.values()):   # saved as you go
             var.trace_add("write", lambda *a: self.save())
 
@@ -7131,6 +7147,22 @@ class SettingsDialog:
             self.app.post(lambda: self.top.winfo_exists() and self.key_note.config(text=msg))
         threading.Thread(target=work, daemon=True).start()
 
+    def test_subdl(self):
+        key = self.skey.get().strip()
+        if not key:
+            self.skey_note.config(text=_("Enter a key first."))
+            return
+        self.skey_note.config(text=_("Testing…"))
+
+        def work():
+            try:
+                got = self.app.ask("key-test", "subdl", "--subdl-key", key)
+                msg = _("Key works.") if got["ok"] else _("That key didn't work: {error}", error=got["error"])
+            except EngineError as exc:
+                msg = _("That key didn't work: {error}", error=exc)
+            self.app.post(lambda: self.top.winfo_exists() and self.skey_note.config(text=msg))
+        threading.Thread(target=work, daemon=True).start()
+
     def test_gemini(self):
         key = self.gkey.get().strip()
         if not key:
@@ -7176,6 +7208,7 @@ class SettingsDialog:
         st = self.app.settings
         st["tmdb_key"] = self.key.get().strip()
         st["gemini_key"] = self.gkey.get().strip()
+        st["subdl_key"] = self.skey.get().strip()
         for k, var in self.paths.items():
             st[k] = var.get().strip()
         tools.choose(st)
