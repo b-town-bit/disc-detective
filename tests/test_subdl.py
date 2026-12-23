@@ -88,3 +88,68 @@ def test_a_refusal_says_why_and_never_the_key(site):
 def test_a_files_name_says_its_episodes(name, episodes):
     """As the season packs on SubDL name them; a resolution or a number in the title isn't an episode."""
     assert subdl.file_episodes(name, 6) == episodes
+
+
+def names(items):
+    return [i["release_name"] for i in items]
+
+
+def test_files_are_fetched_in_the_order_their_names_make_worth_it():
+    """SubDL's own order put bad files first (2026-12-22, names from coverage.json): WALL·E's first is a commentary,
+    Aladdin's list has Return of Jafar, Now You See Me 2's a lone CD1, Batman v Superman's the extras' lines. Those go after the rest; otherwise SubDL's
+    order stands. Nothing dropped."""
+    wall_e = [{"release_name": "WALL-E.2008.1080p.BluRay.x265-YAWNTiC_eng Commentary"},
+              {"release_name": "WALL-E.2008.1080p.BluRay.x265-YAWNTiC_eng"},
+              {"release_name": "WALL-E.2008.1080p.BluRay.x265-YAWNTiC_eng SDH", "hi": True}]
+    assert names(subdl.ranked(wall_e, {"year": 2008})) == [wall_e[1]["release_name"], wall_e[2]["release_name"],
+                                                           wall_e[0]["release_name"]]
+    aladdin = [{"release_name": "Aladdin and the Return of Jafar (1994) [BluRay] [1080p] [YTS.AM]"},
+               {"release_name": "Aladdin.1992.WEB-DL.DSNP"}, {"release_name": "Disney.Alladin.DVDRIP.XviD-RevoTT"}]
+    assert names(subdl.ranked(aladdin, {"year": 1992}))[-1].startswith("Aladdin and the Return of Jafar")
+    extras = [{"release_name": "BluRay EXTRAS"}, {"release_name": "Batman.v.Superman.Dawn.of.Justice.2016.1080p"}]
+    assert names(subdl.ranked(extras, {"year": 2016}))[0] == extras[1]["release_name"]
+    halves = [{"release_name": "Now.You.See.Me.2.2016.BDRip.XviD.CD1"}, {"release_name": "Now.You.See.Me.2.2016.BDRip.x264-SPARKS"}]
+    assert names(subdl.ranked(halves, {"year": 2016})) == [halves[1]["release_name"], halves[0]["release_name"]]
+    assert len(subdl.ranked(wall_e + aladdin, {"year": 2008})) == 6
+    # a hearing-impaired file keeps its place: a disc's own English track is often one (Pocahontas' HI "DVD.US.Retail"
+    # matched 100%, the plain file after it 87%; library run 2026-12-23)
+    pocahontas = [{"release_name": "Pocahontas (1995) 10th.Anniversary.Edition.DVD.US.Retail", "hi": True},
+                  {"release_name": "Pocahontas.1995.1080p.BluRay.x265-RARBG.en"}]
+    assert names(subdl.ranked(pocahontas, {"year": 1995})) == names(pocahontas)
+    runner = [{"release_name": "Blade.Runner.2049.1080p.BluRay"}, {"release_name": "Blade Runner 2049 2017 WEB-DL"}]
+    assert subdl.score(runner[0], {"name": "Blade Runner 2049", "year": 2017}) == 0
+
+
+def test_the_discs_cut_is_fetched_first_else_the_film_as_shown():
+    """Fellowship's list starts with extended files: for a disc of the extended cut (its edition known) those first; a
+    disc whose cut isn't known is most likely the film as shown, so a plain file first. A cut said another way ("EE",
+    "director's cut" for "Director's Cut") is the same cut."""
+    fotr = [{"release_name": "The Lord of the Rings - The Fellowship of the Ring 2001 EE (1080p x265 10bit Joy)"},
+            {"release_name": "The.Lord.of.the.Rings.The.Fellowship.of.the.Ring.2001.EXTENDED.2160p.UHD.BluRay.x265"},
+            {"release_name": "The.Lord.of.the.Rings.The.Fellowship.of.the.Ring.2001.WEBRip.Amazon"}]
+    assert names(subdl.ranked(fotr, {"year": 2001}, {"cut": "Extended Edition"}))[:2] == names(fotr[:2])
+    assert names(subdl.ranked(fotr, {"year": 2001}))[0] == fotr[2]["release_name"]
+    giant = [{"release_name": "The Iron Giant Signature Edition 1999 1080p WEB-DL DD5.1 H.264-HogHug"},
+             {"release_name": "The.iron.giant.1999.directors.cut.bluray.ac3.x264-etrg-1"},
+             {"release_name": "The.Iron.Giant.1999.1080p.BluRay.H264.AAC-RARBG"}]
+    assert names(subdl.ranked(giant, {"year": 1999}, {"cut": "Director's Cut"}))[0] == giant[1]["release_name"]
+    assert subdl.cut_mark("Theatrical Edition") == "theatrical" and subdl.cut_mark("Special Edition") is None
+
+
+def test_a_running_time_in_a_name_or_a_dvd_source_says_how_alike_a_file_is():
+    """Some names give the running time of what they were timed to (Now You See Me 2's "(2.09.14 runtime)", Iron
+    Giant's "[01.26.32, 2.53 GiB]", WALL·E's "1h.38m.25s"): one the disc's film runs (or at PAL speed) is that cut,
+    fetched first. A file made from a DVD matched Blu-ray discs worse than Blu-ray or web ones (the Plex cache,
+    2026-12-23): for a Blu-ray it goes after them; for a DVD it's as good as any."""
+    assert subdl.runtime_in("Now.You.See.Me.2.2016.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX] (2.09.14 runtime).en") == 7754
+    assert subdl.runtime_in("The.Iron.Giant.1999.720p.WEB-DL.H264-CtrlHD [01.26.32, 2.53 GiB]") == 5192
+    assert subdl.runtime_in("WALL-E(2008)CriterionUHDBluRay1h.38m.25sNo-SDH") == 5905
+    assert subdl.runtime_in("Now.You.See.Me.2.2016.BDRip.x264.AC3.5.1-SPARKS") is None
+    giant = [{"release_name": "The.Iron.Giant.1999.1080p.BluRay.H264.AAC-RARBG"},
+             {"release_name": "The.Iron.Giant.1999.720p.WEB-DL.H264-CtrlHD [01.26.32, 2.53 GiB]"}]
+    assert names(subdl.ranked(giant, {"year": 1999}, {"seconds": 5200}))[0] == giant[1]["release_name"]
+    assert names(subdl.ranked(giant, {"year": 1999}, {"seconds": 5200 / (25 / 23.976)}))[0] == giant[1]["release_name"]
+    assert names(subdl.ranked(giant, {"year": 1999}, {"seconds": 6000})) == names(giant)     # (another cut: no help)
+    dvd = [{"release_name": "Aladdin.1992.DVDRip.XviD-Stealthmaster"}, {"release_name": "Aladdin.1992.WEB-DL.DSNP"}]
+    assert names(subdl.ranked(dvd, {"year": 1992}, {"format": "Blu-ray"})) == names(dvd[::-1])
+    assert names(subdl.ranked(dvd, {"year": 1992}, {"format": "DVD"})) == names(dvd)

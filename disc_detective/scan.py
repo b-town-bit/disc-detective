@@ -1852,8 +1852,25 @@ class Scan:
             reader = dialogue.DvdReader(rep["path"], self.vlc()) if rep.get("format") == "DVD" else \
                 dialogue.BlurayReader(lambda t: credits.DiscSource(rep["path"], t["id"], disc=self.bd_disc(rep)))
             self.talk = dialogue.subdl_check(reader, self.dialogue_key(args),
-                                             lambda line: di.logger.info(i18n.log("dialogue: {line}", line=line)))
+                                             lambda line: di.logger.info(i18n.log("dialogue: {line}", line=line)),
+                                             disc=self.disc_facts(rep))
         return self.talk
+
+    @classmethod
+    def disc_facts(cls, rep):
+        """What's known of the disc that says which subtitle files to fetch first (subdl.score): its film's cut
+        (disc_cut), running time (its feature's, the longest: a film in parts is that part's) and format."""
+        feats = [t.get("duration") or 0 for t in rep.get("titles") or [] if t.get("role") == Role.FEATURE]
+        return {"cut": cls.disc_cut(rep), "seconds": max(feats, default=0) or None, "format": rep.get("format")}
+
+    @staticmethod
+    def disc_cut(rep):
+        """The cut of the film the disc is known to hold, as a name gives it ("Extended Edition"), or None: an edition
+        the scan's names give its film (core.lone_cut's) or a film label of yours. Cut words only (core.cut_in): which
+        subtitle files to fetch first (subdl.ranked)."""
+        named = [m.group(1) for n in rep.get("plex_names") or [] for m in [re.search(r"\{edition-([^}]*)\}", n)] if m]
+        mine = [lab.get("title") for lab in (rep.get("labels") or {}).values() if lab.get("type") == Type.MAIN_MOVIE]
+        return next(filter(None, map(di.cut_in, named + mine)), None)
 
     def dialogue(self, drive, args, rep):
         """What's said on the disc compared with the subtitles of what it's thought to be (dialogue_wanted): a film or

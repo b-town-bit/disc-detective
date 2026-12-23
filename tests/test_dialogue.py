@@ -87,9 +87,10 @@ def test_the_spots_are_the_hint_then_others_apart():
 
 def test_a_title_is_read_where_its_likeliest_film_talks():
     """The first film's file, fetched for comparing anyway, says where: by its own runtime, not the disc's."""
-    c = check_of({"Title 1": SAID}, {"tt1078912": [SAID]})
+    whole = srt(SAID, step=30)                  # (lines to the film's end: a file that can stand for it, unfit)
+    c = check_of({"Title 1": SAID}, {"tt1078912": [whole]})
     c.film(title(1), [dict(MUSEUM[1], runtime=5)])
-    assert c.reader.hint == pytest.approx(dialogue.talkative(srt(SAID), 300))
+    assert c.reader.hint == pytest.approx(dialogue.talkative(whole, 300))
     c = check_of({"Title 1": SAID}, packs=[{(1,): srt(SAID)}])               # (an episode: which file is its, not known)
     c.episodes(FRIENDS, 6, [title(1)])
     assert c.reader.hint is None
@@ -298,7 +299,7 @@ def check_of(said, films=None, packs=(), fetched=None):
         for f in (films or {}).get(film["imdb_id"], []):
             if fetched is not None:
                 fetched.append(film["imdb_id"])
-            yield srt(f)
+            yield f if isinstance(f, str) else srt(f)
     return dialogue.Check(Reader(said), film_files, lambda show, season: iter(packs), lambda line: None)
 
 
@@ -450,3 +451,30 @@ def test_the_words_read_carry_the_title_time_they_were_read_at(monkeypatch):
     got = reader.read({"id": "Title 5", "duration": 1282.6}, [{"lang": "en"}])
     assert len(got.times) == len(got) and got.times == sorted(got.times) and 2.0 < got.times[0] < got.times[-1] < 60.0
     reader.close()
+
+
+def test_a_file_that_cant_stand_for_the_film_isnt_one_of_its_votes():
+    """Files the Plex cache showed bad by their own text (2026-12-22): one ending early (Now You See Me 2's CD1,
+    The Dark Knight Rises' prologue), one with lines in few stretches (Taken 3's forced lines), one in another
+    language. Set aside, logged: none is one of FILES_TRIED's votes, so it can't rule a film out, and a file after it
+    is fetched instead -- FILES_EXTRA more at most (downloads are scarce)."""
+    runtime = 3600.0
+    whole = srt(SAID * 6, step=110)                                  # (lines to the end, every stretch)
+    assert dialogue.unfit(whole, runtime) is None
+    assert "ends" in dialogue.unfit(srt(SAID * 6, step=20), runtime)  # (all said by 20 min: a part)
+    thin = "".join("%d\n00:%02d:00,000 --> 00:%02d:02,000\nYou know what I mean.\n\n" % (k, 5 * k, 5 * k) for k in (1, 11))
+    assert "only" in dialogue.unfit(thin + srt(SAID, start=3500), runtime)
+    assert dialogue.unfit(srt(("ich weiss nicht was soll es bedeuten dass ich so traurig bin " * 5).split()), runtime) \
+        == "not English"
+    assert dialogue.unfit(srt(SAID)) is None                         # (no running time known: the language only)
+    film = dict(MUSEUM[1], runtime=60)
+    fetched, log = [], []
+    c = check_of({"Title 1": SAID}, {"tt1078912": [srt(SAID), whole]}, fetched=fetched)
+    c.log = log.append
+    assert c.film(title(1), [film]) == (film, 1.0) and len(fetched) == 2
+    assert any("set aside" in line for line in log)
+    other = srt(OTHER * 6, step=110)
+    c = check_of({"Title 1": SAID}, {"tt1078912": [srt(SAID), other, srt(SAID), other, whole]}, fetched=fetched)
+    del fetched[:]
+    assert c.film(title(1), [film]) == (None, None)
+    assert len(fetched) == dialogue.FILES_TRIED + dialogue.FILES_EXTRA and c.ruled_out() == set()
