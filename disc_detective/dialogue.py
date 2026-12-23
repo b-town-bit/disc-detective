@@ -437,6 +437,36 @@ class DvdReader:
 # ---- the check ------------------------------------------------------------------------------------------------
 
 FILES_TRIED = 2                         # subtitle files tried for a film or season: the first may be a bad one
+FILES_EXTRA = 1                         # files fetched past FILES_TRIED for those set aside (unfit): downloads are scarce
+
+# A film's file that can't stand for its dialogue, by its own text (measured 2026-12-22 on the Plex cache's 348 files:
+# none of the matched whole files turned away; temp/reader_outputs/subtitle_check/README.md, kinds.py)
+REACH_LEAST = 0.8                       # of the film's running time its last line comes by: else a part (CD1, a prologue)
+SPREAD_LEAST = 0.8                      # of its STRETCH-long stretches with a line: else thin (forced lines, lyrics)
+STRETCH = 300.0                         # s
+ENGLISH_LEAST = 0.2                     # of its words among the commonest English ones (COMMON): else another language
+COMMON = frozenset("the you i to a and it of that is in what we me this he for my on your have do be no not are was just "
+                   "with all so but know can here they get there go like right she him if out up".split())
+
+
+def unfit(srt, runtime=None):
+    """Why a film's subtitle file can't stand for its dialogue (REACH_LEAST, SPREAD_LEAST, ENGLISH_LEAST), or None when
+    it can. runtime: the film's (s); None: only its language is looked at. Only what the file itself shows: another
+    film's file in English (Matrix Reloaded's "the-handmaiden-2016") passes, and the comparison tells."""
+    ws = file_words(srt)
+    if not ws or sum(w in COMMON for w in ws) / len(ws) < ENGLISH_LEAST:
+        return i18n.log("not English")
+    if not runtime:
+        return None
+    starts = [t for t, _n in cues(srt)]
+    reach = max(starts, default=0) / runtime
+    if reach < REACH_LEAST:
+        return i18n.log("it ends {share:.0f}% of the way through the film", share=100 * reach)
+    stretches = max(1, int(runtime // STRETCH))
+    spread = len({int(t // STRETCH) for t in starts if t < runtime}) / stretches
+    if spread < SPREAD_LEAST:
+        return i18n.log("lines in only {share:.0f}% of the film", share=100 * spread)
+    return None
 
 
 def english(title):
@@ -467,15 +497,23 @@ class Check:
         return part
 
     def film_file(self, film, number):
-        """A film's subtitle file by its number (0 the first), fetched the first time it's asked for; None past the
-        last."""
-        texts, more = self.files.setdefault(film["imdb_id"], ([], iter(self.film_files(film))))
-        while len(texts) <= number:
+        """A film's fit subtitle file by its number (0 the first that can stand for its dialogue: unfit), fetched the
+        first time it's asked for; None past the last, or past FILES_TRIED + FILES_EXTRA fetched for it. A file set
+        aside is logged with why, once."""
+        texts, more, fetched = self.files.setdefault(film["imdb_id"], ([], iter(self.film_files(film)), [0]))
+        runtime = 60.0 * film["runtime"] if film.get("runtime") else None
+        while len(texts) <= number and fetched[0] < FILES_TRIED + FILES_EXTRA:
             text = next(more, None)
             if text is None:
                 return None
-            texts.append(text)
-        return texts[number]
+            fetched[0] += 1
+            why = unfit(text, runtime)
+            if why:
+                self.log(i18n.log("{film}'s subtitle file {number} set aside: {why}", film=film["name"],
+                                  number=fetched[0], why=why))
+            else:
+                texts.append(text)
+        return texts[number] if number < len(texts) else None
 
     def hint(self, title, film):
         """Where in a title to look for its words first: where the film it may be talks most (talkative), if it has a
@@ -584,12 +622,13 @@ def told_apart(tid, out, parts):
     return True
 
 
-def subdl_check(reader, key, log):
-    """A Check whose files are SubDL's, by the user's key: a film's as listed; a season's packs of the whole season."""
+def subdl_check(reader, key, log, disc=None):
+    """A Check whose files are SubDL's, by the user's key: a film's in the order worth downloading (subdl.ranked; disc:
+    what's known of the disc, its cut, film's length and format); a season's packs of the whole season."""
     from . import subdl
 
     def film_files(film):
-        for item in subdl.listed(key, film):
+        for item in subdl.ranked(subdl.listed(key, film), film, disc):
             got = subdl.download(key, item)
             if got:
                 yield "\n".join(got.values())       # (a film on two CDs: both halves)

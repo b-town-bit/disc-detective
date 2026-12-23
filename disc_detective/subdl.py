@@ -113,6 +113,82 @@ def file_episodes(name, season):
     return ()
 
 
+# What a listed file's name says, before it's downloaded (downloads are the scarce thing: 50 a day). Soft signs, added
+# up (none decides alone); the order they give is SubDL's otherwise. Names seen 2026-12-22 (coverage.json).
+USELESS = re.compile(r"commentary|(?<![a-z])forced(?![a-z])", re.I)       # (WALL·E's first: "..._eng Commentary")
+EXTRAS = re.compile(r"(?<![a-z])(?:extras|bonus|special[ ._-]?features)(?![a-z])", re.I)   # (the disc's extras:
+                                        # Batman v Superman's "BluRay EXTRAS")
+LONE_CD = re.compile(r"(?<![a-z])cd[ ._-]?\d(?!\d)", re.I)                 # (half a film: Now You See Me 2's "CD1")
+YEARS = re.compile(r"(?<!\d)(19[2-9]\d|20[0-4]\d)(?!\d)")
+CUT_MARKS = {"extended": r"extended|(?<![a-z])ee(?![a-z])", "director": r"director|(?<![a-z])dc(?![a-z])",
+             "unrated": r"unrated", "uncut": r"uncut", "final": r"final[ ._-]?cut", "signature": r"signature",
+             "theatrical": r"theatrical"}
+USELESS_SCORE = -100                    # a commentary's words or forced lines alone: never the film's dialogue
+LONE_CD_SCORE = -4                      # half the film
+EXTRAS_SCORE = -4                       # the bonus features' lines, not the film's
+OTHER_YEAR_SCORE = -4                   # dated another year: another film ("Aladdin and the Return of Jafar (1994)")
+SAME_CUT_SCORE, OTHER_CUT_SCORE = 2, -2  # naming the disc's cut / another
+SOME_CUT_SCORE = -1                     # naming a longer cut when the disc's isn't known: most discs are the film as shown
+# (no sign for hearing-impaired files: a disc's own English track is often one, and those matched best -- The Music
+# Man's and Pocahontas' "DVD.US.Retail" HI files 100%, the plain ones after them 75-87%; library run 2026-12-23)
+SAME_LENGTH_SCORE = 2                   # naming a running time the disc's film runs (an exact sign of its cut)
+DVD_FOR_BLURAY_SCORE = -1               # made from a DVD, for a Blu-ray: they matched Blu-ray discs worse (middle 80%,
+                                        # Blu-ray- and web-made 95-96%: subdl_choice/sources.txt); web files are fine
+# a running time a name gives: "(2.09.14 runtime)", "[01.26.32, 2.53 GiB]", "1h.38m.25s" (Now You See Me 2, Iron
+# Giant, WALL·E), never a version's "2.2016" or a sound's "5.1"
+RUNTIME = re.compile(r"(?<![\d.])0?([0-3])(?:h\.?|[.:])\s?([0-5]\d)m?[.:]([0-5]\d)s?(?!\d)", re.I)
+LENGTH_NEAR = 90.0                      # s a running time may be off the disc's and be the same cut (rounding, logos)
+DVD_MADE = re.compile(r"dvd", re.I)
+BLURAY_MADE = re.compile(r"blu-?ray|bdrip|brrip|bdremux|(?<![a-z])bd(?![a-z])|uhd", re.I)
+
+
+def cut_mark(text):
+    """The cut a name says (CUT_MARKS' key: "extended", "director", ...), or None."""
+    return next((k for k, mark in CUT_MARKS.items() if re.search(mark, text or "", re.I)), None)
+
+
+def runtime_in(name):
+    """The running time a file's name gives (RUNTIME), in s, or None."""
+    m = RUNTIME.search(name or "")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else None
+
+
+def same_length(said, seconds):
+    """Whether a running time a name gives (s) is the disc's film's (seconds), as it plays or with one of them at PAL
+    speed (a PAL disc, or a file made from one, plays 4% shorter: dialogue.PAL_FAST)."""
+    from .dialogue import PAL_FAST
+    return any(abs(said - plays) <= LENGTH_NEAR for plays in (seconds, seconds * (1 + PAL_FAST), seconds / (1 + PAL_FAST)))
+
+
+def score(item, film, disc=None):
+    """How worth downloading a listed file looks by its name and flags (the scores above, added). film: {"name",
+    "year"} (a year in its name is no other film's: Blade Runner 2049). disc: what's known of the disc, each may be
+    missing -- "cut", as a name gives it ("Extended Edition"); "seconds", its film's running time; "format" ("Blu-ray",
+    "DVD")."""
+    disc, name = disc or {}, "%s %s" % (item.get("release_name") or "", item.get("name") or "")
+    got = USELESS_SCORE if USELESS.search(name) else 0
+    got += LONE_CD_SCORE if LONE_CD.search(name) else 0
+    got += EXTRAS_SCORE if EXTRAS.search(name) else 0
+    years = {int(y) for y in YEARS.findall(name)} - {int(y) for y in YEARS.findall(film.get("name") or "")}
+    got += OTHER_YEAR_SCORE if film.get("year") and years and all(abs(y - int(film["year"])) > 1 for y in years) else 0
+    said, wanted = cut_mark(name), cut_mark(disc.get("cut"))
+    if wanted:
+        got += SAME_CUT_SCORE if said == wanted else OTHER_CUT_SCORE if said else 0
+    elif said and said != "theatrical":
+        got += SOME_CUT_SCORE
+    runs = runtime_in(name)
+    got += SAME_LENGTH_SCORE if runs and disc.get("seconds") and same_length(runs, disc["seconds"]) else 0
+    got += DVD_FOR_BLURAY_SCORE if disc.get("format") == "Blu-ray" and DVD_MADE.search(name) \
+        and not BLURAY_MADE.search(name) else 0
+    return got
+
+
+def ranked(items, film, disc=None):
+    """listed's items in the order worth downloading (score; disc: what's known of the disc; ties in SubDL's order).
+    Nothing dropped: a file looking worse is only tried later."""
+    return sorted(items, key=lambda item: -score(item, film, disc))
+
+
 def packs(items):
     """A season's listed subtitles that hold the whole season, as SubDL orders them."""
     return [i for i in items if i.get("full_season")]

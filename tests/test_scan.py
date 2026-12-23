@@ -1419,7 +1419,7 @@ def talking(monkeypatch, tmp_path, verdicts=None, picks=None, *words):
 
         def close(self):
             asked["closed"] += 1
-    monkeypatch.setattr(dialogue, "subdl_check", lambda *a: Talk())
+    monkeypatch.setattr(dialogue, "subdl_check", lambda *a, **k: Talk())
 
     def identify(drive, args):
         asked["identified"].append({k: getattr(args, k, None) for k in (
@@ -1565,3 +1565,20 @@ def test_subdl_refusing_never_stops_a_scan(monkeypatch, tmp_path):
     s.dialogue_film = lambda *a: (_ for _ in ()).throw(jobs.Cancelled())
     with pytest.raises(jobs.Cancelled):
         s.dialogue("E:\\", s.args(), rep)
+
+
+def test_the_discs_known_cut_says_which_subtitles_to_fetch_first():
+    """What the dialogue check is told of the disc (subdl.ranked): its feature's length and format, and its cut: the edition the scan's names give the film, else a film
+    label of yours ("Extended Edition - part 1", the LotR UK disc); a release's packaging ("Special Edition") is no
+    cut; nothing known, None."""
+    lotr = "The Lord of the Rings - The Fellowship of the Ring (2001)"
+    rep = {"plex_names": ["00100.mpls      -> %s {imdb-tt0120737}/%s {edition-Extended Edition}.mkv" % (lotr, lotr)]}
+    assert scan.Scan.disc_cut(rep) == "Extended Edition"
+    rep = {"plex_names": [], "labels": {"00100.mpls": {"type": "MainMovie", "title": "Extended Edition - part 1"},
+                                        "00200.mpls": {"type": "Extra", "title": "Director's Cut Featurette"}}}
+    assert scan.Scan.disc_cut(rep) == "Extended Edition"
+    assert scan.Scan.disc_cut({"labels": {"1": {"type": "MainMovie", "title": "Special Edition"}}}) is None
+    assert scan.Scan.disc_cut({}) is None
+    rep = {"format": "Blu-ray", "titles": [{"id": "00100.mpls", "role": "feature", "duration": 6343},
+                                           {"id": "00200.mpls", "role": "extra", "duration": 7000}]}
+    assert scan.Scan.disc_facts(rep) == {"cut": None, "seconds": 6343, "format": "Blu-ray"}
