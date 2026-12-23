@@ -321,10 +321,12 @@ def _wb_folders(root):
     return next((f for f in menus_at if english(f)), menus_at[0] if menus_at else None), states
 
 
-def _sheet_reader(folder, read):
+def _sheet_reader(folder, read, groups=None):
     """A menu image, by its name: (its words, as read (a picture to its words) reads them, "" without
     read or the image; and the picture itself, over black, or None), from its piece of a sheet of
-    images, as images.txt has it ("name,sheet,left,top,right,bottom")."""
+    images, as images.txt has it ("name,sheet,left,top,right,bottom"). groups(picture): {image name: the names of
+    the buttons it's listed with, itself too} (_wb_groups'); an icon they all begin with (icons.shared_mark) isn't
+    read as words (HP7 Part 2's play icon read "0"; test_an_icon_every_button_of_a_page_begins_with_isnt_read)."""
     pieces, sheets = {}, {}
     try:
         with open(os.path.join(folder, "images.txt"), encoding="latin1") as fh:
@@ -341,15 +343,51 @@ def _sheet_reader(folder, read):
         sheet, box = pieces[name]
         return _sheet_piece(sheets, os.path.join(folder, sheet), box)
 
+    marks, grouped = {}, []
+
+    def mark(name):
+        if groups is None:
+            return None
+        from . import icons
+        if not grouped:
+            grouped.append(groups(picture))
+        group = grouped[0].get(name) or ()
+        if group not in marks:
+            pics = [p for p in map(picture, group) if p is not None]
+            marks[group] = icons.shared_mark(pics) if len(pics) == len(group) else None
+        return marks[group]
+
     def words(name):
         image = picture(name) if read else None
         if image is None:
             return ""
+        box = mark(name)
+        if box:
+            from . import icons
+            image = icons.without_mark(image, box)
         try:
             return read(image.resize((image.width * 2, image.height * 2))).strip()
         except (OSError, ValueError):
             return ""
     return words, picture
+
+
+def _wb_groups(props, picture):     # (here beside Warner's other readers until they move out: planned cleanup)
+    """Warner's buttons listed together: {image name (_own_image's): the image names of the objects listed beside
+    it under one object (its "children"), pictures as tall as its, itself too}. A page's buttons, not its other
+    pieces: Arrow's episode buttons (85 px) apart from the disc badge and scissors beside them."""
+    out = {}
+    for holder in props.values():
+        mine = {}
+        for child in (holder.get("children") or "").split(","):
+            name = _own_image(props.get(child) or {})
+            image = picture(name) if name else None
+            if image is not None:
+                mine.setdefault(image.height, []).append(name)
+        for names in mine.values():
+            for name in names:
+                out.setdefault(name, tuple(names))
+    return out
 
 
 def _own_image(o):
@@ -480,7 +518,7 @@ def wb_film(root, read=None, crops=None):
         states = _props(os.path.join(shared, "states.prop")) if shared else {}
     except OSError:
         return [], {}
-    words, picture = _sheet_reader(folder, read)
+    words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
     main = states.get("main_movie") or {}
     # (the film's playlists under whichever "...Ids" its file uses: Half-Blood Prince's streamIds, Deathly Hallows
     # part 1's playlistIds; the main movie's own, never another state's -- warnings and the menu's loop have theirs)
@@ -3397,7 +3435,7 @@ def wb_menu(root, label, read=None, pictures=False):
         states = _props(os.path.join(shared, "states.prop")) if shared else {}
     except OSError:
         return None
-    words, picture = _sheet_reader(folder, read)
+    words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
     pic = lambda name: picture(name) if (pictures and name) else None
     episodes = []
     for name, o in props.items():

@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-23 09:00-0600\n"
+"POT-Creation-Date: 2026-12-23 15:08-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1366,6 +1366,13 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "the disc's menu project couldn't be read ({name}: {error})"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"TheDiscDB's names kept for {titles}: the same as the menus read, more "
+"cleanly"
 msgstr ""
 
 #: disc_detective/scan.py

@@ -3127,6 +3127,34 @@ def test_ocrs_slips_in_numbers_are_put_right_but_codes_are_left_alone():
     assert menus.number_slips("SE7EN", lambda w: w.lower() in {"se7en", "seven"}) == "SE7EN"   # (a word it knows)
 
 
+def test_a_number_run_into_the_word_after_it_is_split_and_put_right():
+    """A DVD's previews page (2026-12-14 crawls): "30 ROCK" read "3OROCK", the space lost and the 0 read as O, and
+    recased "3orock". number_slips split only a word run into a number after it ("SEASON9"); now a number run into
+    a dictionary word after it too, the longest word taken -- never a word the dictionary has whole, nor letters too
+    few to be a word ("3D", "2ND"), nor a number not all digits once put right."""
+    is_word = lambda w: w.lower() in {"rock", "oldies", "dalmatians", "4ever", "ever"}
+    fix = lambda t: menus.number_slips(t, is_word)
+    assert fix("PREVIEWS 3OROCK") == "PREVIEWS 30 ROCK" and fix("101DALMATIANS") == "101 DALMATIANS"
+    assert fix("2OLDIES") == "2 OLDIES"                                 # (the longest word: not "20 LDIES")
+    assert fix("4EVER") == "4EVER"                                      # (a word the dictionary has whole)
+    for kept in ("3D", "2ND", "1080P", "3OROCKX", "SN12O4B", "R2-D2"):
+        assert fix(kept) == kept, kept
+    assert menus.number_slips("3OROCK") == "3OROCK"                     # (no dictionary: as read)
+
+
+def test_a_menu_files_button_picture_gets_a_crawled_buttons_number_fixes(monkeypatch):
+    """The Blu-ray menu-file readers (read_picture: Warner, Disney, ...) put a misread word right but skipped the
+    crawl's tidying -- a number's slips ("1O." for 10.) and a word read in two -- so the same button read off a
+    menu file and off a crawled page could name differently. Both now go through tidy_reading."""
+    readings = {"ten": [[("1O. This Elevator", (0, 0, 9, 9), 0.95)]], "split": [[("Revelat ion", (0, 0, 9, 9), 0.95)]]}
+    monkeypatch.setattr(menus, "rapid_lines", lambda way: readings[way[0]][way[1]])
+    monkeypatch.setattr(menus, "read_ways", lambda img, lit=None: (((img, k), None) for k in range(len(readings[img]))))
+    dictionary = lambda w: w.lower() in {"this", "elevator", "revelation"}
+    assert menus.read_picture("ten", (), dictionary) == "10. This Elevator"
+    assert menus.read_picture("split", (), dictionary) == "Revelation"
+    assert menus.read_picture("ten") == "1O. This Elevator"              # (no dictionary: as read)
+
+
 def test_a_pages_heading_and_the_button_opening_it_weigh_alike():
     """Of a page's heading and the button it's opened by, the one naming a type says what its titles are: a hub's
     heading ("SPECIAL FEATURES", Hitch's tab bar on every page under it) says only Extra; two types told apart,

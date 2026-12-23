@@ -560,11 +560,17 @@ def _plain_words(s, film=None):
     return a.split()
 
 
+def _same_word(a, b):
+    """Whether two plain words (lower case) are one word, or one the other's plural ("costume", "costumes")."""
+    return a == b or a + "s" == b or b + "s" == a
+
+
 def name_fit(short, long, film=None):
     """How well one name (short: the menu files' shorthand, "Lock Hair") is told by another (long: TheDiscDB's "A
     Lock Of Prince Edward's Hair"), the user's rule (2026-12-05): every word of it in the other, in order -- the
-    word itself, the start of one ("w/" for "With"), or a few run together ("DFiles": "D Files"). 3: the same
-    words; 2: its words a run of the other's; 1: each found, apart; 0: not told."""
+    word itself or its plural ("Costumes" in HP7 Part 2's "Deathly Hallows Costume Changes": _same_word), the start
+    of one ("w/" for "With"), or a few run together ("DFiles": "D Files"). 3: the same words; 2: its words a run of
+    the other's; 1: each found, apart; 0: not told."""
     a, b = _plain_words(short, film), _plain_words(long, film)
     if not a or not b:
         return 0
@@ -579,7 +585,7 @@ def name_fit(short, long, film=None):
             while k < len(b) and len(joined) < len(w):
                 joined += b[k]
                 k += 1
-            if b[j] == w or (len(w) < len(b[j]) and b[j].startswith(w)):
+            if _same_word(b[j], w) or (len(w) < len(b[j]) and b[j].startswith(w)):
                 j += 1
                 break
             if k - j > 1 and joined == w:
@@ -661,6 +667,47 @@ def _fits_another(rep, items, t, name, theirs, film):
         return False
     return any(x["id"] != t["id"] and name_fit(name, discdb_item(items, dict(x, clips=re.findall(
         r"\d{5}", str(x.get("clip_list") or "")))).get("title"), film) > own for x in rep.get("titles") or [])
+
+
+def keep_cleaner_names(rep, con=None):
+    """The menus' word on a title (rep["detected"], and rep["labels"] saved from them) given TheDiscDB's name for it
+    where the two don't really conflict and TheDiscDB's reads cleaner (the user's, 2026-12-23: HP7 Part 2's icons
+    read into "0 Neville's Stand" over TheDiscDB's "Neville's Stand"): the same type, names that say the same
+    (_names_agree, fitting no other title better: _fits_another), TheDiscDB's adding no word of its own (a button's
+    words are its name: Toy Story's "Professor Rex", not their "Toy Story Treats: Professor Rex"), and TheDiscDB's
+    with fewer marks of a misreading (name_quality.cleaner). A real conflict or a tie: the menus' as they are; your
+    own labels never touched. A saved
+    label put right in the library too (con). What was read kept ("read"). The ids changed."""
+    from . import name_quality
+    items = discdb_items((rep.get("discdb") or {}).get("hit"))
+    if not items:
+        return []
+    film, changed = naming_film(rep), []
+    for t in rep.get("titles") or []:
+        theirs = discdb_item(items, dict(t, clips=re.findall(r"\d{5}", str(t.get("clip_list") or ""))))
+        name = (theirs.get("title") or "").strip()
+        for where in ("detected", "labels"):
+            lab = (rep.get(where) or {}).get(t["id"])
+            if not lab or (where == "labels" and lab.get("source") != di.LABEL_MENUS):
+                continue
+            ours = (lab.get("title") or "").strip()
+            if not (ours and name) or lab.get("type") != theirs.get("type") or \
+                    not _names_agree(ours, name, film) or _fits_another(rep, items, t, ours, name, film) or \
+                    not set(_plain_words(name, film)) <= set(_plain_words(ours, film)) or \
+                    not name_quality.cleaner(name, ours):
+                continue
+            new = dict(lab, title=name, read=lab.get("read") or ours)
+            if lab.get("description"):
+                new["text"] = join_title(name, lab["description"])
+            rep[where] = dict(rep[where], **{t["id"]: new})
+            if where == "labels" and con is not None and rep.get("content_hash"):
+                di.set_label(con, rep["content_hash"], t["id"], lab["type"], join_title(name, lab.get("description")),
+                             lab.get("season"), lab.get("episode"), source=di.LABEL_MENUS)
+            changed.append(t["id"])
+    if changed:
+        di.logger.info(i18n.log("TheDiscDB's names kept for {titles}: the same as the menus read, more cleanly",
+                                titles=", ".join(sorted(set(changed)))))
+    return sorted(set(changed))
 
 
 # the scan's reading in TheDiscDB's terms (a copy, a play-all or a piece of the film has none)
@@ -1514,7 +1561,9 @@ class Scan:
         """A title counted as maybe one of the disc's films, named now as something else (by the menus, saved or
         waiting for you): the disc identified again, its films counted without it -- Spider-Man's E! special
         "Spider-Mania", its menu button an extra's, no second film. rep brought up to date in place. (And, the
-        menus read, where TheDiscDB names titles otherwise: discdb_check.)"""
+        menus read, TheDiscDB's cleaner names kept where the two agree -- keep_cleaner_names -- and where TheDiscDB
+        names titles otherwise: discdb_check.)"""
+        keep_cleaner_names(rep, getattr(args, "library", None))
         self.discdb_check(rep)
         apart = set(rep.get("apart_ids") or [])
         others = di.not_films(dict(menu_named(rep), **(rep.get("labels") or {}))) if rep.get("films_apart", 0) >= 2 else set()
@@ -1547,6 +1596,7 @@ class Scan:
         if rep.get("menu_raw"):           # (the menus' titles named for the film as it is now)
             rep["menu_found"] = self.name_titles(rep["menu_raw"], rep)
             rep["detected"] = detected_for(rep, rep["menu_found"]) or rep.get("detected")
+            keep_cleaner_names(rep)           # (named again: TheDiscDB's cleaner names kept again)
         self.events("found", what="match", status=rep.get("status"), best_guess=rep.get("best_guess"),
                     content_hash=rep.get("content_hash"), format=rep.get("format"), kind=rep.get("kind"))
 
@@ -1682,7 +1732,8 @@ class Scan:
         """What a disc's menu files say for certain, saved as Sony's menu project's is, with nothing to
         confirm: each title the files number and the show's list names, and those they tie to it, if
         the words on the menu agreed with that list or the show's already settled. Not a title only
-        left out of them: that's for you to look at, Other for now."""
+        left out of them: that's for you to look at, Other for now. TheDiscDB's names kept where they say the same,
+        more cleanly (keep_cleaner_names)."""
         tv = (rep.get("menu_raw") or {}).get("tv") or {}
         found = rep.get("menu_found") or {}
         con, h = getattr(args, "library", None), rep.get("content_hash")
@@ -1701,6 +1752,7 @@ class Scan:
         if saved or mine != (rep.get("labels") or {}):
             rep["labels"] = mine
             di.logger.info(i18n.log("the disc's menu files settle {saved} of its titles: saved", saved=saved))
+            keep_cleaner_names(rep, con)      # (saved after the menus' read: TheDiscDB's cleaner names kept here too)
 
     def stakeout_in_scan(self, rep, vlc):
         """Whether the scan goes on stakeout ahead of being asked: VLC to do it with (or a Blu-ray's menus

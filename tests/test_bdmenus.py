@@ -806,7 +806,7 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     assert bdmenus.project_labels(titles, entries)["00100.mpls"]["type"] == "MainMovie"    # (no time: none doubted)
     assert texts == {} and not any("under" in e for e in entries)     # (nothing to read the art with)
     said = {"sf_focus_sel_png": "FOCUS POINTS", "sf_focus_lastdays_sel_png": "THE LAST DAYS OF PRIVET DRIVE"}
-    monkeypatch.setattr(bdmenus, "_sheet_reader", lambda folder, read: (lambda name: said.get(name, ""), lambda name: None))
+    monkeypatch.setattr(bdmenus, "_sheet_reader", lambda folder, read, groups=None: (lambda name: said.get(name, ""), lambda name: None))
     entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
     assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
     assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
