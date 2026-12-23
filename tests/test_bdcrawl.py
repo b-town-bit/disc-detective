@@ -7,7 +7,7 @@ import types
 import fixtures
 import pytest
 
-from disc_detective import bdcrawl, bdmenus, core, menus
+from disc_detective import bdcrawl, bdmenus, core, menus, naming
 
 W = [(72, 282), (376, 282), (72, 305), (376, 305), (72, 328), (376, 328)]
 NAMES = ["Chuck Versus the Fat Lady", "Chuck Versus the Gravitron", "Chuck Versus the Sensei", "Chuck Versus the DeLorean",
@@ -557,14 +557,13 @@ def test_a_scene_tied_to_no_episode_stays_in_the_shared_folder():
 
 
 def test_any_extra_tied_to_an_episode_takes_its_types_ending_beside_it():
-    from disc_detective import app
     file = "Psych (2006)/Season 08/Psych (2006) - s08e05 - A Nightmare on State Street.mkv"
     stem = file[:-4]
-    assert app.linked_dest(file, "Inside the Episode", "Featurette") == stem + " - Inside the Episode-featurette.mkv"
-    assert app.linked_dest(file, "Audio Commentary", "Extra") == stem + " - Audio Commentary-other.mkv"
-    assert app.linked_dest(file, "A Nightmare on State Street - Director's Cut", None) == stem + " - Director's Cut-other.mkv"
-    assert app.linked_dest(file, "A Nightmare on State Street Deleted Scene", "DeletedScene") == stem + " - Deleted Scene-deleted.mkv"
-    assert app.linked_dest(file, "A Nightmare on State Street", "DeletedScene") == stem + " - A Nightmare on State Street-deleted.mkv"
+    assert naming.linked_dest(file, "Inside the Episode", "Featurette") == stem + " - Inside the Episode-featurette.mkv"
+    assert naming.linked_dest(file, "Audio Commentary", "Extra") == stem + " - Audio Commentary-other.mkv"
+    assert naming.linked_dest(file, "A Nightmare on State Street - Director's Cut", None) == stem + " - Director's Cut-other.mkv"
+    assert naming.linked_dest(file, "A Nightmare on State Street Deleted Scene", "DeletedScene") == stem + " - Deleted Scene-deleted.mkv"
+    assert naming.linked_dest(file, "A Nightmare on State Street", "DeletedScene") == stem + " - A Nightmare on State Street-deleted.mkv"
 
 
 def level(season=None, note=None, label=None):
@@ -1084,15 +1083,14 @@ def test_an_extras_description_is_in_its_file_name_in_brackets():
     """A deleted scene with the words its menu prints under it (Chuck S2 D3's "Sc. 22" / "Big Mike talks to Herd."):
     its file is named with them in brackets, no full stop, as Plex shows it -- beside its episode, its file name
     first, or in its season's Deleted Scenes folder by its own name alone. None, the name alone."""
-    from disc_detective import app
-    name = app.described("Sc. 22", "Big Mike talks to Herd.")
+    name = naming.described("Sc. 22", "Big Mike talks to Herd.")
     assert name == "Sc. 22 (Big Mike talks to Herd)"
     episode = "Chuck {imdb-tt0934814}/Season 02/Chuck - s02e14 - Chuck Versus the Best Friend.mkv"
-    assert app.linked_dest(episode, name, "DeletedScene") == \
+    assert naming.linked_dest(episode, name, "DeletedScene") == \
         "Chuck {imdb-tt0934814}/Season 02/Chuck - s02e14 - Chuck Versus the Best Friend - Sc. 22 (Big Mike talks to Herd)-deleted.mkv"
-    assert app.extra_dest({"type": "DeletedScene"}, name, {}, "Chuck {imdb-tt0934814}", 2) == \
+    assert naming.extra_dest({"type": "DeletedScene"}, name, None, {}, "Chuck {imdb-tt0934814}", 2) == \
         "Chuck {imdb-tt0934814}/Season 02/Deleted Scenes/Sc. 22 (Big Mike talks to Herd).mkv"
-    assert app.described("Making Of", "") == "Making Of" and app.described("Morgan", "Date-crashes: again.") == "Morgan (Date-crashes - again)"
+    assert naming.described("Making Of", "") == "Making Of" and naming.described("Morgan", "Date-crashes: again.") == "Morgan (Date-crashes - again)"
 
 
 def test_a_known_films_stakeout_reads_with_its_peoples_names(monkeypatch):

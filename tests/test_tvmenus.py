@@ -1,6 +1,6 @@
 """TV discs' menus: which titles their buttons name, read against the show's episode list. The
 show here is made up; the shapes are those of real discs' crawls."""
-from disc_detective import core, menus
+from disc_detective import core, menus, naming
 
 
 def eps(names, season=1, first=1, runtime=45):
@@ -367,7 +367,7 @@ def test_episode_numbers_in_their_many_writings():
     for value in (None, "", "x", 0, "0", "2-1", "1-2 + 3 OVA's", "1-1"):
         assert core.episode_numbers(value) == [], value
         assert core.episode_value(value) is None, value
-    assert core._ep_code(1, core.episode_numbers("1-2")) == "S01E01-E02"
+    assert naming.episode_code(1, core.episode_numbers("1-2")) == "S01E01-E02"
 
 
 LAST_MAN = ["Pilot", "Last Baby Proofing Standing", "Grandparents Day", "Last Halloween Standing", "Co-Ed Softball"]

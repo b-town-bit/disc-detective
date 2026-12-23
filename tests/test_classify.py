@@ -1,6 +1,6 @@
 """Disc structure: which titles are episodes, play-alls, duplicates, versions, extras."""
 from disc_detective.core import classify
-from disc_detective import core
+from disc_detective import core, naming
 
 
 def T(i, vts, dur, ch, segs, audio=1):
@@ -187,13 +187,13 @@ def test_one_part_of_a_film_is_named_as_its_part():
     "- pt1" / "- pt2", Plex's way, so the two rips stack as one film. Which part: the dialogue's (where its words
     fall), never the disc's name ("Part 1" can be a film's own); no dialogue, none."""
     lotr = {"kind": "movie", "name": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001, "imdb_id": "tt0120737"}
-    names = core.plex_names(lotr, part=1)
+    names = naming.plex_names(lotr, part=1)
     assert names[0].endswith("(2001) {imdb-tt0120737}/The Lord of the Rings - The Fellowship of the Ring (2001) - pt1.mkv")
     args = core.cli_args([])
     assert core.film_part(args) is None
     args.credits_answer = {"winner": lotr, "part": 2}
     assert core.film_part(args) == 2
-    assert core.plex_names(lotr)[0].endswith("Fellowship of the Ring (2001).mkv")
+    assert naming.plex_names(lotr)[0].endswith("Fellowship of the Ring (2001).mkv")
 
 
 def test_a_lone_films_cut_and_part_name_it_together():
@@ -206,21 +206,21 @@ def test_a_lone_films_cut_and_part_name_it_together():
     assert core.cut_in("Bambi Diamond Edition") is None and core.cut_in("SPECIAL_EDITION") is None
     assert core.lone_cut([None, "Fellowship", "FOTR_EXTENDED_EDITION"], "The Fellowship of the Ring") == "Extended Edition"
     assert core.lone_cut(["Film: The Final Cut"], "Film: The Final Cut") is None
-    assert core.part_tail("Extended Edition - pt1") == ("Extended Edition", 1)
-    assert core.part_tail("pt2") == ("", 2)
+    assert naming.part_tail("Extended Edition - pt1") == ("Extended Edition", 1)
+    assert naming.part_tail("pt2") == ("", 2)
     # however a label writes it (the user's "Extended Edition - part 1", 2026-12-23): one part, written back as "pt1"
     for said, part in (("Extended Edition - part 1", 1), ("Extended Edition, Part Two", 2), ("Extended: part II", 2),
                        ("Extended Edition pt. 3", 3), ("Part One", 1)):
-        assert core.part_tail(said)[1] == part, said
-    assert core.part_tail("Departure 2") == ("Departure 2", None)
+        assert naming.part_tail(said)[1] == part, said
+    assert naming.part_tail("Departure 2") == ("Departure 2", None)
     # but never the film's own: Deathly Hallows' "Part 1" is its name (its own disc split again would be "pt2")
     hp = "Harry Potter and the Deathly Hallows: Part 1"
-    assert core.part_tail("Harry Potter and the Deathly Hallows - Part 1", hp) == ("Harry Potter and the Deathly Hallows - Part 1", None)
-    assert core.part_tail("Harry Potter and the Deathly Hallows - Part 1 - pt2", hp)[1] == 2
+    assert naming.part_tail("Harry Potter and the Deathly Hallows - Part 1", hp) == ("Harry Potter and the Deathly Hallows - Part 1", None)
+    assert naming.part_tail("Harry Potter and the Deathly Hallows - Part 1 - pt2", hp)[1] == 2
     lotr = {"kind": "movie", "name": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001, "imdb_id": "tt0120737"}
-    names = core.plex_names(lotr, sources=["00100.mpls"], editions={"00100.mpls": "Extended Edition"}, part=1)
+    names = naming.plex_names(lotr, sources=["00100.mpls"], editions={"00100.mpls": "Extended Edition"}, part=1)
     assert names[0].endswith("/The Lord of the Rings - The Fellowship of the Ring (2001) {edition-Extended Edition} - pt1.mkv")
-    two = core.plex_names(lotr, sources=["a", "b"], editions={"a": "Extended Edition", "b": "Theatrical Edition"}, part=1)
+    two = naming.plex_names(lotr, sources=["a", "b"], editions={"a": "Extended Edition", "b": "Theatrical Edition"}, part=1)
     assert not [n for n in two if " - pt" in n]
 
 
@@ -234,7 +234,7 @@ def test_two_main_movies_become_plex_editions():
     core.discdb_roles(titles, hit)
     eds = core.editions(titles, "The Iron Giant")
     assert eds == {"00099.mpls": "Signature Edition", "00100.mpls": "Theatrical Edition"}
-    names = core.plex_names({"kind": "movie", "name": "The Iron Giant", "year": 1999, "imdb_id": "tt0129167"},
+    names = naming.plex_names({"kind": "movie", "name": "The Iron Giant", "year": 1999, "imdb_id": "tt0129167"},
                             sources=list(eds), editions=eds)
     assert len({n.split(" -> ")[1] for n in names}) == 2
     assert names[0].endswith("The Iron Giant (1999) {imdb-tt0129167}/The Iron Giant (1999) {edition-Theatrical Edition}.mkv")

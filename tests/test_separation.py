@@ -15,6 +15,7 @@ MODULES = {
     "client": None,                     # (serve's client: how it asks)
     "core": None,                       # (checked below: helpers only)
     "i18n": None, "kinds": None, "plan": None, "theme": None,
+    "naming": None,                     # (file names from plain values: no disc, data or network)
     "scan": {"detected_for", "discdb_item", "discdb_items", "found_by_menus", "menu_title_id", "short_films",
              "title_word", "NOT_IN_MENUS", "ROLE_TYPES"},             # (a report's words, not the Scan)
     "makemkv": {"MAKEMKV_SWITCHES", "makemkv_source"},                # (MakeMKV's own window's settings)
