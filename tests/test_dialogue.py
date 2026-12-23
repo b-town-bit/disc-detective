@@ -375,3 +375,78 @@ def test_a_title_not_told_goes_by_its_place_among_those_told():
     assert dialogue.episode_guess(order, {}, 6, name) is None
     double = dialogue.episode_guess(["Title 1"], {"Title 1": (15, 16)}, 6, name)
     assert double["guess"] == ["S06E15-E16 Name 15"]
+
+
+# ---- a part of a film or episode, by where its words fall --------------------------------------------------------
+
+WHOLE = ["w%d" % k for k in range(2600)]       # (an 86-minute episode's words, none twice: five a cue, every 10 s)
+WHOLE_END = 10.0 * (len(WHOLE) // 5 - 1)
+
+
+def read_at(start, shift, n=100):
+    """n of WHOLE's words from its start'th, read as a title would: each at its cue's time in the file less shift."""
+    said = dialogue.Said()
+    for k in range(start, start + n):
+        said.add([WHOLE[k]], 10.0 * (k // 5) - shift)
+    return said
+
+
+def test_a_title_is_placed_as_a_part_by_where_its_words_fall():
+    """Psych's musical: one episode, 86 min in its subtitle files, two 44-minute titles on the disc; the second's words
+    all 42:05 later in the file than in the title. A part starts or ends where its file does, whatever stretch was
+    read, on a PAL disc too; a title most of the file long is the whole (another cut), and one whose words land in
+    neither place is another cut (Fellowship theatrical in the extended file: 15 min in at its middle) -- never parts."""
+    timed = dialogue.timed_words(srt(WHOLE, start=0, step=10.0))
+    half = WHOLE_END / 2
+    assert dialogue.part_of(dialogue.placed(read_at(300, 0.0), timed), half, WHOLE_END) == 1
+    assert dialogue.part_of(dialogue.placed(read_at(1500, half), timed), half, WHOLE_END) == 2
+    assert dialogue.part_of(dialogue.placed(read_at(2400, half), timed), half, WHOLE_END) == 2
+    pal = dialogue.Said()
+    for k in range(1500, 1600):              # (a PAL disc: the title's clock 4% fast against the file's)
+        pal.add([WHOLE[k]], (10.0 * (k // 5) - half) / (1 + dialogue.PAL_FAST))
+    assert dialogue.part_of(dialogue.placed(pal, timed), half / (1 + dialogue.PAL_FAST), WHOLE_END) == 2
+    assert dialogue.part_of(dialogue.placed(read_at(1300, 900.0), timed), 0.85 * WHOLE_END, WHOLE_END) is None
+    assert dialogue.part_of(dialogue.placed(read_at(1300, 900.0), timed), 0.6 * WHOLE_END, WHOLE_END) is None
+    assert dialogue.placed(list(read_at(300, 0.0)), timed) is None        # (words with no times: never placed)
+
+
+def test_an_episode_in_two_titles_is_both_its_parts():
+    """Psych season 7: the musical (episode 15 in every database, its subtitles one 86-minute file) ripped as two titles.
+    Both matched episode 15 and the "no episode twice" rule named neither; told apart by where their words fall, they're
+    its parts 1 and 2, and named so ("- pt1", "- pt2", Plex's way), the next title the next episode."""
+    half = WHOLE_END / 2
+    t1, t2 = dict(title(1), duration=half), dict(title(2), duration=half)
+    c = check_of({"Title 1": read_at(300, 0.0), "Title 2": read_at(1500, half)}, packs=[{(15,): srt(WHOLE, start=0, step=10.0)}])
+    got = c.episodes(FRIENDS, 7, [t1, t2])
+    assert {tid: numbers for tid, (numbers, _share) in got.items()} == {"Title 1": (15,), "Title 2": (15,)}
+    assert c.parts == {"Title 1": 1, "Title 2": 2}
+    order = ["Title 1", "Title 2", "Title 3", "Title 4"]
+    picks = {"Title 1": (14,), "Title 2": (15,), "Title 3": (15,)}
+    guess = dialogue.episode_guess(order, picks, 7, lambda numbers: "Name %d" % numbers[0], {"Title 2": 1, "Title 3": 2})
+    assert guess["guess"] == ["S07E14 Name 14", "S07E15 Name 15 - pt1", "S07E15 Name 15 - pt2", "S07E16 Name 16"]
+
+
+def test_two_titles_one_part_of_an_episode_are_still_neither():
+    """Two titles whose words both fall at the episode's start are copies, not its parts: neither named."""
+    half = WHOLE_END / 2
+    t1, t2 = dict(title(1), duration=half), dict(title(2), duration=half)
+    c = check_of({"Title 1": read_at(300, 0.0), "Title 2": read_at(400, 0.0)}, packs=[{(15,): srt(WHOLE, start=0, step=10.0)}])
+    assert c.episodes(FRIENDS, 7, [t1, t2]) == {}
+
+
+def test_the_words_read_carry_the_title_time_they_were_read_at(monkeypatch):
+    """A Blu-ray's words carry the time of the stretch they were read in, a DVD's the player's when the subtitle was
+    drawn: what places a title in its file (placed)."""
+    clips = Clips()
+    monkeypatch.setattr(dialogue, "stream_packets", lambda data, pid: b"p")
+    monkeypatch.setattr(dialogue, "stream_pictures", lambda kept: list(kept))
+    monkeypatch.setattr(dialogue, "read_picture", lambda p: ["word"] * 40)
+    got = dialogue.BlurayReader(lambda t: clips).read({"id": "x"}, [{"pid": 1}])
+    assert got.times == [300.0] * 40 + [315.0] * 40 + [330.0] * 40
+    monkeypatch.setattr(menus, "Vlc", Player)
+    monkeypatch.setattr(dialogue, "DVD_SETTLE", 0)
+    monkeypatch.setattr(dialogue, "read_picture", lambda p: ["word"] * 6)
+    reader = dialogue.DvdReader("E:\\", "vlc")
+    got = reader.read({"id": "Title 5", "duration": 1282.6}, [{"lang": "en"}])
+    assert len(got.times) == len(got) and got.times == sorted(got.times) and 2.0 < got.times[0] < got.times[-1] < 60.0
+    reader.close()

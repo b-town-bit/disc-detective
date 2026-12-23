@@ -198,13 +198,16 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
             dest = extra_dest(item, label, episodes, base, season_level)
         elif role == Role.EPISODE:
             dest = "%s/Episode %02d.mkv" % (base, (t or {}).get("episode_index") or m["index"])
-        elif role in (Role.FEATURE, Role.VERSION, Role.LONGEST) and my and edition_label(my, base, show) and \
+        elif role in (Role.FEATURE, Role.VERSION, Role.LONGEST) and my and \
+                (edition_label(my, base, show) or label_part(my, show)) and \
                 not (cand and cand.get("kind") == "collection"):    # (a collection's: its films' names)
             # your label's name for a cut of the film: its Plex edition (The Iron Giant's
-            # "Signature Edition" and "Original Edition", one folder, a version picker in Plex)
-            dest = "%s/%s {edition-%s}.mkv" % (base, show, edition_label(my, base, show))
-        elif role in (Role.FEATURE, Role.LONGEST):
-            dest = "%s/%s.mkv" % (base, show)
+            # "Signature Edition" and "Original Edition", one folder, a version picker in Plex); its part
+            # yours ("Extended Edition - pt1"), else the scan's (the dialogue's)
+            dest = di.film_file(base, show, edition_label(my, base, show),
+                                label_part(my, show) or scan_part(rep, t["title_id"]))
+        elif role in (Role.FEATURE, Role.LONGEST):     # (a label naming the film itself keeps the scan's part)
+            dest = di.film_file(base, show, part=scan_part(rep, t["title_id"]) if t else None)
         elif role == Role.VERSION and pip_of(t):
             # a picture-in-picture mode ticked by hand: an extra, never a Plex edition of the film
             dest = "%s/Other/%s - Picture-in-Picture.mkv" % (base, show)
@@ -261,12 +264,35 @@ def in_language(t, role):
 
 def edition_label(my, base, show):
     """The edition your label names a film's title with ("Signature Edition"), or "": none for a
-    label naming the film itself ("The Iron Giant"), or a film with no IMDb folder to put it in."""
-    name = clean(my.get("title"))
+    label naming the film itself ("The Iron Giant"), or a film with no IMDb folder to put it in. Its
+    part ending (label_part: "Extended Edition - pt1") isn't the edition's, and braces typed in it
+    ("{edition-Extended}") aren't kept: the plan writes Plex's tag itself."""
+    name = re.sub(r"\{\s*edition-|[{}]", "", di.part_tail(clean(my.get("title")), film_of(show))[0], flags=re.I).strip()
     if my.get("type") != Type.MAIN_MOVIE or not name or "{imdb-" not in base:
         return ""
     plain = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(\d{4}\)", "", s.lower()))
     return "" if plain(name) == plain(show) else name
+
+
+def film_of(show):
+    """A film's name from its Plex name ("Film (2001)" -> "Film")."""
+    return re.sub(r"\s*\(\d{4}\)\s*$", "", show or "")
+
+
+def label_part(my, show):
+    """The part of its film your label gives a film's title, by its ending ("Extended Edition - part 1",
+    "pt2": core.part_tail), never one the film's own name ends in (show: Deathly Hallows' "Part 1"), or None."""
+    return di.part_tail(clean(my.get("title")), film_of(show))[1] if my.get("type") == Type.MAIN_MOVIE else None
+
+
+def scan_part(rep, tid):
+    """The part of its film the scan named a title (its guessed name's "- pt1": the dialogue's, core.plex_names),
+    kept when your label names the title instead (core.labels_over_guess drops the guess), or None."""
+    for n in rep.get("scan_plex_names") or rep.get("plex_names") or []:
+        src, _x, dest = n.partition(" -> ")
+        if src.strip() == tid:
+            return di.part_tail(dest[:-len(".mkv")])[1]
+    return None
 
 
 FULLSCREEN_RE = re.compile(r"\bfull[\s-]*screen\b|\bpan[\s&-]*(?:and[\s-]*)?scan\b", re.I)
@@ -331,9 +357,10 @@ def rip_path(path, item, rep):
     if os.path.exists(path) and item.get("role") in (Role.FEATURE, Role.VERSION, Role.LONGEST) and "{edition-" not in path:
         t = next((x for x in rep.get("titles") or [] if x["id"] == item.get("title_id")), None)
         ed = own_edition(t, rep.get("format"))
-        if ed:
+        if ed:      # (before its part ending: Plex's order, core.film_file)
             stem, ext = os.path.splitext(path)
-            path = "%s {edition-%s}%s" % (stem, ed, ext)
+            name, part = di.part_tail(stem)
+            path = "%s {edition-%s}%s%s" % (name, ed, " - pt%d" % part if part else "", ext)
     return unique_path(path)
 
 

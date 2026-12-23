@@ -763,6 +763,16 @@ def test_each_title_gets_its_own_buttons_picture_from_the_menus_sheets(tmp_path)
     assert tv["readings"][0]["text"] == "1) Pilot Light"         # (its number on the button once, not twice)
 
 
+def test_a_shows_menu_files_read_without_their_pictures(tmp_path):
+    """2026-12-22: a scan with Detect titles off reads a show's Warner menu files' plain words, its episodes by
+    their numbers, no picture opened, read or saved (pictures=False), whatever read and out_dir say."""
+    out = tmp_path / "pictures"
+    raw = bdcrawl.from_files(wb_disc(tmp_path), "SHOW_S3_D1", FILE_TITLES, out_dir=str(out), pictures=False,
+                             read=lambda image: pytest.fail("a picture read with pictures off"))
+    assert [r["number"] for r in raw["tv"]["readings"] if r.get("number")] and not out.exists()
+
+
+
 def test_an_episodes_number_comes_off_its_words_with_its_icons_edge(tmp_path):
     """Arrow S1 D3's episode buttons show their number inside a TV icon, its edge read on as "13]" or "170"
     (before 2026-12-15 "] Betrayal" was left); a number that's a word anywhere comes off as before."""
@@ -845,7 +855,7 @@ def test_a_blu_rays_crawl_in_a_scan_feeds_the_search(monkeypatch):
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd.so")  # the library, MakeMKV's to open it)
     a = fixtures.settings_scan({"bluray_menus": True, "detect_in_scan": "unknown"})
     raw = {"tv": {"readings": []}, "pages": [], "found": {}}
-    a.menu_files = lambda rep: None
+    a.menu_files = lambda rep, pictures=True: None
     a.stakeout = lambda rep, vlc: raw
     a.menus_witness = lambda drive, args, rep, staked=False: rep
     a.name_titles = lambda got, rep: {"episodes": [], "settles": {"answer": "Show"}}
@@ -871,7 +881,7 @@ def test_a_blu_rays_menu_files_are_part_of_any_scan_whatever_the_settings(monkey
     from disc_detective import scan
     a = scan.Scan()
     asked = []
-    a.menu_files = lambda rep: asked.append(rep) or {"tv": {"readings": []}}
+    a.menu_files = lambda rep, pictures=True: asked.append(rep) or {"tv": {"readings": []}}
     a.menus_witness = lambda drive, args, rep, staked=False: rep
     a.name_titles = lambda raw, rep: {"episodes": []}
     a.settle_by_menus = lambda drive, args, rep, raw: rep
@@ -910,7 +920,7 @@ def test_the_disc_number_from_the_files_corrects_the_answer_but_not_yours():
 def test_a_blu_ray_stakeout_says_so_when_rapidocr_cant_run(monkeypatch):
     from disc_detective.scan import Scan
     a = Scan()
-    a.menu_files = lambda rep: None
+    a.menu_files = lambda rep, pictures=True: None
     monkeypatch.setattr(menus, "rapid_missing", lambda: True)
     monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "HDMV", "framework": None})
     with pytest.raises(menus.NoReader):
@@ -921,7 +931,7 @@ def test_a_blu_ray_stakeout_says_so_when_rapidocr_cant_run(monkeypatch):
 def test_an_unsupported_menu_style_is_logged_and_not_crawled(monkeypatch, caplog):
     from disc_detective.scan import Scan
     a = Scan(events=lambda event, **d: event != "notice" or pytest.fail("nothing to tell: no stakeout"))
-    a.menu_files = lambda rep: None
+    a.menu_files = lambda rep, pictures=True: None
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "titles": []}
     for style in ({"menu": "BD-J", "framework": "onQ"}, {"menu": "BD-J", "framework": None}, {"menu": None, "framework": None}):
         monkeypatch.setattr(bdmenus, "menu_style", lambda root: style)
@@ -938,7 +948,7 @@ def test_a_scan_goes_on_after_an_unsupported_menu_style(monkeypatch, caplog):
     monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd.so")  # the library, MakeMKV's to open it)
     told = []
     a = fixtures.settings_scan({"bluray_menus": True, "detect_in_scan": "unknown"}, notice=told.append)
-    a.menu_files = lambda rep: None
+    a.menu_files = lambda rep, pictures=True: None
 
     def unsupported(rep, vlc):
         raise menus.Unsupported("BD-J, onQ")
@@ -1051,7 +1061,7 @@ def test_a_reading_called_off_stops_at_its_next_step_and_doesnt_fall_back(monkey
     from disc_detective.scan import Scan
     stop = threading.Event()
     a = Scan(stop=stop)
-    a.menu_files = lambda rep: None
+    a.menu_files = lambda rep, pictures=True: None
     a.args = lambda: type("A", (), {"imdb_dir": None})()
     monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "HDMV"})
     monkeypatch.setattr(bdmenus, "crawlable", lambda style: True)

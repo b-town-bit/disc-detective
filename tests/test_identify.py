@@ -235,6 +235,49 @@ def test_exact_series_name_beats_a_partial_film_match(tmp_path, imdb_dir):
     assert rep["kind"] == "movie"
 
 
+def test_a_name_is_searched_shorter_only_when_it_finds_nothing(tmp_path, imdb_dir):
+    """FELLOWSHIP_OF_THE_RING_EXT_PT1 (2026-12-22): the whole label names no title, so it's searched with words off
+    its end too (core.shorter_queries) and finds the film. A name that finds its title whole isn't cut: Last Man
+    Standing searched as "Last Man" too found Lastman, and the show was no longer probable."""
+    disc = fixtures.make_movie_bluray(str(tmp_path / "FOTR"), minutes=106)
+    rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True, label="FELLOWSHIP_OF_THE_RING_EXT_PT1")
+    assert "Fellowship Of The Ring" in rep["search_queries"]
+    assert rep["candidates"][0]["name"] == "The Lord of the Rings: The Fellowship of the Ring"
+    film = fixtures.make_movie_bluray(str(tmp_path / "GONE_IN_60_SECONDS"), minutes=118, seed=3)
+    rep, _ = run(film, tmp_path, imdb_dir=imdb_dir, offline=True, label="GONE_IN_60_SECONDS")
+    assert rep["search_queries"] == ["Gone In 60 Seconds"]
+
+
+def test_warners_menu_header_is_searched_as_the_discs_own_name(tmp_path, imdb_dir):
+    """LotR UK extended part 1 (2026-12-22): its Warner menu_base.prop's header names the film ("Lord of the Rings,
+    The Fellowship of the Ring DIM1 - BD01 Menu Config"), read in every scan as Sony's project name is: searched as
+    the disc's own name, it finds the film where the label says nothing."""
+    disc = fixtures.make_movie_bluray(str(tmp_path / "BD01"), minutes=178)
+    jar = os.path.join(disc, "BDMV", "JAR", "04518")
+    os.makedirs(jar)
+    with open(os.path.join(jar, "menu_base.prop"), "w") as fh:
+        fh.write("#####\n##### Lord of the Rings, The Fellowship of the Ring DIM1 - BD01 Menu Config ######\n")
+    rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True, label="BD01")
+    assert "Lord of the Rings, The Fellowship of the Ring" in rep["bd_meta"]["names"]
+    assert rep["candidates"][0]["name"] == "The Lord of the Rings: The Fellowship of the Ring"
+
+
+def test_a_lone_films_cut_named_by_the_disc_is_its_plex_edition(tmp_path, imdb_dir):
+    """LotR UK extended part 1 (2026-12-23): one film on the disc, its own name saying which cut ("... Extended
+    Edition"): named as that Plex edition, not only when a disc holds two cuts. A release's packaging ("Special
+    Edition") changes nothing in the film: no edition."""
+    for header, ending in (("Lord of the Rings, The Fellowship of the Ring Extended Edition",
+                            "(2001) {edition-Extended Edition}.mkv"),
+                           ("Lord of the Rings, The Fellowship of the Ring Special Edition", "(2001).mkv")):
+        disc = fixtures.make_movie_bluray(str(tmp_path / header[-16:].replace(" ", "_")), minutes=178)
+        jar = os.path.join(disc, "BDMV", "JAR", "04518")
+        os.makedirs(jar)
+        with open(os.path.join(jar, "menu_base.prop"), "w") as fh:
+            fh.write("##### %s - BD01 Menu Config ######\n" % header)
+        rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, offline=True, label="BD01")
+        assert rep["plex_names"][0].endswith("The Fellowship of the Ring " + ending), rep["plex_names"]
+
+
 def test_a_bonus_disc_is_extras_named_after_its_film_disc(tmp_path, imdb_dir):
     """SWISS_FAMILY_ROBINSON_BONUS: shaped like a TV disc (a documentary, some 20-minute pieces),
     but the label says it's the set's bonus disc: all extras, under the film disc's answer."""

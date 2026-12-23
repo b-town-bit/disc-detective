@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-21 13:34-0600\n"
+"POT-Creation-Date: 2026-12-22 17:26-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -739,6 +739,13 @@ msgstr ""
 
 #: disc_detective/dialogue.py
 #, python-brace-format
+msgid ""
+"{title} is part {part} of {whole}: its words from {minutes:.0f} min into "
+"the subtitles"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
 msgid "{title} has no English subtitles to read"
 msgstr ""
 
@@ -772,6 +779,11 @@ msgstr ""
 #: disc_detective/dialogue.py
 #, python-brace-format
 msgid "{title} is episode {episode} ({share:.0f}% the same)"
+msgstr ""
+
+#: disc_detective/dialogue.py
+#, python-brace-format
+msgid "episode {episode}"
 msgstr ""
 
 #: disc_detective/dialogue.py

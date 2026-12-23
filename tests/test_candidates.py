@@ -265,6 +265,29 @@ def test_the_far_better_known_namesake_wins(imdb):
     assert (c[0]["name"], c[0]["year"]) == ("Robin Hood: Prince of Thieves", 1991) and core.is_probable(c)
 
 
+def test_a_split_discs_label_finds_its_film_by_the_shorter_search(imdb):
+    """FELLOWSHIP_OF_THE_RING_EXT_PT1 (2026-12-22): the whole label finds nothing; the shorter searches beside it
+    (core.shorter_queries) find the film."""
+    whole = "Fellowship Of The Ring Ext Pt1"
+    facts = {"mastered": "2011-04", "feature_minutes": 106}
+    assert core.imdb_candidates(imdb, [(whole, False)], "movie", facts) == []
+    q = [(whole, False)] + [(s, False) for s in core.shorter_queries(whole)]
+    assert core.imdb_candidates(imdb, q, "movie", facts)[0]["name"] == "The Lord of the Rings: The Fellowship of the Ring"
+
+
+def test_one_word_read_off_a_picture_is_only_a_guess(imdb):
+    """Fellowship's opening read "Middle" (of "Middle-earth"), and Middle Men (105 min, the disc 106, well known)
+    came out probable. One word read off a picture, only part of a title's name, is a guess to confirm; a word
+    that is a title's whole name still counts in full."""
+    facts = {"mastered": "2011-04", "feature_minutes": 106, "cover_phrases": ["Middle"]}
+    c = core.imdb_candidates(imdb, [("Middle", False)], "movie", facts)
+    men = next(x for x in c if x["name"] == "Middle Men")
+    assert men["score"] <= core.PICTURE_WORD_MOST and "one word read off a picture" in men["why"]
+    assert not core.is_probable(c) or c[0]["name"] != "Middle Men"
+    whole = next(x for x in c if x["name"] == "Middle")
+    assert "one word read off a picture" not in whole["why"]
+
+
 def test_season_from_the_shows_dates():
     """SHERLOCK DISC 1 (mastered 2010-10): only Series 1 had aired, so it's season 1."""
     sherlock = {1: 2010, 2: 2012, 3: 2014, 4: 2017}

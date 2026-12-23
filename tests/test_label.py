@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from disc_detective.core import parse_label
+from disc_detective.core import meta_title, parse_label, shorter_queries
 
 
 @pytest.mark.parametrize("label, query, season, disc", [
@@ -16,6 +16,21 @@ def test_labels(label, query, season, disc):
     p = parse_label(label)
     assert p["query"].lower() == query.lower()
     assert p["season"] == season and p["disc"] == disc
+
+
+def test_the_end_of_a_discs_name_is_searched_without_it_too():
+    """Fellowship of the Ring's extended UK Blu-ray, part 1 of 2 (2026-12-22): its name and label searched with
+    "Ext Pt 1" on found nothing, and a "Ring" namesake won. A split disc may say "PT1", "PT. 1" or "Part One", and
+    "Part 1" can be a film's own name (Deathly Hallows): the whole name is searched, and beside it the name with up to
+    SHORTER_MOST words off its end, never ending on a small word."""
+    assert shorter_queries(parse_label("FELLOWSHIP_OF_THE_RING_EXT_PT1")["query"]) == ["Fellowship Of The Ring"]
+    assert shorter_queries("Fellowship Of The Ring Ext Pt1") == ["Fellowship Of The Ring Ext", "Fellowship Of The Ring"]
+    p = parse_label(meta_title("THE LORD OF THE RINGS: THE FELLOWSHIP OF THE RING (EXT.) PT. 1"))
+    assert p["query"] == "The Lord Of The Rings The Fellowship Of The Ring Ext Pt 1" and "part" not in p
+    assert "The Lord Of The Rings The Fellowship Of The Ring" in shorter_queries(p["query"])
+    assert shorter_queries("The Fellowship Of The Ring Part One")[-1] == "The Fellowship Of The Ring"
+    assert parse_label("HARRY_POTTER_DEATHLY_HALLOWS_PART_1")["query"] == "Harry Potter Deathly Hallows 1"   # (its number kept)
+    assert shorter_queries("Uncut Gems") == [] and shorter_queries("Psych") == []
 
 
 def test_region_code_ends_the_title():
@@ -157,6 +172,9 @@ def test_cover_lines_as_phrases():
     got = ocr_phrases(ninjas)
     assert got[0] == "KICK BACK" and "3 NINJAS KICK BACK" in got and "TumTum Colt and Rocky" in got
     assert ocr_phrases(lines) == ["the wan princess", "bigger kicks"]
+    # small words alone are no title to search (Fellowship's thumbnail, its logo read as "The" and "Ring")
+    logo = [("Ring", (100, 200, 400, 260), 0.9), ("The", (100, 40, 160, 60), 0.9)]
+    assert ocr_phrases(logo) == ["Ring"]
     from disc_detective.core import packaging
     assert packaging("2-DISC COLLECTOR'S EDITION") and packaging("15th Anniversary Special Edition")
     assert not packaging("The Movie") and not packaging("Special Features") and not packaging("SPIDER-MAN")
