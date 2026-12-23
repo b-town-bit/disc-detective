@@ -142,6 +142,12 @@ def build_imdb(d):
     add("movie", "Hercules", 1958, 107, 9000)
     add("tvSeries", "Hercules", 1998, 22, 15000, end=1999)
     add("movie", "Chicken Run: Dawn of the Nugget", 2023, 101, 30000)
+    # IMDb's entries for a film's extras, titled after it (core.bonus_parent); and a direct-to-video film of its own
+    add("video", "The Lord of the Rings: The Fellowship of the Ring - Special Extended Edition Scenes", 2002, 50, 3670)
+    add("video", "The Lord of the Rings: The Fellowship of the Ring - Extended Edition - Audio Commentary by the Cast",
+        2002, None, 29)
+    add("movie", "Barbie", 2023, 114, 600000)
+    add("video", "Barbie - The Princess and the Pauper", 2004, 85, 9000)   # out before "Barbie": its own film
     for name, rows in (("title.basics.tsv.gz", B), ("title.episode.tsv.gz", E), ("title.ratings.tsv.gz", R)):
         # newline="\n": IMDb's files use \n; text mode on Windows would write \r\n
         with gzip.open(os.path.join(d, name), "wt", encoding="utf-8", newline="\n") as fh:
