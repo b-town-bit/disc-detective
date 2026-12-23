@@ -1074,7 +1074,8 @@ def read_picture(img, names=(), is_word=None):
     line of it, the ways read_alone reads (read_ways), while not READ_CONFIDENT; the surest reading put right as a
     crawled button's is (fix_reading) by its other readings, the dictionary (is_word) and names (the film's people,
     and words the disc's own files spell). "" when nothing reads. Never more than the picture's words: a fix only
-    swaps a misread word.
+    swaps a misread word; its words read in two joined and its numbers' slips put right first (tidy_reading), as a
+    crawled button's are.
 
     Example: Enchanted's "5. Nathahiel's Revelatio" -> "5. Nathaniel's Revelation"."""
     # (every line, not read_alone's name_lines: those pick a DVD button's name out of what's around it, and here
@@ -1092,7 +1093,7 @@ def read_picture(img, names=(), is_word=None):
     tried.sort(key=lambda r: -r[1])
     if not tried:
         return ""
-    best, others = tried[0][0], [t for t, _s in tried[1:] if t != tried[0][0]]
+    best, others = tidy_reading(tried[0][0], is_word), [t for t, _s in tried[1:] if t != tried[0][0]]
     return fix_reading(best, list(names), is_word, others) or best
 
 
@@ -1124,6 +1125,17 @@ def level_name(lit, lines, worded=(), reach=None):
 
 # (a word of digits and letters run together, not an ordinal, 3D, 4K, 1080p, the 1990s, a scene's 38A, S1, "Disc2")
 MIXED_RE = re.compile(r"\b(?!\d+(?:st|nd|rd|th|d|k|p|s|[a-z])\b)(?![a-z]{1,4}\d+\b)(?=\w*\d)(?=\w*[a-z])[a-z\d]{2,}\b", re.I)
+
+
+def tidy_reading(text, is_word):
+    """A button's reading with its words read in two joined (join_split_words: "Nathaniel's Revelat ion") and its
+    numbers' slips put right (number_slips: "1O." 10., "3OROCK" 30 ROCK), the dictionary (is_word) and the extras'
+    words what's known: every button reader's step, a crawled page's and a menu file's picture alike. The text as it
+    is without a dictionary."""
+    if not text or is_word is None:
+        return text
+    known = lambda w: w.lower() in EXTRAS_VOCAB or is_word(w)
+    return number_slips(join_split_words(text, known), known)
 
 
 def join_split_words(text, known):
@@ -1720,10 +1732,8 @@ def name_button(image, rect, rects, frame_size=(720, 480), lines=None, lit=None,
         return sure >= READ_CONFIDENT and _worded(text) and not odd(text)
 
     def done(got, sure=None):
-        if got and is_word is not None:         # (a word read in two: "Nathaniel's Revelat ion")
-            joined = join_split_words(str(got), lambda w: w.lower() in EXTRAS_VOCAB or is_word(w))
-            # (and its numbers' slips put right: "1O." for "10.", "7OTH" for "70TH" -- number_slips)
-            joined = number_slips(joined, lambda w: w.lower() in EXTRAS_VOCAB or is_word(w))
+        if got and is_word is not None:         # (a word read in two, a number's slips: tidy_reading)
+            joined = tidy_reading(str(got), is_word)
             if joined != str(got):
                 got = Words(joined, where_read(got), heading=getattr(got, "heading", ""),
                             description=getattr(got, "description", ""), described=getattr(got, "described", None),
@@ -5980,12 +5990,32 @@ def _number_fixed(word):
     return None
 
 
+RUN_IN_LEAST = 4        # the fewest letters a dictionary word run into a number has ("SEASON9", "3OROCK")
+
+
+def _number_run_in(core, is_word):
+    """A number run into the dictionary word after it, split there, its slips put right ("3OROCK" -> "30 ROCK": a
+    DVD's previews page, 30 Rock), the longest such word taken; None for none -- a word the dictionary has whole
+    ("4EVER" if it's one), one under RUN_IN_LEAST letters ("3D", "2ND"), or a number not all digits once put right."""
+    if not is_word or is_word(core):
+        return None
+    for cut in range(1, len(core) - RUN_IN_LEAST + 1):
+        num, word = core[:cut], core[cut:]
+        if not (re.fullmatch(r"\d[\dOoIl]*", num) and re.fullmatch(r"[A-Za-z]+", word) and is_word(word)):
+            continue
+        num = num if num.isdigit() else next((r for r in number_readings(num) if r.isdigit()), None)
+        if num:
+            return num + " " + word
+    return None
+
+
 def number_slips(text, is_word=None):
     """OCR's slips in numbers put right (the user's, 2026-11-18), only in words already holding a digit, each fix one a
     number there must be: an item number at the start ("1O. THIS ELEVATOR..." -> "10.": Muppets from Space's
-    outtakes, then dropped as a list's number is), an ordinal, a year, digits round an O (_number_fixed), and a
+    outtakes, then dropped as a list's number is), an ordinal, a year, digits round an O (_number_fixed), a
     dictionary word run into a number ("PINOCCHIO7OTH" -> "PINOCCHIO 70TH", "SEASON9"; never a word the dictionary
-    has: "Se7en"). Codes ("SN124B", "T-1000", "PG-13", "MP3") as they are."""
+    has: "Se7en"), and a number run into one (_number_run_in: "3OROCK" -> "30 ROCK"). Codes ("SN124B", "T-1000",
+    "PG-13", "MP3") as they are."""
     out = []
     for i, w in enumerate((text or "").split(" ")):
         m = re.fullmatch(r"([\dOoIl]{1,3})([.)])", w) if i == 0 else None
@@ -5998,7 +6028,11 @@ def number_slips(text, is_word=None):
         if fixed:
             out.append(lead + fixed + trail)
             continue
-        m = re.fullmatch(r"([A-Za-z]{4,})(\d[\dA-Za-z]*)", core)
+        split = _number_run_in(core, is_word)
+        if split:
+            out.append(lead + split + trail)
+            continue
+        m = re.fullmatch(r"([A-Za-z]{%d,})(\d[\dA-Za-z]*)" % RUN_IN_LEAST, core)
         if m and is_word and not is_word(core) and is_word(m.group(1)):
             num = m.group(2)
             plain = re.fullmatch(r"(\d+)((?:st|nd|rd|th)?)", num, re.I)

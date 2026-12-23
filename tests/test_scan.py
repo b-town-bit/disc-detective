@@ -1115,6 +1115,60 @@ def test_a_shorter_name_told_whole_by_thediscdbs_is_no_disagreement():
     assert [tid for tid, _, _ in scan.discdb_disagreements(rep)] == ["00010.mpls"]
 
 
+def test_a_plural_in_thediscdbs_name_is_no_disagreement():
+    """HP7 Part 2's Blu-ray (the user's, 2026-12-23): the menu files' "Costumes" was logged as a disagreement with
+    TheDiscDB's "Deathly Hallows Costume Changes", though every word of ours is in theirs -- "costume" wasn't taken
+    for "costumes". A word's plural is the word; another word still isn't ("Costume" in "Customs")."""
+    assert scan.name_fit("Costumes", "Deathly Hallows Costume Changes") == 1
+    assert scan.name_fit("Costume", "Deathly Hallows Costumes") == 1
+    assert scan.name_fit("Costume", "Customs") == 0
+    hit = {"titles": [{"source": "00212.m2ts", "item": {"type": "Extra", "title": "Deathly Hallows Costume Changes"}}]}
+    rep = {"best_guess": "Harry Potter and the Deathly Hallows: Part 2 (2011)", "discdb": {"hit": hit},
+           "titles": [{"id": "00212.mpls", "role": "extra", "clip_list": "00212"}],
+           "labels": {"00212.mpls": {"type": "Extra", "title": "Costumes", "source": core.LABEL_MENUS}}}
+    assert scan.discdb_disagreements(rep) == []
+
+
+def test_thediscdbs_cleaner_name_is_kept_where_the_menus_read_the_same(monkeypatch):
+    """HP7 Part 2's Blu-ray (the user's, 2026-12-23): Detect titles read its buttons' play icon into the names ("0
+    Neville's Stand", "O harry returns TO HOGWARTS") and those replaced TheDiscDB's clean names. Where the two say
+    the same, the cleaner is kept (name_quality: symbols, a lone letter before the words, mixed case); a real
+    conflict, a tie, another type or your own label as they are, ours kept where ours is the cleaner, and where
+    theirs adds words (Toy Story's "Professor Rex", their "Toy Story Treats: Professor Rex": button names as is)."""
+    from disc_detective import name_quality
+    assert name_quality.junk("O harry returns TO HOGWARTS") == 2 and name_quality.junk("Harry Returns to Hogwarts") == 0
+    assert name_quality.junk("\u2460 the Room of Requirement Set") == 1 and name_quality.junk("A Lock of Hair") == 0
+    assert name_quality.junk("HArRy") == 1 and name_quality.junk("McDonald's DVD Extras") == 0
+    assert name_quality.junk("Toy Story 2 Trailer") == 0                # (a number in the name is the name's)
+    item = lambda n, kind, title: {"source": "%05d.m2ts" % n, "item": {"type": kind, "title": title}}
+    hit = {"titles": [item(217, "Extra", "Neville's Stand"), item(213, "Extra", "Harry Returns to Hogwarts"),
+                      item(214, "Extra", "The Hogwarts Shield"), item(216, "Extra", "Publicity"),
+                      item(218, "Extra", "\u25c6 Molly Takes Down Bellatrix \u00bb"), item(219, "Extra", "Final Farewells"),
+                      item(220, "DeletedScene", "Play All"), item(215, "Extra", "Toy Story Treats: Professor Rex")]}
+    menus_ = lambda title, kind="Extra": {"type": kind, "title": title, "source": core.LABEL_MENUS}
+    rep = {"best_guess": "Harry Potter and the Deathly Hallows: Part 2 (2011)", "discdb": {"hit": hit},
+           "content_hash": "c" * 32,
+           "titles": [{"id": "%05d.mpls" % n, "role": "extra", "clip_list": "%05d" % n} for n in range(213, 221)],
+           "labels": {"00217.mpls": menus_("0 Neville's Stand"), "00214.mpls": menus_("The Hogwarts Shield"),
+                      "00216.mpls": menus_("0 Character Interview"), "00218.mpls": menus_("Molly Takes Down Bellatrix"),
+                      "00219.mpls": {"type": "Extra", "title": "0 Final Farewells", "source": "user"},
+                      "00220.mpls": menus_("O Play All"), "00215.mpls": menus_("ProFessor Rex")},
+           "detected": {"00213.mpls": {"type": "Extra", "title": "O harry returns TO HOGWARTS"}}}
+    saved = []
+    monkeypatch.setattr(core, "set_label", lambda con, h, tid, *a, **k: saved.append((tid, a[1], k.get("source"))))
+    assert scan.keep_cleaner_names(rep, con="library") == ["00213.mpls", "00217.mpls"]
+    assert rep["labels"]["00217.mpls"]["title"] == "Neville's Stand" and rep["labels"]["00217.mpls"]["read"] == "0 Neville's Stand"
+    assert rep["detected"]["00213.mpls"]["title"] == "Harry Returns to Hogwarts"
+    assert saved == [("00217.mpls", "Neville's Stand", core.LABEL_MENUS)]          # (the library's label too)
+    assert rep["labels"]["00216.mpls"]["title"] == "0 Character Interview"            # (a real conflict: ours)
+    assert rep["labels"]["00214.mpls"]["title"] == "The Hogwarts Shield"              # (a tie)
+    assert rep["labels"]["00218.mpls"]["title"] == "Molly Takes Down Bellatrix"       # (ours the cleaner)
+    assert rep["labels"]["00219.mpls"]["title"] == "0 Final Farewells"                # (yours)
+    assert rep["labels"]["00220.mpls"]["title"] == "O Play All"                       # (another type)
+    assert rep["labels"]["00215.mpls"]["title"] == "ProFessor Rex"     # (theirs adds words: the button's are its name)
+    assert scan.keep_cleaner_names(rep) == []                                          # (done once)
+
+
 def test_the_film_in_each_of_its_menus_languages(monkeypatch):
     """Toy Story's six features, the film in each language its menus offer (bdmenus' entries, "spoken" and the
     audio stream the menu plays it in): the menus' film the feature, the scan's pick (00035, Flemish) a version, its

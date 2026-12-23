@@ -783,6 +783,56 @@ def test_an_episodes_number_comes_off_its_words_with_its_icons_edge(tmp_path):
         assert menu["episodes"][0]["words"] == "Pilot Light", said
 
 
+def icon_button(width, bars, icon=True, height=40):
+    """A made-up button picture as Warner's sheets hold them, on black: a round icon at its left (HP7 Part 2's play
+    icon, Arrow's TV) and its "words", white bars of the widths given."""
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (width, height), (0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if icon:
+        d.ellipse((4, 4, 34, 34), outline=(255, 255, 255), width=3)
+        d.polygon([(14, 11), (14, 27), (27, 19)], fill=(255, 255, 255))
+    x = 44
+    for w in bars:
+        d.rectangle((x, 12 + w % 5, x + w, 28), fill=(255, 255, 255))
+        x += w + 6
+    return im
+
+
+def test_an_icon_every_button_of_a_page_begins_with_isnt_read(tmp_path):
+    """HP7 Part 2's Focus Points buttons (2026-12-23) each begin with the same round play icon, part of the picture,
+    read as "0", "O" or "①" ("0 Neville's Stand"); Arrow's TV icon as "13]" or "170". The icon the buttons listed
+    together all begin with is blanked before reading (icons.shared_mark); a button of another size beside them
+    (Arrow's scissors) and a page of too few buttons are read as they are."""
+    from PIL import Image
+    root = wb_disc(tmp_path / "disc")
+    folder = os.path.join(root, "BDMV", "JAR", "04518")
+    pics = [icon_button(150, (30, 20)), icon_button(170, (50, 40, 12)), icon_button(130, (22,)),
+            icon_button(60, (8,), height=30)]
+    sheet = Image.new("RGB", (200, sum(p.height for p in pics)))
+    lines, y = ["# sheets"], 0
+    for k, p in enumerate(pics, 1):
+        sheet.paste(p, (0, y))
+        lines.append("b%d_sel,sheet.png,0,%d,%d,%d" % (k, y, p.width, y + p.height))
+        y += p.height
+    sheet.save(os.path.join(folder, "sheet.png"))
+    with open(os.path.join(folder, "images.txt"), "w", encoding="latin1") as fh:
+        fh.write("\n".join(lines) + "\n")
+    with open(os.path.join(folder, "menu_base.prop"), "a", encoding="latin1") as fh:
+        fh.write("".join("btn%d.images=b%d_nor,b%d_sel\n" % (k, k, k) for k in (1, 2)) + "other.images=b4_nor,b4_sel\n"
+                 "sfpage.children=btn1,btn2,btn3,other\nbtn3.type=Button\nbtn3.onEnterPressed=ecController.playEC,ec_d1,204\n"
+                 "btn3.images=b3_nor,b3_sel\n")
+    # (the reading says whether the icon's ring is still there, at its place at twice the size)
+    read = lambda image: ("ICON " if image.getpixel((8, 38))[0] > 128 else "") + "words"
+    titles = {t["num"]: t["words"] for t in bdmenus.wb_menu(root, "SHOW_S3_D1", read)["titles"]}
+    assert titles == {201: "words", 202: "words", 204: "words"}
+    words, _picture = bdmenus._sheet_reader(folder, read, lambda picture: {"b1_sel": ("b1_sel", "b2_sel")})
+    assert words("b1_sel") == "ICON words"           # (two buttons: too few to tell an icon by)
+    words, _picture = bdmenus._sheet_reader(folder, read, lambda picture: bdmenus._wb_groups(
+        bdmenus._props(os.path.join(folder, "menu_base.prop")), picture))
+    assert words("b4_sel") == "ICON words"           # (beside them, but of another size: the scissors)
+
+
 def test_a_scissor_buttons_episode_holds_with_a_picture_too():
     """A button's own picture gives it a rect: not a reason to look for the episode above it instead."""
     plain = dict(page=["bd", 0, 0], image="b.png", switch=False, only_cut=False, commentaries=False)
