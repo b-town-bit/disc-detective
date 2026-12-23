@@ -10,6 +10,7 @@ tk = pytest.importorskip("tkinter")
 from disc_detective import app as dd_app
 from disc_detective import drives as dd_drives, core, menus  # noqa: E402
 from disc_detective import scan as dd_scan  # noqa: E402
+from disc_detective import naming, plan  # noqa: E402
 import fixtures  # noqa: E402
 
 pytestmark = pytest.mark.gui
@@ -963,17 +964,17 @@ def test_a_second_copy_of_a_film_gets_an_edition(tmp_path):
     rep = {"format": "DVD", "titles": [{"id": "Title 1", "duration": 7572, "role": "feature",
                                         "video_info": {"aspect": "4:3"}}]}
     item = {"title_id": "Title 1", "role": "feature"}
-    assert dd_app.rip_path(str(film), item, rep) == str(folder / "Swiss Family Robinson (1960) {edition-Fullscreen}.mkv")
+    assert plan.rip_path(str(film), item, rep) == str(folder / "Swiss Family Robinson (1960) {edition-Fullscreen}.mkv")
     rep["titles"][0]["video_info"] = {"aspect": "16:9"}
-    assert dd_app.rip_path(str(film), item, rep).endswith("{edition-Widescreen}.mkv")
+    assert plan.rip_path(str(film), item, rep).endswith("{edition-Widescreen}.mkv")
     rep["format"], rep["titles"][0]["video_info"] = "Blu-ray", {"height": 2160, "aspect": "16:9"}
-    assert dd_app.rip_path(str(film), item, rep).endswith("{edition-4K}.mkv")
+    assert plan.rip_path(str(film), item, rep).endswith("{edition-4K}.mkv")
     extra = folder / "Other" / "Making Of.mkv"
     extra.parent.mkdir()
     extra.write_bytes(b"")
-    assert dd_app.rip_path(str(extra), {"title_id": "Title 4", "role": "extra"}, rep).endswith("Making Of (2).mkv")
+    assert plan.rip_path(str(extra), {"title_id": "Title 4", "role": "extra"}, rep).endswith("Making Of (2).mkv")
     new = folder / "Nothing There Yet.mkv"
-    assert dd_app.rip_path(str(new), item, rep) == str(new)          # free names are left alone
+    assert plan.rip_path(str(new), item, rep) == str(new)          # free names are left alone
 
 
 def test_collection_strip_columns_line_up(gui, monkeypatch):
@@ -1853,9 +1854,9 @@ def test_an_extras_disc_has_no_main_movie():
 
 
 def test_several_episodes_in_one_title_as_a_file_and_in_order():
-    dest = dd_app.episode_dest("Show (2011)", "Show (2011)", 1, "1-2", "Pilot / Last Baby Proofing Standing")
+    dest = naming.episode_dest("Show (2011)", "Show (2011)", 1, [1, 2], "Pilot / Last Baby Proofing Standing")
     assert dest == "Show (2011)/Season 01/Show (2011) - s01e01-e02 - Pilot & Last Baby Proofing Standing.mkv"
-    assert dd_app.episode_dest("S", "S", "1", 3, "Grandparents Day") == "S/Season 01/S - s01e03 - Grandparents Day.mkv"
+    assert naming.episode_dest("S", "S", "1", [3], "Grandparents Day") == "S/Season 01/S - s01e03 - Grandparents Day.mkv"
     # TheDiscDB's form too, as the scan's guesses have them
     got = dd_app.scan_names({"plex_names": ["Title 4 -> S/Season 01/S - s01e01-e02 - Two.mkv", "Title 5 -> S/Season 01/S - s01e03 - One.mkv"]})
     assert got["Title 4"] == {"season": 1, "episode": "1-2", "title": "Two"} and got["Title 5"]["episode"] == 3

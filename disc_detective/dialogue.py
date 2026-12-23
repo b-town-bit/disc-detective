@@ -16,7 +16,7 @@ import struct
 import time
 
 from . import i18n
-from . import core as di
+from . import naming
 
 RUN = 3                                 # words in a run
 WORDS_WANTED = 100                      # words read of a title: enough to tell, whatever the stretch
@@ -682,8 +682,8 @@ def episode_guess(order, picks, season, name, parts=None):
     every = gaps_filled(order, picks, parts)
     if every is None:
         return None
-    pt = lambda tid: " - pt%d" % parts[tid] if (parts or {}).get(tid) else ""
-    out = ["%s %s%s" % (di._ep_code(season, every[tid]), name(every[tid]) or "", pt(tid)) for tid in order]
+    out = ["%s %s%s" % (naming.episode_code(season, every[tid]), name(every[tid]) or "",
+                        naming.part_ending((parts or {}).get(tid))) for tid in order]
     note = "each title's dialogue matches its episode" if len(picks) == len(order) else \
         "%d of %d titles' dialogue matches their episodes; the rest by their place among them" % (len(picks), len(order))
     return {"source": "dialogue", "guess": out, "note": note}

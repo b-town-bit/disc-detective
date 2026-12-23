@@ -1,44 +1,16 @@
-"""The rip plan: which of a disc's titles MakeMKV rips, and where each one goes, named as Plex has them (its
-films, shows, editions and extras folders). Plain data in, plain data out: no window in it, the same plan for the
-app, the command line and any front end (the user's, 2026-11-29).
+"""The rip plan: which of a disc's titles MakeMKV rips, and where each one goes: what each title is (film, edition,
+part, episode, extra) is read here, its file name written by naming (Plex's form). Plain data in, plain data out: no
+window in it, the same plan for the app, the command line and any front end (the user's, 2026-11-29).
 """
 import os
 import re
 
 from . import core as di
+from . import naming
 from .kinds import Role, Type, pip_of
 from .scan import menu_title_id
 
 RIP_ROLES = (Role.FEATURE, Role.EPISODE)
-
-
-EXTRA_FOLDERS = {Type.FEATURETTE: "Featurettes", Type.DELETED_SCENE: "Deleted Scenes", Type.TRAILER: "Trailers",
-                 Type.INTERVIEW: "Interviews", "BehindTheScenes": "Behind The Scenes", Type.SHORT: "Shorts",
-                 Type.SCENE: "Scenes"}
-
-
-# Plex's ending for an extra saved beside its episode ("-other" for the rest)
-EXTRA_SUFFIXES = {Type.FEATURETTE: "featurette", Type.DELETED_SCENE: "deleted", Type.TRAILER: "trailer", Type.INTERVIEW: "interview",
-                  "BehindTheScenes": "behindthescenes", Type.SHORT: "short", Type.SCENE: "scene"}
-
-
-def clean(s):
-    return re.sub(r'[<>"/\\|?*]', "", re.sub(r"\s*:\s*", " - ", s or "")).strip()
-
-
-def described(name, description):
-    """An extra's file name with the words its menu prints under it, in brackets, as Plex shows it ("Sc. 22 (Big
-    Mike talks to Herd)": the user's, 2026-11-17, tried in Plex): no full stop at its end; none, the name alone."""
-    said = clean(description).rstrip(" .")
-    return "%s (%s)" % (name, said) if name and said else name
-
-
-def episode_dest(base, show, season, episode, title):
-    """Where a rip saves an episode, or several in one title: Plex's "s01e01-e02". (Two names joined
-    with a slash, as a menu has them, would make a folder of the first.)"""
-    code = di._ep_code(int(season), di.episode_numbers(episode)).lower()
-    return "%s/Season %02d/%s - %s - %s.mkv" % (base, int(season), show, code,
-                                                clean(re.sub(r"\s*/\s*", " & ", title or "")))
 
 
 def collection_extras(rep, cand):
@@ -63,21 +35,6 @@ def linked_episode(item):
     return di.episode_numbers(item.get("episode")) or None
 
 
-def extra_dest(item, name, episodes, base, season):
-    """Where a rip saves an extra, at the level Plex shows it: beside the episode it's tied to; else
-    in its type's folder under the disc's season (season: None or 0, a disc of no one season), else
-    under the show. One tied to an episode with no file known keeps its code, under that season."""
-    numbers = linked_episode(item)
-    if numbers:
-        home = episodes.get((int(item["season"]), numbers[0]))
-        if home:
-            return linked_dest(home, name, item.get("type"))
-        name = "%s - %s" % (di._ep_code(int(item["season"]), numbers).lower(), name)
-        season = int(item["season"])
-    level = "%s/Season %02d" % (base, season) if season else base
-    return "%s/%s/%s.mkv" % (level, EXTRA_FOLDERS.get(item.get("type"), "Other"), name)
-
-
 def episode_files(mine, known, names, base, show):
     """Where a rip saves each episode this disc knows of, ripped this time or not: {(season, number):
     its path}. Your labels and the menus' first, then TheDiscDB's, then the scan's guess."""
@@ -89,29 +46,12 @@ def episode_files(mine, known, names, base, show):
     for item in list(mine.values()) + list(known.values()):
         numbers = di.episode_numbers(item.get("episode"))
         if item.get("type") == Type.EPISODE and numbers and str(item.get("season")).isdigit():
-            add(int(item["season"]), numbers, episode_dest(base, show, item["season"], item["episode"], item.get("title")))
+            add(int(item["season"]), numbers, naming.episode_dest(base, show, item["season"], numbers, item.get("title")))
     for dest in names.values():
-        code = re.search(r"\bs(\d+)e(\d+)((?:-e\d+)*)", dest, re.I)
+        code = naming.episode_in(dest)
         if code:
-            add(int(code.group(1)), [int(code.group(2))] + [int(x) for x in re.findall(r"\d+", code.group(3))], dest)
+            add(code[0], code[1], dest)
     return out
-
-
-def linked_dest(episode_file, name, kind):
-    """An extra Plex shows under its episode: beside it, the episode's whole file name, the extra's
-    own, then Plex's ending for its type. Plex doesn't take a dash in the extra's name, so none's
-    kept ("Sc. 8-10 - Chuck with Jill": "Sc. 8 to 10 Chuck with Jill"), nor the episode's name
-    again ("Pilot Deleted Scene": "Deleted Scene"), the file's saying that already."""
-    def plain(text):
-        text = re.sub(r"(?<=\d)\s*[-\u2013\u2014]\s*(?=\d)", " to ", text)
-        return re.sub(r"\s+", " ", re.sub(r"[-\u2013\u2014]", " ", text)).strip()
-    stem = episode_file[:-len(".mkv")]
-    words = plain(name)
-    episode = re.search(r"\bs\d+e\d+(?:-e\d+)* - (.+)$", stem, re.I)
-    opening = plain(episode.group(1)) + " " if episode else None
-    if opening and words.lower().startswith(opening.lower()) and words[len(opening):].strip():
-        words = words[len(opening):].strip()
-    return "%s - %s-%s.mkv" % (stem, words, EXTRA_SUFFIXES.get(kind, "other"))
 
 
 def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
@@ -130,24 +70,21 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
             for t in rep.get("titles") or []]
     lang = di.rip_language(rep, original)
     pairs = stand_ins(di.map_makemkv(mk_titles, ours, rep["format"]), ours, selected or ())
-    names = {}
-    for n in rep.get("plex_names") or []:
-        src, _x, name = n.partition(" -> ")
-        names[src.strip()] = name.strip()
+    names = dict(naming.name_lines(rep.get("plex_names")))
     # TheDiscDB knows exactly what each title is: real extra names, exact episodes.
     hit = (rep.get("discdb") or {}).get("hit") or {}
     known = {str(t.get("source") or "").lower(): t.get("item") or {} for t in hit.get("titles") or []}
     cand = (rep.get("candidates") or [None])[0] if di.adopt_guess(rep.get("candidates")) else None
     if cand and cand.get("kind") == "collection" and cand.get("items"):
         first = cand["items"][0]        # extras of a short-film disc go with the first film
-        base = "%s (%s) {imdb-%s}" % (clean(first["name"]), first.get("year") or "", first["imdb_id"])
-        show = "%s (%s)" % (clean(first["name"]), first.get("year") or "")
+        base = naming.film_folder(first["name"], first.get("year"), first["imdb_id"])
+        show = naming.film_show(first["name"], first.get("year"))
     elif cand and cand.get("imdb_id"):
-        base = "%s (%s) {imdb-%s}" % (clean(cand["name"]), cand.get("year") or "", cand["imdb_id"])
-        show = "%s (%s)" % (clean(cand["name"]), cand.get("year") or "")
+        base = naming.film_folder(cand["name"], cand.get("year"), cand["imdb_id"])
+        show = naming.film_show(cand["name"], cand.get("year"))
     else:
         guess = (rep.get("best_guess") or rep.get("label") or "Disc %s" % rep["content_hash"][:8]).split(" | ")[0]
-        base = show = clean(guess) or "Disc"
+        base = show = naming.clean(guess) or "Disc"
     # a film's special-features disc has nothing but extras: those are what to rip
     roles = RIP_ROLES + ((Role.EXTRA,) if include_extras or rep.get("extras_disc") else ())
     mine = all_labels(rep)                   # your labels (Edit titles): they win over TheDiscDB's
@@ -157,8 +94,8 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
         # Rush Hour & Rush Hour 2, both labelled, went into Rush Hour's)
         for it in cand.get("items") or []:
             if it.get("imdb_id"):
-                homes[it["title_id"]] = ("%s (%s) {imdb-%s}" % (clean(it["name"]), it.get("year") or "", it["imdb_id"]),
-                                         "%s (%s)" % (clean(it["name"]), it.get("year") or ""))
+                homes[it["title_id"]] = (naming.film_folder(it["name"], it.get("year"), it["imdb_id"]),
+                                         naming.film_show(it["name"], it.get("year")))
     base0, show0 = base, show
     episodes = episode_files(mine, known, names, base, show)
     # the disc's season, as far as it's said, not worked out (a bonus disc has none, or season 0)
@@ -186,36 +123,37 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
         elif (role not in roles and not in_language(t, role)) or (t and t.get("interactive")):   # a menu game: if ticked
             continue
         if role == Role.EPISODE and str(item.get("season")).isdigit() and di.episode_numbers(item.get("episode")):
-            dest = episode_dest(base, show, item["season"], item["episode"], item.get("title"))
+            dest = naming.episode_dest(base, show, item["season"], di.episode_numbers(item["episode"]), item.get("title"))
         elif role in (Role.PLAY_ALL, Role.PROMO) and item.get("title") and item.get("type") not in (None, "", Type.PROMO):
             # ticked by hand, but labelled (yours, or TheDiscDB's): saved as the label says
-            dest = extra_dest(item, described(clean(item["title"]), item.get("description")), episodes, base, season_level)
+            dest = naming.extra_dest(item, naming.described(naming.clean(item["title"]), item.get("description")),
+                                     linked_episode(item), episodes, base, season_level)
         elif t and t["title_id"] in names and not (my and role == Role.EXTRA):
             dest = names[t["title_id"]]
         elif role == Role.EXTRA:
-            label = described(clean(item.get("title")), item.get("description")) or clean((t or {}).get("special_name")) or \
-                "%s - %s" % (show, (t["title_id"] if t else m["source"]).replace(".", "_"))
-            dest = extra_dest(item, label, episodes, base, season_level)
+            label = naming.described(naming.clean(item.get("title")), item.get("description")) or \
+                naming.clean((t or {}).get("special_name")) or naming.title_name(show, t["title_id"] if t else m["source"])
+            dest = naming.extra_dest(item, label, linked_episode(item), episodes, base, season_level)
         elif role == Role.EPISODE:
-            dest = "%s/Episode %02d.mkv" % (base, (t or {}).get("episode_index") or m["index"])
+            dest = naming.unnamed_episode(base, (t or {}).get("episode_index") or m["index"])
         elif role in (Role.FEATURE, Role.VERSION, Role.LONGEST) and my and \
                 (edition_label(my, base, show) or label_part(my, show)) and \
                 not (cand and cand.get("kind") == "collection"):    # (a collection's: its films' names)
             # your label's name for a cut of the film: its Plex edition (The Iron Giant's
             # "Signature Edition" and "Original Edition", one folder, a version picker in Plex); its part
             # yours ("Extended Edition - pt1"), else the scan's (the dialogue's)
-            dest = di.film_file(base, show, edition_label(my, base, show),
+            dest = naming.film_file(base, show, edition_label(my, base, show),
                                 label_part(my, show) or scan_part(rep, t["title_id"]))
         elif role in (Role.FEATURE, Role.LONGEST):     # (a label naming the film itself keeps the scan's part)
-            dest = di.film_file(base, show, part=scan_part(rep, t["title_id"]) if t else None)
+            dest = naming.film_file(base, show, part=scan_part(rep, t["title_id"]) if t else None)
         elif role == Role.VERSION and pip_of(t):
             # a picture-in-picture mode ticked by hand: an extra, never a Plex edition of the film
-            dest = "%s/Other/%s - Picture-in-Picture.mkv" % (base, show)
-        elif role == Role.VERSION and t and t.get("edition") and "{imdb-" in base:
+            dest = naming.other_file(base, "%s - Picture-in-Picture" % show)
+        elif role == Role.VERSION and t and t.get("edition") and naming.has_imdb(base):
             # a ticked widescreen / full-screen / 4K copy: another Plex edition of the same film
-            dest = "%s/%s {edition-%s}.mkv" % (base, show, clean(t["edition"]))
+            dest = naming.film_file(base, show, naming.clean(t["edition"]))
         else:   # hand-picked play-alls, alternate versions, duplicates
-            dest = "%s/Other/%s - %s.mkv" % (base, show, (t["title_id"] if t else m["source"]).replace(".", "_"))
+            dest = naming.other_file(base, naming.title_name(show, t["title_id"] if t else m["source"]))
         plan.append({"mk": m["index"], "title_id": t["title_id"] if t else m["source"], "role": role,
                      "length": m["duration_text"], "dest": dest, "full": fullscreen(t, item),
                      "picture": (t or {}).get("video_info"), "seconds": m.get("duration") or (t or {}).get("duration") or 0,
@@ -241,7 +179,7 @@ def plan_rip(rep, mk_titles, include_extras, selected=None, original=False):
         real = [x for x in mk_titles if ok(pairs.get(x["index"], (None, None))[0] or {})] or mk_titles
         m = max(real, key=lambda x: x["duration"] or 0)
         plan.append({"mk": m["index"], "title_id": m["source"] or "title %d" % m["index"], "role": Role.LONGEST,
-                     "length": m["duration_text"], "dest": "%s/%s.mkv" % (base0, show0), "seconds": m["duration"] or 0,
+                     "length": m["duration_text"], "dest": naming.film_file(base0, show0), "seconds": m["duration"] or 0,
                      "bytes": m.get("bytes") or 0})
     return plan
 
@@ -267,8 +205,8 @@ def edition_label(my, base, show):
     label naming the film itself ("The Iron Giant"), or a film with no IMDb folder to put it in. Its
     part ending (label_part: "Extended Edition - pt1") isn't the edition's, and braces typed in it
     ("{edition-Extended}") aren't kept: the plan writes Plex's tag itself."""
-    name = re.sub(r"\{\s*edition-|[{}]", "", di.part_tail(clean(my.get("title")), film_of(show))[0], flags=re.I).strip()
-    if my.get("type") != Type.MAIN_MOVIE or not name or "{imdb-" not in base:
+    name = re.sub(r"\{\s*edition-|[{}]", "", naming.part_tail(naming.clean(my.get("title")), film_of(show))[0], flags=re.I).strip()
+    if my.get("type") != Type.MAIN_MOVIE or not name or not naming.has_imdb(base):
         return ""
     plain = lambda s: re.sub(r"[^a-z0-9]", "", re.sub(r"\(\d{4}\)", "", s.lower()))
     return "" if plain(name) == plain(show) else name
@@ -281,17 +219,16 @@ def film_of(show):
 
 def label_part(my, show):
     """The part of its film your label gives a film's title, by its ending ("Extended Edition - part 1",
-    "pt2": core.part_tail), never one the film's own name ends in (show: Deathly Hallows' "Part 1"), or None."""
-    return di.part_tail(clean(my.get("title")), film_of(show))[1] if my.get("type") == Type.MAIN_MOVIE else None
+    "pt2": naming.part_tail), never one the film's own name ends in (show: Deathly Hallows' "Part 1"), or None."""
+    return naming.part_tail(naming.clean(my.get("title")), film_of(show))[1] if my.get("type") == Type.MAIN_MOVIE else None
 
 
 def scan_part(rep, tid):
-    """The part of its film the scan named a title (its guessed name's "- pt1": the dialogue's, core.plex_names),
+    """The part of its film the scan named a title (its guessed name's "- pt1": the dialogue's, naming.plex_names),
     kept when your label names the title instead (core.labels_over_guess drops the guess), or None."""
-    for n in rep.get("scan_plex_names") or rep.get("plex_names") or []:
-        src, _x, dest = n.partition(" -> ")
-        if src.strip() == tid:
-            return di.part_tail(dest[:-len(".mkv")])[1]
+    for src, dest in naming.name_lines(rep.get("scan_plex_names") or rep.get("plex_names")):
+        if src == tid:
+            return naming.part_tail(dest[:-len(".mkv")])[1]
     return None
 
 
@@ -320,8 +257,8 @@ def extras_homes(rep, cand):
         film = by_title.get(menu_title_id(e["film"])) if e.get("film") else None
         if film:
             owners.setdefault(menu_title_id(e["title"]), film)
-    return {tid: ("%s (%s) {imdb-%s}" % (clean(it["name"]), it.get("year") or "", it["imdb_id"]),
-                  "%s (%s)" % (clean(it["name"]), it.get("year") or "")) for tid, it in owners.items()}
+    return {tid: (naming.film_folder(it["name"], it.get("year"), it["imdb_id"]), naming.film_show(it["name"], it.get("year")))
+            for tid, it in owners.items()}
 
 
 def preview_titles(rep):
@@ -354,13 +291,12 @@ def rip_path(path, item, rep):
     """Where a ripped title goes. A film whose file is already there (its other version, from
     another disc of the set) gets a Plex edition saying what this one is, so Plex shows one film
     with a version picker; anything else that's taken gets a (2)."""
-    if os.path.exists(path) and item.get("role") in (Role.FEATURE, Role.VERSION, Role.LONGEST) and "{edition-" not in path:
+    if os.path.exists(path) and item.get("role") in (Role.FEATURE, Role.VERSION, Role.LONGEST) and \
+            naming.edition_of(path) is None:
         t = next((x for x in rep.get("titles") or [] if x["id"] == item.get("title_id")), None)
         ed = own_edition(t, rep.get("format"))
-        if ed:      # (before its part ending: Plex's order, core.film_file)
-            stem, ext = os.path.splitext(path)
-            name, part = di.part_tail(stem)
-            path = "%s {edition-%s}%s%s" % (name, ed, " - pt%d" % part if part else "", ext)
+        if ed:
+            path = naming.with_edition(path, ed)
     return unique_path(path)
 
 

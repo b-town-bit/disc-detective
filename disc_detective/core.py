@@ -67,6 +67,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from . import i18n
+from . import naming
 from . import tools
 from .i18n import N_, N_log, Said, ui, ui_n
 from .kinds import Role, Type, join_title, no_mark, title_parts
@@ -2474,36 +2475,6 @@ def lone_cut(texts, film):
     return next((c for c in map(cut_in, texts) if c and c.lower() != own), None)
 
 
-# a part ending, as a label gives it: "pt" or "part", then a number, a number word or a Roman numeral ("- pt1",
-# ", Part Two", ": part II"); written back in one form on rip (film_file)
-PART_NUMBERS = {w: n for n, ws in enumerate((("1", "one", "i"), ("2", "two", "ii"), ("3", "three", "iii"),
-                                              ("4", "four", "iv"), ("5", "five", "v"), ("6", "six", "vi"),
-                                              ("7", "seven", "vii"), ("8", "eight", "viii")), 1) for w in ws}
-PART_TAIL = re.compile(r"(?:^|\s*[-\u2013\u2014,:]\s*|\s+)(?:pt|part)\.?\s*(%s)\s*$"
-                       % "|".join(sorted(PART_NUMBERS, key=len, reverse=True)), re.I)
-
-
-def part_tail(text, film=None):
-    """A name and the part of its film its ending gives (PART_TAIL): "Extended Edition - part 1" -> ("Extended
-    Edition", 1), "pt2" -> ("", 2); no ending -> (text, None). Never a part the film's own name ends in (film:
-    "Harry Potter and the Deathly Hallows: Part 1" -- its "Part 1" is its name, not half a disc's)."""
-    m = PART_TAIL.search(text or "")
-    if not m:
-        return text, None
-    part = PART_NUMBERS[m.group(1).lower()]
-    own = PART_TAIL.search(film or "")
-    if own and PART_NUMBERS[own.group(1).lower()] == part:
-        return text, None
-    return text[:m.start()].strip(), part
-
-
-def film_file(base, show, edition=None, part=None):
-    """A film's file in Plex's form: its folder, name, edition tag, then part ending ("Film (2001) {imdb-...}/Film
-    (2001) {edition-Extended Edition} - pt1.mkv", which Plex stacks as one film of that edition). Edition and part
-    stay plain values up to here: another media server's form would be another of these."""
-    return "%s/%s%s%s.mkv" % (base, show, " {edition-%s}" % edition if edition else "", " - pt%d" % part if part else "")
-
-
 # Labels the authoring tool or the OS fills in when nobody named the disc: no title in them,
 # so nothing to search for (LOGICAL_VOLUME_ID searched as "Logical Id" finds junk).
 PLACEHOLDER_LABEL = re.compile(
@@ -4880,31 +4851,6 @@ def film_part(args):
     return (getattr(args, "credits_answer", None) or {}).get("part")
 
 
-def plex_names(cand, season=None, episode_guess=None, sources=None, editions=None, part=None):
-    """Plex-style names with the IMDb id hint Plex's agents understand. editions: {source: edition}, each named
-    {edition-...}, one folder (Plex's version picker). part: which part of its film a movie disc's lone feature is
-    (film_part), named "- pt1" after any edition, Plex's own way, so its parts stack as one film ("{edition-Extended
-    Edition} - pt1"); never with several features (a disc of several cuts holds whole films)."""
-    if not cand or not cand.get("imdb_id"):
-        return None
-    safe = lambda s: re.sub(r'[<>"/\\|?*]', "", re.sub(r"\s*:\s*", " - ", s or "")).strip()
-    base = "%s (%s) {imdb-%s}" % (safe(cand["name"]), cand.get("year") or "", cand["imdb_id"])
-    sources = list(sources or [])
-    tag = lambda i: ("%-14s -> " % sources[i]) if i < len(sources) else ""
-    if cand["kind"] == "movie":
-        pt = part if len(sources) <= 1 else None
-        show = base.split(" {")[0]
-        if editions:          # one folder, one file per edition: Plex shows them as versions of the film
-            return [tag(i) + film_file(base, show, safe(editions[src]), pt) for i, src in enumerate(sources)]
-        return [tag(0) + film_file(base, show, part=pt)]
-    names = []
-    for i, g in enumerate((episode_guess or {}).get("guess", [])):
-        code, _, title = g.partition(" ")
-        names.append(tag(i) + "%s/Season %02d/%s (%s) - %s - %s.mkv" % (
-            base, season or 0, safe(cand["name"]), cand.get("year") or "", code.lower(), safe(title)))
-    return names or [base + ("/Season %02d/" % season if season is not None else "/")]
-
-
 # --------------------------------------------------------------------------
 # 5a. Artwork: something to look at when confirming a match
 # --------------------------------------------------------------------------
@@ -6324,13 +6270,6 @@ def episode_value(value):
     return "%d-%d" % (n[0], n[-1]) if n == list(range(n[0], n[-1] + 1)) else ", ".join(map(str, n))
 
 
-def _ep_code(season, numbers):
-    numbers = sorted(n for n in numbers if n is not None)
-    if not numbers:
-        return None
-    return "S%02dE%02d" % (season, numbers[0]) + "".join("-E%02d" % n for n in numbers[1:])
-
-
 def set_aside_specials(titles, specials, regular_runtimes):
     """Titles that are a season's special rather than an episode: SHERLOCK DISC 2's 55-minute
     unaired pilot and 32-minute "Unlocking Sherlock" are listed with those runtimes, while the
@@ -6869,11 +6808,11 @@ def tvmaze_season_guess(orders, season, disc, lengths, name_order="aired", fmt=N
         widths = [1] * len(lengths)
     def name(entries):
         if name_order == "dvd" or not orders.get("dvd"):
-            code = _ep_code(season, [e["number"] for e in entries])
+            code = naming.episode_code(season, [e["number"] for e in entries])
         else:                          # the aired episode(s) each DVD entry holds
             aired = [a for e in entries for a in (e.get("_embedded") or {}).get("episodes") or []]
-            code = _ep_code(season, [a.get("number") for a in aired if a.get("season") == season]) \
-                or _ep_code(season, [e["number"] for e in entries])
+            code = naming.episode_code(season, [a.get("number") for a in aired if a.get("season") == season]) \
+                or naming.episode_code(season, [e["number"] for e in entries])
         return "%s %s" % (code, " / ".join(e.get("name") or "" for e in entries))
 
     placed_entries, j = [], first
@@ -7701,7 +7640,7 @@ def identify(root, args):
             if len(ss) == 1:
                 season = ss.pop()
                 rep["episode_guess"] = {"source": "TheDiscDB",
-                                        "guess": ["%s %s" % (_ep_code(season, episode_numbers(it["episode"])), it.get("title") or "")
+                                        "guess": ["%s %s" % (naming.episode_code(season, episode_numbers(it["episode"])), it.get("title") or "")
                                                   for it in items],
                                         "note": "TheDiscDB names each episode on this disc" +
                                                 ("; season 0 is where Plex keeps specials" if season == 0 else "")}
@@ -7885,7 +7824,7 @@ def identify(root, args):
         else:
             srcs = [t["id"] for t in sorted((t for t in titles if t.get("episode_index")),
                                             key=lambda t: t["episode_index"])]
-        rep["plex_names"] = plex_names(rep["candidates"][0], season, rep.get("episode_guess"), srcs,
+        rep["plex_names"] = naming.plex_names(rep["candidates"][0], season, rep.get("episode_guess"), srcs,
                                        editions=eds, part=film_part(args))
     mark_film_pieces(titles)
     if db["hit"]:
@@ -8193,12 +8132,10 @@ def apply_collection(cand, titles):
         what = "short film" if cand.get("shorts") else "film"
         t["role"], t["note"] = Role.FEATURE, "%s %d: %s (%s)" % (what, k, it["name"], it.get("year") or "?")
         t.pop("episode_index", None)
-        pn = plex_names({"kind": "movie", "name": it["name"], "year": it["year"], "imdb_id": it["imdb_id"]})
+        pn = naming.plex_names({"kind": "movie", "name": it["name"], "year": it["year"], "imdb_id": it["imdb_id"]})
         if not pn:                                   # not on IMDb: a plain Plex folder of its name
-            safe = re.sub(r'[<>"/\\|?*]', "", re.sub(r"\s*:\s*", " - ", it["name"])).strip()
-            folder = "%s (%s)" % (safe, it["year"]) if it.get("year") else safe
-            pn = ["%s/%s.mkv" % (folder, folder)]
-        names += ["%-14s -> " % it["title_id"] + n.split(" -> ")[-1] for n in pn]
+            pn = [naming.plain_film_file(it["name"], it.get("year"))]
+        names += [naming.name_line(it["title_id"], n.split(naming.NAME_ARROW)[-1]) for n in pn]
     for v in cand.get("versions") or []:
         t = byid[v["title_id"]]
         # (as long as a film's title, but its very video: a copy, not a second version)
@@ -10487,7 +10424,7 @@ def submission_steps(pk, pt):
     step(N_("Identify the titles"), warn=warn, notes=notes, after=after,
          titles=[("%02d" % l["source"] if isinstance(l["source"], int) else str(l["source"] or ""),
                   l["type"] or "", l["title"] or "",
-                  (_ep_code(int(l["season"]), episode_numbers(l["episode"])) or "") if l["season"] and l["episode"]
+                  (naming.episode_code(int(l["season"]), episode_numbers(l["episode"])) or "") if l["season"] and l["episode"]
                   else "") for l in sent],
          # (the words a menu prints under a title's button: their form's optional Description, beside each)
          descriptions=[l.get("description") or "" for l in sent])

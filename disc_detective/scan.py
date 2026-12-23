@@ -23,6 +23,7 @@ import time
 
 from . import core as di
 from . import i18n
+from . import naming
 from .kinds import Role, Type, join_title
 
 
@@ -1868,7 +1869,7 @@ class Scan:
         """The cut of the film the disc is known to hold, as a name gives it ("Extended Edition"), or None: an edition
         the scan's names give its film (core.lone_cut's) or a film label of yours. Cut words only (core.cut_in): which
         subtitle files to fetch first (subdl.ranked)."""
-        named = [m.group(1) for n in rep.get("plex_names") or [] for m in [re.search(r"\{edition-([^}]*)\}", n)] if m]
+        named = [e for e in map(naming.edition_of, rep.get("plex_names") or []) if e is not None]
         mine = [lab.get("title") for lab in (rep.get("labels") or {}).values() if lab.get("type") == Type.MAIN_MOVIE]
         return next(filter(None, map(di.cut_in, named + mine)), None)
 

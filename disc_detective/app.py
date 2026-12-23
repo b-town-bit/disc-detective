@@ -40,7 +40,8 @@ from . import tools
 from .scan import (detected_for, discdb_item, discdb_items, found_by_menus, menu_title_id, short_films,
                    title_word, NOT_IN_MENUS, ROLE_TYPES)
 from .makemkv import MAKEMKV_SWITCHES, makemkv_source
-from .plan import (RIP_ROLES, EXTRA_FOLDERS, EXTRA_SUFFIXES, clean, described, episode_dest, collection_extras, all_labels, linked_episode, extra_dest, episode_files, linked_dest, plan_rip, edition_label, FULLSCREEN_RE, fullscreen, extras_homes, preview_titles, own_edition, rip_path, unique_path)
+from .plan import collection_extras, all_labels, plan_rip, preview_titles
+from . import naming
 from . import theme as th
 
 APP = "Disc Detective"
@@ -196,13 +197,11 @@ def scan_names(rep):
     """The scan's guessed episodes, from the names it would save them as: {title id: {"season",
     "episode", "title"}} ("Psych - s01e02 - The Spelling Bee.mkv")."""
     out = {}
-    for n in (rep or {}).get("plex_names") or []:
-        src, _x, dest = n.partition(" -> ")
-        m = re.search(r"\bs(\d+)e(\d+)((?:-e\d+)*)(?: - (.+?))?\.\w+$", dest.strip(), re.I)
-        if m:
-            more = [int(x) for x in re.findall(r"\d+", m.group(3))]
-            episode = di.episode_value(", ".join(map(str, [int(m.group(2))] + more)))
-            out[src.strip()] = {"season": int(m.group(1)), "episode": episode, "title": m.group(4) or ""}
+    for src, dest in naming.name_lines((rep or {}).get("plex_names")):
+        named = naming.episode_named(dest)
+        if named:
+            season, numbers, title = named
+            out[src] = {"season": season, "episode": di.episode_value(", ".join(map(str, numbers))), "title": title}
     return out
 
 
@@ -3677,10 +3676,10 @@ def describe_plan(plan, custom):
             span = ""
         head = ui_n("Will rip {n} episode", "Will rip {n} episodes", len(eps)) + span
     elif roles.count(Role.FEATURE) > 1:
-        eds = [(re.search(r"\{edition-([^}]*)\}", p["dest"]), p["length"]) for p in plan if p["role"] == Role.FEATURE]
-        if all(m for m, _x in eds):     # one film in several editions (theatrical + extended, say)
+        eds = [(naming.edition_of(p["dest"]), p["length"]) for p in plan if p["role"] == Role.FEATURE]
+        if all(e is not None for e, _x in eds):     # one film in several editions (theatrical + extended, say)
             head = _("Will rip {n} editions: {editions}", n=len(eds),
-                     editions=", ".join("%s (%s)" % (m.group(1), n) for m, n in eds))
+                     editions=", ".join("%s (%s)" % (e, n) for e, n in eds))
         else:
             head = _("Will rip {n} films", n=roles.count("feature"))
     elif all(r == Role.EXTRA for r in roles):         # a film's special-features disc
