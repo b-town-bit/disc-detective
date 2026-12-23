@@ -2435,6 +2435,10 @@ EDITION_RE = re.compile(
     r"(?:\s+(?:ANNIVERSARY|ANNIV|COLLECTORS?|SPECIAL|DELUXE|LIMITED))*\s+(?:EDITION|ED|CUT|VERSION)\b")
 
 
+SHORTER_MOST = 3         # trailing words a name's search drops at most (shorter_queries)
+SHORTER_LEAST = 2        # words a shorter search keeps at least
+
+
 EDITION_SPELLED = {"ED": "Edition", "ANNIV": "Anniversary", "DIR": "Director's", "DIRECTORS": "Director's",
                    "COLLECTORS": "Collector's"}
 
@@ -2450,6 +2454,56 @@ def edition_in(text):
     return " ".join(w.lower() if w[0].isdigit() else EDITION_SPELLED.get(w, w.capitalize()) for w in m.group().split())
 
 
+# an edition that's a cut of the film (it changes what plays), not a release's packaging ("Special", "Diamond",
+# "Steelbook"): only these name a lone film's Plex edition on their own (the user's, 2026-12-23)
+CUT_RE = re.compile(r"\b(?:extended|director's|unrated|uncut|theatrical|final)\b|\bcut$", re.I)
+
+
+def cut_in(text):
+    """The cut of the film a name gives (edition_in, of cut words alone: CUT_RE): "The Fellowship of the Ring:
+    Extended Edition" -> "Extended Edition"; "Diamond Edition", a release's packaging, -> None."""
+    ed = edition_in(text)
+    return ed if ed and CUT_RE.search(ed) else None
+
+
+def lone_cut(texts, film):
+    """The cut a disc's one film is, from the first of texts (its TheDiscDB title, the disc's own names, its volume
+    label) naming one (cut_in), or None. Never one the film's own name holds (an IMDb title with the cut in it is
+    that film, not an edition of it)."""
+    own = (cut_in(film) or "").lower()
+    return next((c for c in map(cut_in, texts) if c and c.lower() != own), None)
+
+
+# a part ending, as a label gives it: "pt" or "part", then a number, a number word or a Roman numeral ("- pt1",
+# ", Part Two", ": part II"); written back in one form on rip (film_file)
+PART_NUMBERS = {w: n for n, ws in enumerate((("1", "one", "i"), ("2", "two", "ii"), ("3", "three", "iii"),
+                                              ("4", "four", "iv"), ("5", "five", "v"), ("6", "six", "vi"),
+                                              ("7", "seven", "vii"), ("8", "eight", "viii")), 1) for w in ws}
+PART_TAIL = re.compile(r"(?:^|\s*[-\u2013\u2014,:]\s*|\s+)(?:pt|part)\.?\s*(%s)\s*$"
+                       % "|".join(sorted(PART_NUMBERS, key=len, reverse=True)), re.I)
+
+
+def part_tail(text, film=None):
+    """A name and the part of its film its ending gives (PART_TAIL): "Extended Edition - part 1" -> ("Extended
+    Edition", 1), "pt2" -> ("", 2); no ending -> (text, None). Never a part the film's own name ends in (film:
+    "Harry Potter and the Deathly Hallows: Part 1" -- its "Part 1" is its name, not half a disc's)."""
+    m = PART_TAIL.search(text or "")
+    if not m:
+        return text, None
+    part = PART_NUMBERS[m.group(1).lower()]
+    own = PART_TAIL.search(film or "")
+    if own and PART_NUMBERS[own.group(1).lower()] == part:
+        return text, None
+    return text[:m.start()].strip(), part
+
+
+def film_file(base, show, edition=None, part=None):
+    """A film's file in Plex's form: its folder, name, edition tag, then part ending ("Film (2001) {imdb-...}/Film
+    (2001) {edition-Extended Edition} - pt1.mkv", which Plex stacks as one film of that edition). Edition and part
+    stay plain values up to here: another media server's form would be another of these."""
+    return "%s/%s%s%s.mkv" % (base, show, " {edition-%s}" % edition if edition else "", " - pt%d" % part if part else "")
+
+
 # Labels the authoring tool or the OS fills in when nobody named the disc: no title in them,
 # so nothing to search for (LOGICAL_VOLUME_ID searched as "Logical Id" finds junk).
 PLACEHOLDER_LABEL = re.compile(
@@ -2462,8 +2516,21 @@ BONUS_WORDS = re.compile(r"\b(BONUS(\s+(DISC|FEATURES?|MATERIALS?))?|EXTRAS|SPEC
                          r"SUPPLEMENT(S|AL)?(\s+(DISC|FEATURES|MATERIAL))?)\b")
 
 
+def shorter_queries(query):
+    """A name's searches with 1 to SHORTER_MOST trailing words dropped, each its own search beside the whole one, for
+    a name that finds no title named like it (named_like; identify): what ends a disc's name that isn't the film's
+    ("EXT PT1", "PART ONE", "25 ANN ED", "TRILOGY", "DOJ") left off, however it's spelled, the whole name still
+    searched (Deathly Hallows Part 1 is a film's name). Never fewer than SHORTER_LEAST words, never one ending on a
+    small word (LABEL_STOP: "Fellowship Of The"). Benched on the user's confirmed discs
+    (temp/reader_outputs/label_search): 60 of 86 right from the label alone, 54 before; searched only when needed,
+    Last Man Standing keeps its whole name ("Last Man" found Lastman)."""
+    words = (query or "").split()
+    return [" ".join(words[:-n]) for n in range(1, SHORTER_MOST + 1)
+            if len(words) - n >= SHORTER_LEAST and words[-n - 1].lower() not in LABEL_STOP]
+
+
 def parse_label(label):
-    """Split a volume label into a search query plus season / disc hints."""
+    """Split a volume label (or a disc's own name) into a search query plus hints: season, disc, year."""
     if not label:
         return None
     raw = label.strip()
@@ -2687,7 +2754,8 @@ def ocr_phrases(lines, least=0.8):
     out = []
     for g in groups:
         ph = " ".join(t for t, _ in g)
-        if ph.lower() not in (x.lower() for x in out):
+        # (only small words: no title to search - Fellowship's thumbnail's logo read as "The")
+        if ph.lower() not in (x.lower() for x in out) and set(ph.lower().split()) - LABEL_STOP:
             out.append(ph)
     # and a stacked block's lines of two words or more, each on its own, biggest first: a blurb
     # and a quote stack up, the title in one of their lines (3 Ninjas Kick Back's "3 NINJAS KICK
@@ -3555,11 +3623,30 @@ def split_runon(con, query):
     return " ".join(words) if changed else None
 
 
+PICTURE_WORD_MOST = 55   # the best a title found by one word read off a picture, only part of its name, can score
+
+
+NAMED_LIKE = 0.9         # a title named this like a search (name_score, "The" aside): the search found it
+
+
+def imdb_types(kind):
+    """The IMDb title types a kind of disc is searched among."""
+    return (IMDB_TV_TYPES if kind == "tv" else IMDB_MOVIE_TYPES if kind == "movie"
+            else IMDB_MOVIE_TYPES + IMDB_SHORT_TYPES + ("tvSpecial",) if kind == "any film" else IMDB_KEEP_TYPES)
+
+
+def named_like(con, query, truncated, kind):
+    """Whether a search finds a title named like it (NAMED_LIKE), a leading "The" left off both: "Iron Giant" finds The
+    Iron Giant; "Fellowship Of The Ring Ext" finds nothing so named."""
+    bare = lambda s: re.sub(r"^the\s+", "", (s or "").strip().lower())
+    return any(name_score(bare(query), bare(r[2]), truncated) >= NAMED_LIKE
+               for r in imdb_search(con, query, truncated, imdb_types(kind)))
+
+
 def imdb_candidates(con, queries, kind, facts):
     """Rank IMDb titles with the same explainable signals as TMDB, plus popularity."""
     import math
-    types = (IMDB_TV_TYPES if kind == "tv" else IMDB_MOVIE_TYPES if kind == "movie"
-             else IMDB_MOVIE_TYPES + IMDB_SHORT_TYPES + ("tvSpecial",) if kind == "any film" else IMDB_KEEP_TYPES)
+    types = imdb_types(kind)
     master_year = int(facts["mastered"][:4]) if facts.get("mastered") else None
     best = {}
     queries = list(queries)
@@ -3599,9 +3686,16 @@ def imdb_candidates(con, queries, kind, facts):
             score += pop
             if votes:
                 why.append("%s votes" % format(votes, ","))
+            # (one word read off a picture, only part of this title's name: a guess to confirm -- Fellowship's opening
+            # read "Middle" of "Middle-earth", and Middle Men came out probable)
+            picture_word = (query or "").lower() in covered and len(query.split()) == 1 and ns < 1
+            if picture_word:
+                score = min(score, PICTURE_WORD_MOST)
+                why.append("only one word read off a picture")
             cand = {"kind": "tv" if ttype in IMDB_TV_TYPES else "movie", "imdb_id": tt(n), "_n": n,
                     "name": title, "year": year, "type": ttype, "runtime": runtime, "score": round(score, 1),
-                    "why": "; ".join(why), "source": "IMDb", "name_score": ns, "votes": votes}
+                    "why": "; ".join(why), "source": "IMDb", "name_score": ns, "votes": votes,
+                    "picture_word": picture_word}
             if n not in best or best[n]["score"] < cand["score"]:
                 best[n] = cand
     # Sequel numbers: AN_AMERICAN_TAIL_2 is "An American Tail: Fievel Goes West". Order the
@@ -3709,6 +3803,10 @@ def imdb_candidates(con, queries, kind, facts):
             c = best[ns[0]]
             c["score"] = round(c["score"] + 10, 1)
             c["why"] += "; far better known than other titles of that name"
+            if c.get("picture_word"):        # (still only a word off a picture)
+                c["score"] = min(c["score"], PICTURE_WORD_MOST)
+    for c in best.values():
+        c.pop("picture_word", None)
     out = sorted(best.values(), key=lambda c: -c["score"])[:5]
     return out
 
@@ -4750,8 +4848,18 @@ def season_from_dates(first_year, mastered):
     return None, None
 
 
-def plex_names(cand, season=None, episode_guess=None, sources=None, editions=None):
-    """Plex-style names with the IMDb id hint Plex's agents understand."""
+def film_part(args):
+    """Which part of its film a movie disc's feature is, or None: the dialogue's, by where its words fall in the film's
+    subtitles (dialogue.part_of) -- as an episode's parts are named. Never from the disc's name: "Part 1" can be the
+    film's own (Deathly Hallows), a split disc may say "PT1" or "Part One"."""
+    return (getattr(args, "credits_answer", None) or {}).get("part")
+
+
+def plex_names(cand, season=None, episode_guess=None, sources=None, editions=None, part=None):
+    """Plex-style names with the IMDb id hint Plex's agents understand. editions: {source: edition}, each named
+    {edition-...}, one folder (Plex's version picker). part: which part of its film a movie disc's lone feature is
+    (film_part), named "- pt1" after any edition, Plex's own way, so its parts stack as one film ("{edition-Extended
+    Edition} - pt1"); never with several features (a disc of several cuts holds whole films)."""
     if not cand or not cand.get("imdb_id"):
         return None
     safe = lambda s: re.sub(r'[<>"/\\|?*]', "", re.sub(r"\s*:\s*", " - ", s or "")).strip()
@@ -4759,10 +4867,11 @@ def plex_names(cand, season=None, episode_guess=None, sources=None, editions=Non
     sources = list(sources or [])
     tag = lambda i: ("%-14s -> " % sources[i]) if i < len(sources) else ""
     if cand["kind"] == "movie":
+        pt = part if len(sources) <= 1 else None
+        show = base.split(" {")[0]
         if editions:          # one folder, one file per edition: Plex shows them as versions of the film
-            return [tag(i) + base + "/" + base.split(" {")[0] + " {edition-%s}.mkv" % safe(editions[src])
-                    for i, src in enumerate(sources)]
-        return [tag(0) + base + "/" + base.split(" {")[0] + ".mkv"]
+            return [tag(i) + film_file(base, show, safe(editions[src]), pt) for i, src in enumerate(sources)]
+        return [tag(0) + film_file(base, show, part=pt)]
     names = []
     for i, g in enumerate((episode_guess or {}).get("guess", [])):
         code, _, title = g.partition(" ")
@@ -7092,12 +7201,13 @@ def identify(root, args):
         else:
             s = parse_bluray(base)
             bd_meta = s["meta"]
-            # and the name its menu project gives itself (Sony's: "Muppets_From_Space"), searched
-            # as the disc's own name too: a label saying nothing (LOGICAL_VOLUME_ID) or in shorthand (HP4)
+            # and the names its menu files give themselves (Sony's project: "Muppets_From_Space"; Warner's header:
+            # "Lord of the Rings, The Fellowship of the Ring"), searched as the disc's own names too: a label saying
+            # nothing (LOGICAL_VOLUME_ID) or in shorthand (HP4, FOTR_PT1)
             from . import bdmenus
-            project = bdmenus.project_title(root)
-            if project and project.lower() not in (n.lower() for n in bd_meta["names"]):
-                bd_meta = dict(bd_meta, names=list(bd_meta["names"]) + [project], project=project)
+            for project in bdmenus.menu_file_titles(root):
+                if project.lower() not in (n.lower() for n in bd_meta["names"]):
+                    bd_meta = dict(bd_meta, names=list(bd_meta["names"]) + [project], project=bd_meta.get("project") or project)
             rep["bd_meta"] = {k: v for k, v in bd_meta.items() if k != "thumbnails"}
         titles = s["titles"]
         kind, obfuscated = classify(titles, fmt)
@@ -7190,6 +7300,7 @@ def identify(root, args):
         queries.append((lp["query"], lp["maybe_truncated"]))
     if lp and lp.get("alt_query"):
         queries.append((lp["alt_query"], lp["maybe_truncated"]))
+    names = {q.lower() for q, _tr in queries if q}     # (the disc's own names: searched shorter if need be, below)
     for ph in rep["cover_ocr"] or []:
         queries.append((ph[:60], False))     # each phrase on its own: the title is one of them
     # A confirmed answer (your library or TheDiscDB) still goes through IMDb, so the rip
@@ -7368,6 +7479,11 @@ def identify(root, args):
                         picked = discdb_collection(con, titles, db["hit"], facts,
                                                    collection_name(own["query"]) if own.get("query") else None,
                                                    film_imdb) or picked
+                    if not picked:
+                        more = [(short, False) for q, tr in queries if q.lower() in names
+                                and not named_like(con, q, tr, kind) for short in shorter_queries(q)]
+                        queries += [m for m in more if m[0].lower() not in (q.lower() for q, _tr in queries)]
+                        rep["search_queries"] = [q for q, _ in queries]
                     rep["candidates"] = [picked] if picked else imdb_candidates(con, queries, kind, facts)
                     if picked and picked.get("kind") == "movie" and kind == "tv" and anchor and not menu_answer \
                             and pt["season"] is None and not pt.get("films") and as_short_film(titles, picked):
@@ -7608,7 +7724,7 @@ def identify(root, args):
         order = [t["id"] for t in sorted(eps, key=lambda t: t.get("episode_index") or 0)]
         name = lambda numbers: episode_name(top["imdb_id"], season, "-".join(map(str, numbers)), "aired",
                                             getattr(args, "tvmaze_dir", None), not args.offline, args.imdb_dir)
-        rep["episode_guess"] = dialogue.episode_guess(order, told["picks"], season, name) \
+        rep["episode_guess"] = dialogue.episode_guess(order, told["picks"], season, name, told.get("parts")) \
             or rep.get("episode_guess") or {}
     if rep.get("episode_guess", {}).get("guess") and rep.get("season_note"):
         g = rep["episode_guess"]
@@ -7735,11 +7851,17 @@ def identify(root, args):
             eds = editions(titles, rep["candidates"][0]["name"])
             if eds:
                 srcs = list(eds)
+            elif srcs:
+                # one film: its Plex edition when a name says which cut it is (LotR's "Extended Edition")
+                feature = next(t for t in titles if t["id"] == srcs[0])
+                cut = lone_cut([feature.get("discdb_title")] + list((rep.get("bd_meta") or {}).get("names") or [])
+                               + [rep.get("label")], rep["candidates"][0]["name"])
+                eds = {srcs[0]: cut} if cut else {}
         else:
             srcs = [t["id"] for t in sorted((t for t in titles if t.get("episode_index")),
                                             key=lambda t: t["episode_index"])]
         rep["plex_names"] = plex_names(rep["candidates"][0], season, rep.get("episode_guess"), srcs,
-                                       editions=eds)
+                                       editions=eds, part=film_part(args))
     mark_film_pieces(titles)
     if db["hit"]:
         icon = None
@@ -10070,7 +10192,7 @@ def release_edition(root, label=None, cover=True):
     else:
         from . import bdmenus
         meta = read_bd_meta(base)
-        names = meta["names"] + [n for n in (bdmenus.project_title(root),) if n]
+        names = meta["names"] + bdmenus.menu_file_titles(root)
     for text, where in [(n, "its own name") for n in names] + [(volume_label(root) or label, "its volume label")]:
         if edition_in(text):
             return {"name": edition_in(text), "from": where, "text": text}

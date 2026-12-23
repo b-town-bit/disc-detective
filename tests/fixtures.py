@@ -46,6 +46,10 @@ def build_imdb(d):
         return s
 
     add("movie", "Maverick", 1994, 127, 120000)
+    # (Fellowship's extended part 1, 106 min: a one-word namesake as long as the disc, read off its opening)
+    add("movie", "The Lord of the Rings: The Fellowship of the Ring", 2001, 178, 2259316)
+    add("movie", "Middle Men", 2009, 105, 39162)
+    add("movie", "Middle", 2017, 90, 40)
     add("movie", "Top Gun: Maverick", 2022, 130, 700000)
     add("tvSeries", "Maverick", 1957, 60, 6000, end=1962)
     add("movie", "Anastasia", 1997, 94, 160000)

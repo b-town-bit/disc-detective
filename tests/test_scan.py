@@ -865,26 +865,69 @@ def test_a_known_disc_is_told_at_once_and_the_scan_goes_on(tmp_path, monkeypatch
 
 def test_menu_files_follow_detect_titles(tmp_path, monkeypatch):
     """Mulan BD, 2026-12-11: its menu files' button pictures, read by OCR, took 13 s of every scan -- as long as a
-    crawl, behind no setting. A Blu-ray's menu files (any reader's) read in a scan only as Detect titles is set;
-    Detect titles asked reads them first, whichever reader's, the crawl only if they name nothing."""
+    crawl, behind no setting. Since 2026-12-22 (the user's: file_reader_timing, ~1 s): a Blu-ray's menu files'
+    plain words read in every scan, their pictures only as Detect titles is set; Detect titles asked reads them,
+    pictures too, whichever reader's, the crawl only if they name nothing."""
     said = []
     monkeypatch.setattr(core, "same_disc", lambda root, h: True)
     rep0 = {"content_hash": "CD" * 16, "format": "Blu-ray", "kind": "movie", "path": str(tmp_path), "titles": [],
             "discdb": {"hit": {"title": "Mulan", "year": 1998}}, "labels": {}, "candidates": [], "facts": {}}
     s = _quiet_scan(tmp_path, rep0, said)
-    s.bd_menus = lambda drive, args, rep: said.append("files") or True
-    s.menu_files = lambda rep: said.append("files")
+    s.bd_menus = lambda drive, args, rep, pictures=True: said.append(("files", pictures)) or True
+    s.menu_files = lambda rep, pictures=True: said.append(("tv files", pictures))
     s.run(str(tmp_path))
-    assert "files" not in said                                  # (Detect titles not set: not read)
+    assert ("files", False) in said and ("tv files", False) in said      # (Detect titles not set: plain words)
+    assert ("files", True) not in said and ("tv files", True) not in said
     said.clear()
     s.detect = lambda drive, args, rep: pytest.fail("crawled though its files named its titles")
     s.command("detect", str(tmp_path), state=dict(rep0))
-    assert said.count("files") == 1 and "found" in said
+    assert said.count(("files", True)) == 1 and "found" in said
     said.clear()
-    s.bd_menus = lambda drive, args, rep: said.append("files") or False      # (no reader fits: the crawl)
+    s.bd_menus = lambda drive, args, rep, pictures=True: said.append("files") or False      # (no reader fits: the crawl)
     s.detect = lambda drive, args, rep: said.append("crawl") or rep
     s.command("detect", str(tmp_path), state=dict(rep0))
     assert [x for x in said if x in ("files", "crawl")] == ["files", "crawl"]
+
+
+def test_plain_menu_files_open_no_picture_and_never_undo_a_label(tmp_path, monkeypatch):
+    """2026-12-22: a scan with Detect titles off reads a Blu-ray's menu files' plain words, no picture opened (no
+    read, no place for button pictures, no OCR dictionary). It names only titles nothing has labelled: Enchanted's
+    deleted scene, named off its button's picture by an earlier Detect titles, keeps that name -- the plain
+    words ("Lock Hair") never put it back."""
+    import types
+    from disc_detective import bdmenus
+    given = []
+    monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
+    monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
+    for name in ("wb_film", "layout_film", "table_film", "code_table_film"):
+        monkeypatch.setattr(bdmenus, name, lambda root, read, crops: ([], {}))
+    entries = [{"name": "FPL_MainFeature", "playlist": "00001.mpls", "fps": None, "seconds": None},
+               {"name": "SF_DS_1", "playlist": "00008.mpls", "fps": None, "seconds": None},
+               {"name": "SF_B_0", "playlist": "00002.mpls", "fps": None, "seconds": None}]
+
+    def streams(root, read=None, crops=None):
+        given.append((read, crops))
+        return entries, {"00008.mpls": "Lock Hair", "00002.mpls": "Bloopers"}
+    monkeypatch.setattr(bdmenus, "streams_film", streams)
+    monkeypatch.setattr(bdmenus, "project_pieces", lambda titles, labels: {})
+    monkeypatch.setattr(bdmenus, "project_play_alls", lambda titles, entries: [])
+    monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
+    s = scan.Scan()
+    s.menu_dictionary = lambda rep, args, log: pytest.fail("the OCR's dictionary made with no picture to read")
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    h = "F7B687EB" + "0" * 24
+    core.set_label(con, h, "00008.mpls", "Extra", "A Lock Of Prince Edward's Hair", source=core.LABEL_MENUS)
+    rep = {"format": "Blu-ray", "content_hash": h, "kind": "movie", "candidates": [], "best_guess": "Enchanted (2007)",
+           "discdb": {"hit": None}, "labels": core.get_labels(con, h),
+           "titles": [{"id": "00001.mpls", "role": "feature", "duration": 7113, "clip_list": "00001"},
+                      {"id": "00008.mpls", "role": "extra", "duration": 90, "clip_list": "00008"},
+                      {"id": "00002.mpls", "role": "extra", "duration": 200, "clip_list": "00002"}]}
+    s.bd_menus("E:\\", types.SimpleNamespace(library=con, imdb_dir=str(tmp_path)), rep, pictures=False)
+    assert given == [(None, None)]
+    saved = core.get_labels(con, h)
+    assert saved["00008.mpls"]["title"] == "A Lock Of Prince Edward's Hair"
+    assert "00008.mpls" not in (rep.get("detected") or {}) and "00002.mpls" in rep["detected"]
+    con.close()
 
 
 def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
@@ -1358,7 +1401,7 @@ def talking(monkeypatch, tmp_path, verdicts=None, picks=None, *words):
 
     class Talk:
         def __init__(self):
-            self.judged, self.packs = {}, {}
+            self.judged, self.packs, self.parts = {}, {}, {}
 
         def film(self, title, films, check=None):
             for f in films:
@@ -1405,6 +1448,16 @@ def test_a_film_its_dialogue_matches_is_the_discs_before_any_credits(monkeypatch
     assert answer["winner"]["imdb_id"] == "tt2" and "99%" in answer["why"]
     assert list(asked["identified"][0]["credits_per_title"]) == ["00001.mpls"]
     assert not s.credits_wanted(got) and not s.dialogue_wanted(args, got)
+
+
+def test_the_dialogue_says_which_part_of_its_film_a_title_is(monkeypatch, tmp_path):
+    """A film over two discs: the part the dialogue placed the title as (dialogue.part_of) goes with its answer, for
+    its file's name (core.film_part)."""
+    s, asked = talking(monkeypatch, tmp_path, {"tt2": 0.99})
+    args = s.args()
+    s.dialogue_check(args, guessed()).parts["00001.mpls"] = 2
+    s.dialogue("E:\\", args, guessed())
+    assert asked["identified"][0]["credits_answer"]["part"] == 2
 
 
 def test_the_dialogue_is_only_compared_with_a_key_and_a_guess(monkeypatch, tmp_path):
@@ -1490,7 +1543,7 @@ def test_a_shows_episodes_are_told_by_their_dialogue(monkeypatch, tmp_path):
     assert [t["id"] for t in s.episodes_due(args, shows_disc())] == ["Title 3", "Title 4"]
     s.dialogue("E:\\", args, shows_disc())
     assert asked["identified"][0]["dialogue_episodes"] == {
-        "show": "tt0108778", "season": 6, "picks": {"Title 3": (1,), "Title 4": (2,)}}
+        "show": "tt0108778", "season": 6, "picks": {"Title 3": (1,), "Title 4": (2,)}, "parts": {}}
     assert asked["identified"][0]["credits_answer"] is None                # (the show was sure already)
     assert not s.dialogue_wanted(args, shows_disc())                       # (told once a scan)
     s, _asked = talking(monkeypatch, tmp_path, {})

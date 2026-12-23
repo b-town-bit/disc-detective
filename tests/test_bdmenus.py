@@ -53,6 +53,45 @@ def test_the_program_that_runs_a_blu_rays_menus(tmp_path):
     assert bdmenus.project_title(str(tmp_path / "nowhere")) is None
 
 
+def test_warners_menu_file_header_names_its_film(tmp_path):
+    """LotR UK extended part 1 (2026-12-22): its label (FOTR_PT1-ish) said little, its Warner menu_base.prop's
+    header comment names the film -- searched as the disc's own name (menu_titles). The studio's codes, the file's
+    own words and what follows " - " left out; a header saying only what the file is (Arrow's "MENU_BASE", HP6's
+    "HP6 - Domestic English") none; a comment further in never."""
+    def disc(name, text):
+        (tmp_path / name / "BDMV" / "JAR" / "04518").mkdir(parents=True)
+        (tmp_path / name / "BDMV" / "JAR" / "04518" / "menu_base.prop").write_text(text)
+        return str(tmp_path / name)
+    rule = "#" * 40 + "\n"
+    lotr = disc("lotr", rule + "##### Lord of the Rings, The Fellowship of the Ring DIM1 - BD01 Menu Config ######\n"
+                        "x.type=Button\n")
+    assert bdmenus.wb_title(lotr) == "Lord of the Rings, The Fellowship of the Ring"
+    assert bdmenus.menu_file_titles(lotr) == ["Lord of the Rings, The Fellowship of the Ring"]
+    assert bdmenus.wb_title(disc("matrix", rule + "##\tMatrix Disc Menu - English\t##\n" + rule)) == "Matrix"
+    assert bdmenus.wb_title(disc("arrow", "#MENU_BASE\nx.type=Button\n")) is None
+    assert bdmenus.wb_title(disc("hp6", "## HP6   - Domestic English\n")) is None
+    assert bdmenus.wb_title(disc("deep", "x.type=Button\n# Lord of the Rings\n")) is None
+    assert bdmenus.wb_title(str(tmp_path / "nowhere")) is None and bdmenus.menu_file_titles(str(tmp_path / "nowhere")) == []
+
+
+def test_a_readers_playlists_are_each_opened_once(tmp_path, monkeypatch):
+    """Toy Story (2026-12-22, file_reader_timing): its code table opened each playlist up to three times, 506
+    opens, through separate readers of clips, lengths and pieces. One playlists() per reading: each file opened
+    once, whoever asks; one not read is None, no clips, 0 s, no pieces."""
+    from tests.fixtures import _bluray, T45
+    _bluray(str(tmp_path), {"00745.mpls": ([("00800", 0, 23 * T45)], 1)}, {"00800": 23})
+    root = str(tmp_path)
+    opened = []
+    real = open
+    monkeypatch.setattr("builtins.open", lambda path, *a, **k: opened.append(str(path)) or real(path, *a, **k))
+    pl = bdmenus.playlists(root)
+    clips, length = bdmenus.playlist_readers(root, pl)
+    pieces = bdmenus.playlist_pieces(root, pl)
+    assert clips(745) and length(745) and pieces(745)
+    assert sum(p.endswith("00745.mpls") for p in opened) == 1
+    assert clips(9) == [] and length(9) == 0 and pieces(9) == [] and pl(9) is None
+
+
 def index(first, top):
     """index.bdmv with this first play and top menu: "bdj" or "hdmv"."""
     obj = {"bdj": bytes([0x80, 0, 0, 0, 0x80, 0]) + b"00000" + b"\x00",

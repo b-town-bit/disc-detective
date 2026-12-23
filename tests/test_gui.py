@@ -3107,6 +3107,33 @@ def test_each_labelled_film_rips_to_its_own_folder_and_edition():
     assert dd_app.plan_rip(rep, dd_app.preview_titles(rep), False)[0]["dest"].endswith("/The Iron Giant (1999).mkv")
 
 
+def test_a_labels_part_follows_its_edition():
+    """LotR UK extended part 1 (2026-12-23), labelled "Extended Edition - pt1": the part is no piece of the edition's
+    name; it goes after the edition, Plex's order, so the two discs stack as one edition. Braces typed in a label
+    aren't doubled. A label naming the film itself keeps the scan's part (the dialogue's), with no edition."""
+    lotr = {"kind": "movie", "name": "The Lord of the Rings: The Fellowship of the Ring", "year": 2001,
+            "imdb_id": "tt0120737", "score": 100}
+    film = "The Lord of the Rings - The Fellowship of the Ring (2001)"
+    rep = {"format": "Blu-ray", "content_hash": "3" * 32, "discdb": {"hit": None}, "candidates": [lotr],
+           "plex_names": [], "scan_plex_names": ["00100.mpls      -> %s {imdb-tt0120737}/%s - pt1.mkv" % (film, film)],
+           "labels": {"00100.mpls": {"type": "MainMovie", "title": "Extended Edition - pt1"}},
+           "titles": [{"id": "00100.mpls", "role": "feature", "duration": 6600}]}
+    dest = lambda: dd_app.plan_rip(rep, dd_app.preview_titles(rep), False)[0]["dest"].split("/")[-1]
+    assert dest() == film + " {edition-Extended Edition} - pt1.mkv"
+    rep["labels"]["00100.mpls"]["title"] = "{edition-Extended Edition}"
+    assert dest() == film + " {edition-Extended Edition} - pt1.mkv"
+    rep["labels"]["00100.mpls"]["title"] = "Extended Edition - part 2"      # (any way of writing it: Plex's on rip)
+    assert dest() == film + " {edition-Extended Edition} - pt2.mkv"
+    rep["labels"]["00100.mpls"]["title"] = "The Lord of the Rings: The Fellowship of the Ring"
+    assert dest() == film + " - pt1.mkv"
+    # a film whose own name ends in a part: that's its name, no part of a disc
+    hp = "Harry Potter and the Deathly Hallows - Part 1 (2010)"
+    rep.update(candidates=[{"kind": "movie", "name": "Harry Potter and the Deathly Hallows: Part 1", "year": 2010,
+                            "imdb_id": "tt0926084", "score": 100}], scan_plex_names=[],
+               labels={"00100.mpls": {"type": "MainMovie", "title": "Harry Potter and the Deathly Hallows: Part 1"}})
+    assert dest() == hp + ".mkv"
+
+
 def test_a_shows_long_episodes_are_no_second_film():
     """Merlin (1998)'s two 91-minute parts were counted apart while the disc still looked like a film; the disc is
     a show's, so no second film is looked for or reported ("a second feature we couldn't name")."""
@@ -3568,7 +3595,7 @@ def test_a_disc_taken_out_mid_job_is_said_plainly(gui, monkeypatch):
     rep = {"path": "Z:\\", "format": "DVD", "content_hash": "A" * 32}
     monkeypatch.setattr(dd_app.di, "identify", lambda drive, args: dict(rep))
     for step in ("menu_style", "files_saved", "program_seen", "bd_menus"):
-        monkeypatch.setattr(dd_scan.Scan, step, lambda *a: None)
+        monkeypatch.setattr(dd_scan.Scan, step, lambda *a, **k: None)
     monkeypatch.setattr(dd_scan.Scan, "program_map", lambda self, drive, r: None)
     monkeypatch.setattr(dd_scan.Scan, "menus", lambda self, drive, args, r: r)
     monkeypatch.setattr(app, "disc_gone", lambda drive: True)
@@ -4025,7 +4052,7 @@ def test_detect_titles_reads_a_menu_project_again_with_no_stakeout(gui, monkeypa
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [{"name": "SF_Music_Video", "playlist": "00758.mpls"}])
     seen = []
 
-    def bd_seen(self, drive, args, rep):
+    def bd_seen(self, drive, args, rep, pictures=True):
         seen.append(drive)
         rep["detected"] = {"00758.mpls": {"type": "Music", "title": "Shining Star", "note": "its menu button"}}
         return True                                             # (its files named titles: no crawl)
@@ -4082,7 +4109,7 @@ def test_a_disc_taken_out_during_the_scans_stakeout_ends_the_scan(gui, monkeypat
     monkeypatch.setattr(dd_app.App, "maybe_first_run", lambda self: None)
     app = dd_app.App(root)
     monkeypatch.setattr(dd_scan.Scan, "stakeout_in_scan", lambda self, rep, vlc: True)
-    monkeypatch.setattr(dd_scan.Scan, "menu_files", lambda self, rep: None)
+    monkeypatch.setattr(dd_scan.Scan, "menu_files", lambda self, rep, pictures=True: None)
     monkeypatch.setattr(dd_scan.Scan, "stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Cancelled()))
     monkeypatch.setattr(dd_scan.Scan, "menus_witness", lambda self, drive, args, rep, staked=False: dict(rep, witnessed=True))
     rep = {"content_hash": "9" * 32, "format": "Blu-ray", "kind": "movie", "path": "E:\\", "titles": []}

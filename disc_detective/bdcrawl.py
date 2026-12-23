@@ -11,12 +11,15 @@ from . import bdmenus, i18n, menus
 from .kinds import Type
 
 
-def from_files(root, label, titles, log=print, read=None, out_dir=None):
+def from_files(root, label, titles, log=print, read=None, out_dir=None, pictures=True):
     """A TV disc's titles from its menu's own files (bdmenus.wb_menu), nothing played: what crawl gives,
     its readings saying exactly which episode each is. None for a disc with no such files. read: a
     picture to its words, for the extras' names and to check the episodes' (RapidOCR's, by default).
-    out_dir: each title's own button saved there, to look at in Edit titles."""
-    if read is None:
+    out_dir: each title's own button saved there, to look at in Edit titles. pictures False: the files'
+    plain words alone, no picture opened or read (a scan with Detect titles off), read and out_dir unused."""
+    if not pictures:
+        read, out_dir = None, None
+    elif read is None:
         read = lambda image: " ".join(t for t, _, _ in (menus.rapid_lines(image) or []))
     model = bdmenus.wb_menu(root, label, read, pictures=bool(out_dir))
     return model_readings(model, titles, log, out_dir) if model else None

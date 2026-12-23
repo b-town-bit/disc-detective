@@ -775,8 +775,8 @@ class Scan:
 
     def run(self, drive, args=None, state=None, menus_again=None):
         """The disc in drive identified, every step: core.identify, then what its program says its menus do, its
-        menus (a stakeout, as the steps say, or a first look), a Blu-ray's menu files (as Detect titles is set:
-        reads_menus), and its credits. A disc your case files or TheDiscDB name is told as soon as it's identified
+        menus (a stakeout, as the steps say, or a first look), a Blu-ray's menu files (their plain words always,
+        their button pictures read as Detect titles is set: reads_menus), and its credits. A disc your case files or TheDiscDB name is told as soon as it's identified
         (shown_early), the rest after. The report (core.identify's, the steps' word added). state: an earlier
         report, this disc's or not (a stakeout in it kept); menus_again: a fingerprint whose menus are to be read
         again (menus_witness). A disc taken out ends it (SystemExit, "the disc was removed")."""
@@ -793,8 +793,7 @@ class Scan:
             rep = self.menus(drive, args, rep)
             self.files_saved(args, rep)
             self.program_seen(rep, pmap)
-            if self.reads_menus(rep):
-                self.bd_menus(drive, args, rep)
+            self.bd_menus(drive, args, rep, pictures=self.reads_menus(rep))
             self.seen_before(args, rep)
             # (a piece only one language's versions play in that language, as they are: its audio, its preview)
             di.pieces_spoken(rep.get("titles") or [])
@@ -832,9 +831,10 @@ class Scan:
         rep.setdefault("facts", {})["cover_phrases"] = [ph[:60] for ph in rep["cover_ocr"]]
 
     def reads_menus(self, rep):
-        """Whether the scan reads a Blu-ray's menu files (bd_menus, menu_files): as Detect titles is set for the
-        disc (menus_wanted), or Detect titles asked. Every reader, plain text or pictures read: reading their
-        pictures takes as long as a crawl (the user's, 2026-12-11; test_menu_files_follow_detect_titles)."""
+        """Whether the scan reads a Blu-ray's menu files' pictures (bd_menus, menu_files: their buttons' words by
+        OCR): as Detect titles is set for the disc (menus_wanted), or Detect titles asked. Reading them takes as
+        long as a crawl (the user's, 2026-12-11); the files' plain words are read in every scan, ~1 s (the user's,
+        2026-12-22: file_reader_timing; test_menu_files_follow_detect_titles)."""
         return "detect" in self.forced or self.menus_wanted(rep)
 
     @contextlib.contextmanager
@@ -1317,11 +1317,13 @@ class Scan:
                            "the menu ({time:.1f} s)", played=len(pmap["plays"]), chained=len(pmap["chained"]), first=len(pmap["opening"]), time=time.time() - t0))
         return pmap
 
-    def bd_menus(self, drive, args, rep):
+    def bd_menus(self, drive, args, rep, pictures=True):
         """A Blu-ray's menus as its own files name its titles (bdmenus: Sony's BD-J framework's
         menu project, Muppets from Space): the menus' word on each, waiting for you in Edit titles
         as Detect titles' is on a DVD. Read off the disc's files; no VLC, no Java. Whether its files named any
-        titles."""
+        titles. pictures: its buttons' pictures read too (OCR, as Detect titles is set: reads_menus); else the
+        files' plain words alone (~1 s: file_reader_timing), naming only titles nothing has labelled yet -- the
+        menus' earlier word, read off their pictures, is never put back to a plainer one."""
         from . import bdmenus
         if not rep or rep.get("format") != "Blu-ray" or rep.get("kind") == "tv":
             return False
@@ -1330,25 +1332,26 @@ class Scan:
         from . import menus
         titles = None
 
-        def read(image, own=()):
+        def read_words(image, own=()):
             # (every reader's button art read one way, a crawled button's: put right by the film's people, the
             # dictionary and the words the disc's own files spell -- own: Enchanted's notes, "Rarate" Karate)
             return menus.read_picture(image, list(names) + list(own), is_word)
+        read, cut = (read_words, crops) if pictures else (None, None)   # (no picture opened without them)
         try:
-            titles, is_word, names = self.menu_dictionary(rep, args, lambda line: None)
+            titles, is_word, names = self.menu_dictionary(rep, args, lambda line: None) if pictures else (None, None, [])
             entries, texts = bdmenus.menu_project(drive), None
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
-                entries, texts = bdmenus.wb_film(drive, read, crops)
+                entries, texts = bdmenus.wb_film(drive, read, cut)
             if not entries:               # (a menu template in plain text files: Spider-Man's)
                 entries, texts = bdmenus.template_film(drive)
             if not entries:               # (a template's streams.xml alone, its buttons' art read: Enchanted's)
-                entries, texts = bdmenus.streams_film(drive, read, crops)
+                entries, texts = bdmenus.streams_film(drive, read, cut)
             if not entries:               # (its menu laid out in XML, its buttons' art read: The Great Mouse Detective's)
-                entries, texts = bdmenus.layout_film(drive, read, crops)
+                entries, texts = bdmenus.layout_film(drive, read, cut)
             if not entries:               # (a table of its playlists by name and role, its buttons' art read: Toy Story 3's)
-                entries, texts = bdmenus.table_film(drive, read, crops)
+                entries, texts = bdmenus.table_film(drive, read, cut)
             if not entries:               # (that table compiled into its code, its pages' button art read: Toy Story 2's)
-                entries, texts = bdmenus.code_table_film(drive, read, crops)
+                entries, texts = bdmenus.code_table_film(drive, read, cut)
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False
@@ -1362,16 +1365,18 @@ class Scan:
                                                 texts if texts is not None else bdmenus.menu_texts(drive, entries))
             finally:
                 con.close()
+            if not pictures:              # (only what's unlabelled: test_plain_menu_files_never_undo_a_label)
+                labels = {tid: lab for tid, lab in labels.items() if tid not in (rep.get("labels") or {})}
         except Exception as exc:          # (a nicety: never fail a scan over it)
             di.logger.info(i18n.log("the disc's menu project couldn't be read ({name}: {error})", name=type(exc).__name__, error=exc))
             return False
         finally:
             if titles is not None:
                 titles.close()
-        pictures = button_pictures(crops, texts or {}, rep.get("content_hash"),
+        shown = button_pictures(crops, texts or {}, rep.get("content_hash"),
                                    {e["playlist"]: e["trail"] for e in entries if e.get("trail")})
-        if pictures:
-            rep["menu_pictures"] = pictures
+        if shown:
+            rep["menu_pictures"] = shown
         by = {t["id"]: t for t in rep.get("titles") or []}
         before = {tid: (t.get("role"), t.get("note")) for tid, t in by.items()}
         pieces = bdmenus.project_pieces(rep.get("titles") or [], labels)
@@ -1586,11 +1591,14 @@ class Scan:
         h = rep.get("content_hash")
         before = self.before if self.before is not None and self.before.get("content_hash") == h else None
         raw = (before or {}).get("menu_raw")
-        if raw is None and self.reads_menus(rep):   # (a Blu-ray whose files list its menu, nothing played)
-            raw = self.menu_files(rep)
+        plain = False
+        if raw is None:                  # (a Blu-ray whose files list its menu, nothing played: its pictures read
+            plain = not self.reads_menus(rep)       # as Detect titles is set, its plain words always)
+            raw = self.menu_files(rep, pictures=not plain)
         if raw is not None:              # staked out already (the state's): kept (Detect titles makes a new one)
             args.title_phrases = menus.feature_phrases(raw, menus.menu_dir(h), di.word_checker(getattr(args, "imdb_dir", None)))
-            rep = self.menus_witness(drive, args, rep, staked=True)
+            # (files read without their pictures: no stakeout's pictures to read for the disc's name)
+            rep = self.menus_witness(drive, args, rep, staked=not plain)
             rep["menu_raw"] = raw
             rep["unreadable"] = list(raw.get("unreadable") or [])   # (where the disc wouldn't read: core.unreadable_titles)
             rep["menu_found"] = self.name_titles(raw, rep)
@@ -1650,10 +1658,11 @@ class Scan:
             di.logger.info(i18n.log("menus: nothing besides the film for them to name: no other title is long enough to be an extra"))
 
     @staticmethod
-    def menu_files(rep):
+    def menu_files(rep, pictures=True):
         """A Blu-ray's titles from its menu's own files (bdcrawl.from_files), or None: not such a disc.
         Whatever the scan took it for: its episodes say it's a show. Off the Tk thread. No VLC, no Java,
-        and never a reason for the scan to fail."""
+        and never a reason for the scan to fail. pictures: its buttons' pictures read (OCR) and saved; else
+        the files' plain words alone, no picture opened."""
         if rep.get("format") != "Blu-ray" or rep.get("from_sample") or not rep.get("path"):
             return None
         from . import bdcrawl
@@ -1661,7 +1670,8 @@ class Scan:
             from . import menus
             return bdcrawl.from_files(rep["path"], rep.get("label"), rep.get("titles") or [],
                                       lambda line: di.logger.info(i18n.log("menus: {line}", line=line.strip())),
-                                      out_dir=menus.menu_dir(rep["content_hash"]))
+                                      out_dir=menus.menu_dir(rep["content_hash"]) if pictures else None,
+                                      pictures=pictures)
         except Exception:
             di.logger.exception(i18n.log("reading the disc's menu files failed"))
             return None
@@ -1897,7 +1907,8 @@ class Scan:
         di.logger.info(i18n.log("the dialogue names {film} ({year}): {share:.0f}% of {title}'s words in its subtitles",
                                 film=film["name"], year=film.get("year"), share=100 * same, title=title["id"]))
         answer = {"winner": dict(film, type=film.get("type") or "movie"), "window": [], "by": "dialogue", "grabs": 0,
-                  "why": "what's said on the disc is in its subtitles (%.0f%%)" % (100 * same)}
+                  "why": "what's said on the disc is in its subtitles (%.0f%%)" % (100 * same),
+                  "part": self.talk.parts.get(title["id"]) if self.talk else None}   # (dialogue.part_of: film_part)
         self.said_films[title["id"]] = answer
         return self.identified_again(drive, args, rep, answer, {title["id"]: answer})
 
@@ -1911,7 +1922,8 @@ class Scan:
             if not picks:
                 continue
             args.dialogue_episodes = {"show": show["imdb_id"], "season": season,
-                                      "picks": {tid: numbers for tid, (numbers, _same) in picks.items()}}
+                                      "picks": {tid: numbers for tid, (numbers, _same) in picks.items()},
+                                      "parts": {tid: talk.parts[tid] for tid in picks if tid in talk.parts}}
             title = next(t for t in titles if t["id"] in picks)
             if not sure:
                 return self.dialogue_named(drive, args, rep, title, show, picks[title["id"]][1])

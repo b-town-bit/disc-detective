@@ -250,6 +250,46 @@ def project_title(root):
     return None
 
 
+WB_HEADER_READ = 4096                    # bytes: the top of menu_base.prop, where its header comment sits
+WB_HEADER_TAIL = re.compile(r"\s+-\s+.*$")                           # " - BD01 Menu Config", " - English"
+WB_HEADER_CODE = re.compile(r"\b[A-Z]+\d+\b")                        # the studio's codes: DIM1, BD01, HP6
+WB_HEADER_WORDS = re.compile(r"\b(?:disc|menu|config|base)\b", re.I)  # what the file is, not the film
+
+
+def wb_title(root):
+    """The name Warner's menu file gives itself in its header comment, its film's as a rule (menu_base.prop's first
+    line, "## Lord of the Rings, The Fellowship of the Ring DIM1 - BD01 Menu Config ##"): "Lord of the Rings, The
+    Fellowship of the Ring"; None without one, or one saying only what the file is (Arrow's "MENU_BASE", HP6's
+    "HP6 - Domestic English"). As project_title, a name to search by. The English menu's (_wb_folders); only a
+    comment heading the file, never a line further in."""
+    folder, _shared = _wb_folders(root)
+    if not folder:
+        return None
+    try:
+        with open(os.path.join(folder, "menu_base.prop"), "rb") as fh:
+            top = fh.read(WB_HEADER_READ).decode("latin1")
+    except OSError:
+        return None
+    for line in top.splitlines():
+        if not line.strip():
+            continue
+        if not line.lstrip().startswith("#"):
+            return None                        # (past its header: a setting, not the file's name)
+        text = line.strip("#*=-_ \t\r").replace("_", " ")
+        if not re.search(r"[A-Za-z]", text):
+            continue                           # (a rule of #s)
+        text = WB_HEADER_WORDS.sub(" ", WB_HEADER_CODE.sub(" ", WB_HEADER_TAIL.sub("", text)))
+        text = re.sub(r"\s+", " ", text).strip(" ,-")
+        return text if re.search(r"[A-Za-z]{3}", text) else None
+    return None
+
+
+def menu_file_titles(root):
+    """The names a disc's menu files give themselves, to search by beside its label and metadata: Sony's project
+    (project_title), Warner's header (wb_title); [] for none. Plain files only, read in every scan (~40 ms)."""
+    return [n for n in (project_title(root), wb_title(root)) if n]
+
+
 def _props(path):
     """A menu file's lines ("episode01.playlistNumber=51") as {"episode01": {"playlistNumber": "51"}}."""
     out = {}
@@ -482,9 +522,10 @@ def wb_film(root, read=None, crops=None):
     for t in titles:
         if places.get(t["num"], {}).get("trail"):
             t["trail"] = places[t["num"]]["trail"]
-    clips, length = playlist_readers(root)
+    pl = playlists(root)
+    clips, length = playlist_readers(root, pl)
     return model_entries({"film": film, "titles": titles}, clips, crops=crops, length=length,
-                         pieces=playlist_pieces(root))
+                         pieces=playlist_pieces(root, pl))
 
 
 # ---- a menu template kept in plain text files (Spider-Man's Blu-ray: streams.xml, template.xml and
@@ -581,9 +622,10 @@ def template_film(root):
                        "under": menutree.heading(tree, btn["page"]) or "", "whole": play_all, "text_whole": True,
                        "name": ("SF_Play_All_" if play_all else "SF_") + btn["video"],
                        **({"trail": places[num]["trail"]} if places.get(num, {}).get("trail") else {})})
-    clips, length = playlist_readers(root)
+    pl = playlists(root)
+    clips, length = playlist_readers(root, pl)
     return model_entries({"film": {"num": feature}, "titles": titles}, clips, length=length,
-                         pieces=playlist_pieces(root))
+                         pieces=playlist_pieces(root, pl))
 
 
 TEMPLATE_DEPTH = 6        # (pages nested deeper than this under <menus> not followed: a loop's guard)
@@ -953,9 +995,10 @@ def streams_film(root, read=None, crops=None):
                 t["picture"] = place["picture"]
                 if own_read:
                     t["trail"] = place["trail"]
-    clips, length = playlist_readers(root)
+    pl = playlists(root)
+    clips, length = playlist_readers(root, pl)
     return model_entries({"film": {"num": feature} if feature else None, "titles": titles}, clips, own_read, crops,
-                         length=length, pieces=playlist_pieces(root))
+                         length=length, pieces=playlist_pieces(root, pl))
 
 
 # ---- a table of the disc's playlists, each by name and role, in plain text (Toy Story 3's Blu-ray: Playlist.prp,
@@ -1674,9 +1717,10 @@ def table_film(root, read=None, crops=None):
     for t in titles:
         if read and t["num"] in places:
             t["trail"] = places[t["num"]]["trail"]
-    clips_of, length = playlist_readers(root)
+    pl = playlists(root)
+    clips_of, length = playlist_readers(root, pl)
     return model_entries({"film": film, "versions": versions, "titles": titles}, clips_of, crops=crops, length=length,
-                         pieces=playlist_pieces(root))
+                         pieces=playlist_pieces(root, pl))
 
 
 # ---- the same table of playlists by role, compiled into the menu's code (The Sorcerer's Apprentice's and Toy
@@ -3006,19 +3050,13 @@ def code_table_film(root, read=None, crops=None):
     the menus' Play All (Toy Story 2's 378: 375, 376 and 377 back to back). Intros, warnings, cards, the menu: the
     scan's. Each extra named by its button (code_names: read, a picture to its words, reads them), or unnamed,
     yours to name. ([], {}) for another kind of disc."""
-    from . import core, menunotes
+    from . import menunotes
     languages, audio = {}, {}
     rows = code_table(root, languages, audio)
     if not rows:
         return [], {}
-    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
-
-    def clips(num):
-        try:
-            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                return [c for c, *_ in core.parse_mpls(fh.read())["items"]]
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
-            return []
+    pl_dir, pl = os.path.join(root, "BDMV", "PLAYLIST"), playlists(root)
+    clips, length = playlist_readers(root, pl)
     feature = next(num for num, kind in rows if kind == CODE_FILM_ROLE)
     # (its language, "spoken", and the audio stream the menu plays it with, its number in the playlist: a dub's
     # own, by the menu's, to preview and rip it with)
@@ -3049,7 +3087,7 @@ def code_table_film(root, read=None, crops=None):
             named, unders, cut, played, trails = {}, {}, {}, {}, {}
     if crops is not None:                               # (each title's button picture: "00251.mpls")
         crops.update(("%05d.mpls" % num, image) for num, image in cut.items())
-    played_ads = _played_ads(played, languages.get(feature), clips, [num for num, _kind in rows], pl_dir)
+    played_ads = _played_ads(played, languages.get(feature), clips, [num for num, _kind in rows], pl)
     ready = []
     for num, entry in played_ads.items():
         if num not in seen or num in {n for n, _role in extras}:
@@ -3059,7 +3097,7 @@ def code_table_film(root, read=None, crops=None):
                     "under": unders.get(num), "notes": [n["text"] for n in notes.get(num, ())]},
                    **({"trail": trails[num]} if trails.get(num) else {}))
               for num, role in extras if num not in played_ads]
-    titles = language_copies(titles, pl_dir, languages.get(feature))
+    titles = language_copies(titles, pl_dir, languages.get(feature), pl)
     # (the menu's own: its logo, a warning, a card, its set-up pictures -- Toy Story's "maximizerGamma", five minutes
     # of a test pattern -- by the table's own word for it; or a role it has no word for, where it names its extras'
     # -- not one of them: Finding Nemo's audio set-up, 307 to 310, roles 38 and 39 of its numbered table)
@@ -3067,24 +3105,24 @@ def code_table_film(root, read=None, crops=None):
     machinery = [(num, role) for num, role in rows if num not in seen and role != CODE_FILM_ROLE
                  and (named_extras or not re.fullmatch(r"role\d+", role))]
     return model_entries({"film": dict({"num": feature}, **spoken(feature)), "versions": versions, "ready": ready,
-                          "titles": titles, "machinery": machinery}, clips, length=playlist_readers(root)[1],
-                         pieces=playlist_pieces(root))
+                          "titles": titles, "machinery": machinery}, clips, length=length,
+                         pieces=playlist_pieces(root, pl))
 
 
-def language_copies(titles, pl_dir, spoken=None):
+def language_copies(titles, pl_dir, spoken=None, playlist=None):
     """A menu's extras with each one's copies in other languages ("copies": [{"num", "language"}], model_entries'):
     a copy the same clip lengths, one for one in order, with no audio language in common, and no words of its own
     but its original's -- Aladdin's Song Selection: 720 to 727 French and Spanish, 710 to 717 English, each song
     its own clips. The original the one in the film's language (spoken: "English"), else the first. Its language
-    its audio's ("French, Spanish": one copy for the menus' two). titles: model_entries' titles, copies taken out."""
+    its audio's ("French, Spanish": one copy for the menus' two). titles: model_entries' titles, copies taken out.
+    playlist: a playlists() already made for this reading, shared (else pl_dir's read here)."""
     from . import core
     code = core.language_code(spoken)
+    playlist = playlist or _playlists_in(pl_dir)
 
     def read(num):
-        try:
-            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                p = core.parse_mpls(fh.read())
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
+        p = playlist(num)
+        if p is None:
             return None
         langs = [a.get("lang") for a in p["video"].get("audio") or [] if a.get("lang")]
         return tuple(round((b - a) / 45000) for _c, a, b in p["items"]), list(dict.fromkeys(langs))
@@ -3110,11 +3148,18 @@ def language_copies(titles, pl_dir, spoken=None):
 # ---- the middle piece: what any menu's files say, in one shape (a menu model), made into the menu project's
 # entries for project_labels -- each reader only finds it (code_table_film, layout_film) ----
 
-def playlist_readers(root):
-    """A disc's playlists, each read once: (clips, length) -- by its number, its clips ["00016"] and its running
-    time, s (0 for one not read)."""
+def playlists(root):
+    """A disc's playlists, each read and parsed once however many ask (a reader's clips, lengths, pieces, ads and
+    copies): by its number, core.parse_mpls's dict, or None for one that can't be read. Made for one reading of a
+    disc's menus, never kept past it: another disc in the same drive has other playlists. (Toy Story's code table
+    opened each playlist up to three times, 506 opens: file_reader_timing.)"""
+    return _playlists_in(os.path.join(root, "BDMV", "PLAYLIST"))
+
+
+def _playlists_in(pl_dir):
+    """playlists() of a PLAYLIST folder itself."""
     from . import core
-    pl_dir, read_pl = os.path.join(root, "BDMV", "PLAYLIST"), {}
+    read_pl = {}
 
     def playlist(num):
         if num not in read_pl:
@@ -3124,25 +3169,22 @@ def playlist_readers(root):
             except (OSError, ValueError, KeyError, IndexError, struct.error):
                 read_pl[num] = None
         return read_pl[num]
+    return playlist
+
+
+def playlist_readers(root, playlist=None):
+    """A disc's playlists' clips and lengths: (clips, length) -- by its number, its clips ["00016"] and its running
+    time, s (0 for one not read). playlist: a playlists() already made for this reading, shared."""
+    playlist = playlist or playlists(root)
     return (lambda num: [c for c, *_ in (playlist(num) or {}).get("items") or []],
             lambda num: (playlist(num) or {}).get("duration") or 0)
 
 
-def playlist_pieces(root):
-    """A disc's playlists' pieces, each read once: by its number, [(clip, in, out)] -- which part of each clip
-    it plays (45 kHz ticks)."""
-    from . import core
-    pl_dir, read_pl = os.path.join(root, "BDMV", "PLAYLIST"), {}
-
-    def pieces(num):
-        if num not in read_pl:
-            try:
-                with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                    read_pl[num] = [tuple(x[:3]) for x in core.parse_mpls(fh.read())["items"]]
-            except (OSError, ValueError, KeyError, IndexError, struct.error):
-                read_pl[num] = []
-        return read_pl[num]
-    return pieces
+def playlist_pieces(root, playlist=None):
+    """A disc's playlists' pieces: by its number, [(clip, in, out)] -- which part of each clip it plays (45 kHz
+    ticks); [] for one not read. playlist: a playlists() already made for this reading, shared."""
+    playlist = playlist or playlists(root)
+    return lambda num: [tuple(x[:3]) for x in (playlist(num) or {}).get("items") or []]
 
 
 MENU_CARD_MAX = 10       # s: a title a button plays shorter than this is a card, not an extra (core.PART_MIN)
@@ -3265,25 +3307,19 @@ def model_entries(model, clips, read=None, crops=None, length=None, pieces=None)
 AD_COPY_FIT = 0.5          # s: an ad's copy in another language as long as it (Finding Nemo's 85.1 s each)
 
 
-def _played_ads(played, film_lang, clips, table, pl_dir):
+def _played_ads(played, film_lang, clips, table, playlist):
     """The ads a button plays one after another, a list per language (code_names' played: Finding Nemo's "Sneak
     Peeks", the button its Play All, no playlist of its own): {playlist number: its entry}, each under the
     button's words. The list for the film's language (film_lang; or the one for any other language) the ads'
     own; an ad in another language's list as long as one of those (AD_COPY_FIT), each the only such in both, that
     ad in that language ("spoken": aside as the film's dubs are) -- the same trailer, its title cards that
     language's, a clip of its own. One every list has is one copy for all. A playlist of the disc's table (table)
-    playing the same clips as an ad that ad too (Finding Nemo's 274, played before the menu, its 277)."""
-    from . import core, menus
-    lengths = {}
+    playing the same clips as an ad that ad too (Finding Nemo's 274, played before the menu, its 277). playlist:
+    the reading's playlists()."""
+    from . import menus
 
     def secs(num):
-        if num not in lengths:
-            try:
-                with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                    lengths[num] = core.parse_mpls(fh.read())["duration"]
-            except (OSError, ValueError, KeyError, IndexError, struct.error):
-                lengths[num] = None
-        return lengths[num]
+        return (playlist(num) or {}).get("duration")
     near = lambda a, b: secs(a) is not None and secs(b) is not None and abs(secs(a) - secs(b)) <= AD_COPY_FIT
     out = {}
     for words, lists in played.items():

@@ -4,12 +4,14 @@ the scan suspects confirmed, a show's titles told apart by episode.
 A disc's subtitles are pictures: a Blu-ray's are taken from its clip (one stream's packets, decoded here), a DVD's are
 drawn by the user's own VLC over a blacked-out picture, played fast. About WORDS_WANTED words, read line by line from
 where the suspected film's own subtitles say it talks most, else from the title's middle, then elsewhere (spots). Two texts are compared by the runs of three words they share, never by time: a PAL
-disc plays 4% fast, another cut moves everything.
+disc plays 4% fast, another cut moves everything. Time only places a matched title in its file afterwards: one part of
+its film or episode (part_of) when its words sit at a steady shift from the file's start or end.
 
 Measured (temp/reader_outputs/subtitle_check/README.md): the right film or episode 61-100%, any other 18% at most,
 from 100 words on; across Blu-ray, NTSC and PAL (the lowest: a file worded its own way). Nothing here knows where a file came from (subdl.py's, for now)."""
 import ctypes
 import re
+import statistics
 import struct
 import time
 
@@ -54,17 +56,29 @@ def file_words(srt):
     return words("\n".join(lines))
 
 
+CUE = re.compile(r"(\d+):(\d\d):(\d\d)[,.]\d+ *-->[^\n]*\n(.*?)(?=\n\s*\n|\Z)", re.S)   # (a cue: its start, its text)
+
+
+def cues(srt):
+    """A subtitle file's cues: [(start, s; how many words)]."""
+    return [(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), len(words(m[4]))) for m in CUE.finditer(srt.replace("\r\n", "\n"))]
+
+
+def timed_words(srt):
+    """A subtitle file's words with their cue's start: [(s, word)]."""
+    return [(int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), w) for m in CUE.finditer(srt.replace("\r\n", "\n"))
+            for w in words(m[4])]
+
+
 def talkative(srt, runtime):
     """How far through a film (0 to 1) its subtitle file talks most, HINT_BEFORE to HINT_AFTER around: where to read its
     disc. A share of its runtime (s), not a time: a PAL disc plays 4% faster than its files. None for a file with no
     times in that stretch."""
-    cues = []
-    for m in re.finditer(r"(\d+):(\d\d):(\d\d)[,.]\d+ *-->[^\n]*\n(.*?)(?=\n\s*\n|\Z)", srt.replace("\r\n", "\n"), re.S):
-        cues.append((int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]), len(words(m[4]))))
-    at = [t for t, _count in cues if HINT_FROM * runtime <= t <= HINT_TO * runtime]
+    said = cues(srt)
+    at = [t for t, _count in said if HINT_FROM * runtime <= t <= HINT_TO * runtime]
     if not at:
         return None
-    return max(at, key=lambda t: sum(n for c, n in cues if t - HINT_BEFORE <= c <= t + HINT_AFTER)) / runtime
+    return max(at, key=lambda t: sum(n for c, n in said if t - HINT_BEFORE <= c <= t + HINT_AFTER)) / runtime
 
 
 def spots(duration, hint=None):
@@ -87,6 +101,66 @@ def share(said, file_said):
     """How much of what's said on the disc a file says too: the share of its runs, 0 to 1 (0 for none said)."""
     mine = runs(said)
     return len(mine & runs(file_said)) / len(mine) if mine else 0.0
+
+
+# ---- where in a file a title falls: a part of its film or episode ---------------------------------------------
+
+PLACED_LEAST = 5                        # runs a file says once, needed to place a title in it
+PART_MOST = 0.70                        # of a file's length: a title longer is the whole film (another cut of it maybe)
+PART_EDGE = 300.0                       # s a part may be off its file's start or end: recaps, intros, credits of its own
+PAL_FAST = 25 / 23.976 - 1              # how much shorter a PAL disc plays than the film's file
+
+
+class Said(list):
+    """Words read off a title, in order, and beside them (times) the title's time, s, each was read at: a picture's,
+    BLOCK_S or so. A plain list of words is read the same everywhere, only never placed in a file (placed)."""
+
+    def __init__(self):
+        super().__init__()
+        self.times = []
+
+    def add(self, ws, t):
+        """ws read at t s into the title."""
+        self.extend(ws)
+        self.times += [t] * len(ws)
+
+    def join(self, other):
+        """Another read's words and times, after these."""
+        self.extend(other)
+        self.times += other.times
+
+
+def placed(said, timed):
+    """Where a title's words fall in a file: the file's time less the title's (s), the median over the runs they share
+    that the file says once; None when the words have no times (a plain list) or fewer than PLACED_LEAST such runs.
+    timed: the file's timed_words. The same all through a title that's one part of its film (Psych's musical, second
+    half: 42:05 at every stretch)."""
+    times = getattr(said, "times", None)
+    if not times:
+        return None
+    at = {}
+    for k in range(len(timed) - RUN + 1):
+        r = tuple(w for _t, w in timed[k:k + RUN])
+        at[r] = None if r in at else timed[k][0]
+    shifts = [at[r] - times[k] for k in range(len(said) - RUN + 1) for r in [tuple(said[k:k + RUN])]
+              if at.get(r) is not None]
+    return statistics.median(shifts) if len(shifts) >= PLACED_LEAST else None
+
+
+def part_of(shift, duration, file_end):
+    """Which part of its film or episode a title is, by where its words fall in the whole one's file: 1 when it starts
+    where the file does; the last (2 of 2, 3 of 3) when it ends where the file does; None when it's longer than
+    PART_MOST of the file (the whole thing), or neither (another cut: its words drift from the file's clock, Fellowship
+    theatrical's land 15 min into the extended file at its middle, and end 15 short). shift: placed's; duration: the
+    title's, s; file_end: the file's last cue, s. PART_EDGE (and a PAL disc's speed) allowed either way."""
+    if shift is None or duration > PART_MOST * file_end:
+        return None
+    edge = PART_EDGE + PAL_FAST * duration
+    if abs(shift) <= edge:
+        return 1
+    if abs(shift + duration - file_end) <= edge:
+        return max(2, round(file_end / duration))
+    return None
 
 
 # ---- a line of text, read -------------------------------------------------------------------------------------
@@ -219,19 +293,21 @@ class BlurayReader:
 
     def read(self, title, tracks, check=None, hint=None):
         """About WORDS_WANTED words said in a title, from its spots in turn: of the first of its English tracks to have
-        them (a track of a few signs never does), else of the one with the most. tracks: core's subs ({"pid"})."""
+        them (a track of a few signs never does), else of the one with the most. tracks: core's subs ({"pid"}). A Said:
+        each word's time that of the stretch (BLOCK_S) it was read in."""
         src = self.source(title)
         pids = [t["pid"] for t in tracks if t.get("pid")]
-        said = {p: [] for p in pids}
+        said = {p: Said() for p in pids}
         for start in spots(src.dur, hint) if pids else []:
             if self._read_on(src, start, said, check):
                 break
-        return next((ws for ws in said.values() if len(ws) >= WORDS_WANTED), None) or max(said.values(), key=len, default=[])
+        return next((ws for ws in said.values() if len(ws) >= WORDS_WANTED), None) or \
+            max(said.values(), key=len, default=Said())
 
     @staticmethod
     def _read_on(src, t, said, check):
         """The clip read on from a time, BLOCK_S at a time for SPOT_MOST, each track's words added to said ({pid:
-        words}). Whether one has WORDS_WANTED: reading stops there."""
+        Said}). Whether one has WORDS_WANTED: reading stops there."""
         kept, done, until = dict.fromkeys(said, b""), dict.fromkeys(said, 0), min(src.dur, t + SPOT_MOST)
         while t < until:
             if check:
@@ -245,7 +321,7 @@ class BlurayReader:
                 kept[p] += stream_packets(data, p)
                 pictures = list(stream_pictures(kept[p]))
                 for picture in pictures[done[p]:]:
-                    said[p] += read_picture(picture)
+                    said[p].add(read_picture(picture), t)
                 done[p] = len(pictures)
                 if len(said[p]) >= WORDS_WANTED:
                     return True
@@ -308,19 +384,20 @@ class DvdReader:
 
     def read(self, title, tracks, check=None, hint=None):
         """About WORDS_WANTED words said in a title ("Title 3"), from its spots in turn. tracks: only that there are
-        some, VLC picking the English one."""
+        some, VLC picking the English one. A Said: each word's time the player's when its subtitle was drawn."""
         if not tracks:
-            return []
+            return Said()
         self._play(int(re.search(r"\d+", title["id"]).group()), check)
-        said = []
+        said = Said()
         for start in spots(title["duration"], hint):
-            said += self._read_on(start, min(title["duration"] - 1, start + SPOT_MOST), WORDS_WANTED - len(said), check)
+            said.join(self._read_on(start, min(title["duration"] - 1, start + SPOT_MOST), WORDS_WANTED - len(said), check))
             if len(said) >= WORDS_WANTED:
                 break
         return said
 
     def _read_on(self, start, end, wanted, check):
-        """The words said from start to end (s) of the title playing, stopping once there are as many as wanted."""
+        """The words said from start to end (s) of the title playing (a Said), stopping once there are as many as
+        wanted."""
         import numpy as np
         v = self.vlc
         v.lib.libvlc_media_player_set_rate(v.mp, 1.0)
@@ -329,20 +406,21 @@ class DvdReader:
         self._clear()
         v.lib.libvlc_media_player_set_rate(v.mp, DVD_SPEED)
         until, limit = end * 1000, time.time() + (end - start) / DVD_SPEED + DVD_STALL
-        said, waiting, last, drawn = [], [], None, -1
+        said, waiting, last, drawn = Said(), [], None, -1
         while len(said) < wanted:
-            ended = v.state()["time_ms"] >= until or time.time() > limit
+            playing = v.state()["time_ms"]
+            ended = playing >= until or time.time() > limit
             if v.frames != drawn and not ended:
                 drawn, now = v.frames, np.asarray(v.frame().convert("L"))
                 changed = last is None or (np.abs(now.astype(np.int16) - last) > LIT).sum() > CHANGED
                 if changed and (now > LIT).any():
-                    waiting.append(now)
+                    waiting.append((playing / 1000, now))
                 last = now.astype(np.int16)
             elif not ended:
                 time.sleep(0.002)
             if waiting and (ended or len(waiting) >= DVD_BATCH):
-                for picture in waiting:
-                    said += read_picture(picture)
+                for at, picture in waiting:
+                    said.add(read_picture(picture), at)
                 waiting = []
             if ended:
                 break
@@ -374,6 +452,19 @@ class Check:
     def __init__(self, reader, film_files, season_files, log):
         self.reader, self.film_files, self.season_files, self.log = reader, film_files, season_files, log
         self.said, self.judged, self.packs, self.files = {}, {}, {}, {}
+        self.parts = {}               # (title id: which part of its film or episode it is, by where its words fall)
+
+    def place(self, title, said, text, whole):
+        """A title matched to a file (text): which part of its film or episode it is (part_of), kept in parts and
+        logged when it's one; None when it's the whole. whole: what it matched, for the log."""
+        timed = timed_words(text)
+        shift = placed(said, timed) if timed else None
+        part = part_of(shift, title.get("duration") or 0.0, max(t for t, _w in timed)) if shift is not None else None
+        if part:
+            self.parts[title["id"]] = part
+            self.log(i18n.log("{title} is part {part} of {whole}: its words from {minutes:.0f} min into the subtitles",
+                              title=title["id"], part=part, whole=whole, minutes=max(0.0, shift) / 60))
+        return part
 
     def film_file(self, film, number):
         """A film's subtitle file by its number (0 the first), fetched the first time it's asked for; None past the
@@ -411,7 +502,7 @@ class Check:
 
     def film_share(self, title, film, check=None):
         """How much of a title's dialogue a film's subtitles have, the best of FILES_TRIED files (the first to be the
-        SAME ends it); None when there's nothing to compare."""
+        SAME ends it, and the title placed in it: place); None when there's nothing to compare."""
         key = (title["id"], film["imdb_id"])
         if key not in self.judged:
             said, best, compared = self.title_words(title, check, film), None, 0
@@ -424,6 +515,8 @@ class Check:
                          if best is None else
                          i18n.log("{title} against {film}: {share:.0f}% the same", title=title["id"], film=film["name"],
                                   share=100 * best))
+                if best >= SAME:
+                    self.place(title, said, text, film["name"])
             self.judged[key] = (best, compared)
         return self.judged[key][0]
 
@@ -443,13 +536,14 @@ class Check:
 
     def episodes(self, show, season, titles, check=None, told=None):
         """Which of a season's episodes each title is: {title id: (episode numbers, share)}, those told for sure only
-        (no episode twice: two titles the same, neither). The first title matching none in any pack ends it: another
-        show, another season or bad files."""
+        (no episode twice: two titles the same, neither -- unless they're its different parts, parts: Psych's musical,
+        one episode in two titles). The first title matching none in any pack ends it: another show, another season or
+        bad files."""
         key = (show["imdb_id"], season)
         if key not in self.packs:
             self.packs[key] = []
             for pack in self.season_files(show, season):
-                self.packs[key].append({numbers: file_words(text) for numbers, text in pack.items()})
+                self.packs[key].append({numbers: (file_words(text), text) for numbers, text in pack.items()})
                 if len(self.packs[key]) >= FILES_TRIED:
                     break
         out, packs = {}, self.packs[key]
@@ -458,25 +552,36 @@ class Check:
         for k, title in enumerate(titles if packs else [], 1):
             if told:
                 told(k, len(titles))
-            said, best = self.title_words(title, check), (0.0, ())
+            said, best = self.title_words(title, check), (0.0, (), "")
             for pack in packs if said else []:
-                best = max([best] + [(share(said, ws), numbers) for numbers, ws in pack.items()])
+                best = max([best] + [(share(said, ws), numbers, text) for numbers, (ws, text) in pack.items()])
                 if best[0] >= SAME:
                     break
             if best[0] >= SAME:
                 out[title["id"]] = (best[1], best[0])
                 self.log(i18n.log("{title} is episode {episode} ({share:.0f}% the same)", title=title["id"],
                                   episode="-".join(map(str, best[1])), share=100 * best[0]))
+                self.place(title, said, best[2], i18n.log("episode {episode}", episode="-".join(map(str, best[1]))))
             elif said:
                 self.log(i18n.log("{title} matches no episode of {show} season {season} (at most {share:.0f}%)",
                                   title=title["id"], show=show["name"], season=season, share=100 * best[0]))
                 if not out:
                     break
-        seen = [n for numbers, _share in out.values() for n in numbers]
-        return {tid: got for tid, got in out.items() if all(seen.count(n) == 1 for n in got[0])}
+        return {tid: got for tid, got in out.items() if told_apart(tid, out, self.parts)}
 
     def close(self):
         self.reader.close()
+
+
+def told_apart(tid, out, parts):
+    """Whether a title's episodes (out: Check.episodes' {title id: (numbers, share)}) are its alone: no other title
+    matched any of them, or every title that did is a different part of it (parts: {title id: part})."""
+    for n in out[tid][0]:
+        sharing = [other for other, (numbers, _share) in out.items() if n in numbers]
+        got = [parts.get(other) for other in sharing]
+        if len(sharing) > 1 and (None in got or len(set(got)) < len(got)):
+            return False
+    return True
 
 
 def subdl_check(reader, key, log):
@@ -501,31 +606,45 @@ def subdl_check(reader, key, log):
     return Check(reader, film_files, season_files, log)
 
 
-def gaps_filled(order, picks):
-    """Each title's episode numbers, {title id: numbers}: picks', and a title not in them by its place, when the told
-    titles are in episode order all along the disc (each as far on as its place is), two of them at least. None when
-    that isn't so, a title told is no episode title, or none is told."""
+def slots(order, picks, parts):
+    """Each title's place among the disc's episodes, {title id: 0, 1, ...}: in disc order, a later part (parts) of the
+    episode the title before it is (picks) sharing its place."""
+    out, k = {}, -1
+    for prev, tid in zip([None] + order, order):
+        if not ((parts or {}).get(tid, 1) > 1 and prev is not None and picks.get(tid) and picks.get(tid) == picks.get(prev)):
+            k += 1
+        out[tid] = k
+    return out
+
+
+def gaps_filled(order, picks, parts=None):
+    """Each title's episode numbers, {title id: numbers}: picks', and a title not in them by its place (slots: an
+    episode's parts one place), when the told titles are in episode order all along the disc (each as far on as its
+    place is), two of them at least. None when that isn't so, a title told is no episode title, or none is told."""
     if not picks or not set(picks) <= set(order):
         return None
     if len(picks) == len(order):
         return dict(picks)
-    offsets = {numbers[0] - k for k, tid in enumerate(order) for numbers in [picks.get(tid)] if numbers}
+    place = slots(order, picks, parts)
+    offsets = {numbers[0] - place[tid] for tid in order for numbers in [picks.get(tid)] if numbers}
     if len(offsets) != 1 or len(picks) < 2 or any(len(numbers) > 1 for numbers in picks.values()):
         return None
     first = offsets.pop()
-    return {tid: (first + k,) for k, tid in enumerate(order)} if first >= 1 else None
+    return {tid: picks.get(tid) or (first + place[tid],) for tid in order} if first >= 1 else None
 
 
-def episode_guess(order, picks, season, name):
+def episode_guess(order, picks, season, name, parts=None):
     """A show's disc's episodes (core's episode_guess) as the dialogue tells them, or None to leave them as guessed.
     order: the disc's episode titles' ids, in order; picks: {title id: episode numbers} (Check.episodes');
     name(numbers): an episode's name. A title the dialogue didn't tell goes by those around it (gaps_filled); one that
-    can't leaves everything as it was: never two titles one episode, never a number of the old guess beside the new
-    (Friends S6: disc 21 numbered from episode 20, its titles 1 to 6)."""
-    every = gaps_filled(order, picks)
+    can't leaves everything as it was: never two titles one episode (but its parts: {title id: part}, named "- pt1",
+    Plex's own way, Check.parts), never a number of the old guess beside the new (Friends S6: disc 21 numbered from
+    episode 20, its titles 1 to 6)."""
+    every = gaps_filled(order, picks, parts)
     if every is None:
         return None
-    out = ["%s %s" % (di._ep_code(season, every[tid]), name(every[tid]) or "") for tid in order]
+    pt = lambda tid: " - pt%d" % parts[tid] if (parts or {}).get(tid) else ""
+    out = ["%s %s%s" % (di._ep_code(season, every[tid]), name(every[tid]) or "", pt(tid)) for tid in order]
     note = "each title's dialogue matches its episode" if len(picks) == len(order) else \
         "%d of %d titles' dialogue matches their episodes; the rest by their place among them" % (len(picks), len(order))
     return {"source": "dialogue", "guess": out, "note": note}
