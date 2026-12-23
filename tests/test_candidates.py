@@ -772,3 +772,24 @@ def test_each_title_naming_its_own_film_confirms_the_pair():
     assert core.credits_confirm(top, {"Title 8": win("tt0063217"), "Title 17": win("tt0061496")}) == []
     assert core.credits_confirm(top, {"Title 8": win("tt0061496"), "Title 17": {"winner": None}}) == []
     assert core.credits_confirm(dict(top, kind="movie"), {"Title 8": win("tt0061496")}) == []
+
+
+def test_imdbs_entry_for_a_films_extras_stands_for_the_film(imdb):
+    """Fellowship's extended edition (2026-12-23): "Fellowship of the Ring Extended Edition" found only IMDb's
+    "video" entries for the film's extras ("... - Special Extended Edition Scenes"), never the film itself. An
+    entry titled "<a better-known, earlier film> - <what>" is scored as that film."""
+    facts = {"feature_minutes": 106}
+    c = core.imdb_candidates(imdb, [("Fellowship of the Ring Extended Edition", False)], "movie", facts)
+    assert (c[0]["name"], c[0]["year"]) == ("The Lord of the Rings: The Fellowship of the Ring", 2001)
+    assert "IMDb's entry for its extras" in c[0]["why"]
+    assert [x["name"] for x in c].count(c[0]["name"]) == 1 and not [x for x in c if " - " in x["name"]]
+
+
+def test_a_direct_to_video_film_named_after_a_later_one_stays_itself(imdb):
+    """Barbie's direct-to-video films are "Barbie - <the story>", out years before the film Barbie (2023): a
+    video is the bonus material only of a film out no later than it."""
+    row = imdb.execute("SELECT t.id, t.type, t.title, t.year, t.end_year, t.runtime, 9000 FROM titles t "
+                       "WHERE t.title = 'Barbie - The Princess and the Pauper'").fetchone()
+    assert core.bonus_parent(imdb, row) is None
+    c = core.imdb_candidates(imdb, [("Barbie The Princess And The Pauper", False)], "movie", {"feature_minutes": 85})
+    assert c[0]["name"] == "Barbie - The Princess and the Pauper"

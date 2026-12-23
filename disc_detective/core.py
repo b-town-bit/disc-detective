@@ -3546,6 +3546,28 @@ def imdb_search(con, query, truncated, types, limit=40, loose=False):
     return list(rows.values())
 
 
+BONUS_SEP = " - "        # IMDb files a film's bonus material as "<the film's title> - <what it is>"
+
+
+def bonus_parent(con, row):
+    """The film an IMDb row is the bonus material of, as an imdb_search row, or None: a "video" titled "<film> -
+    <what it is>" ("The Hobbit: An Unexpected Journey - Extended Edition Scenes", "... - Audio Commentary by the
+    Cast"), whose film is in the index as a film, out no later and better known. Never a film of its own: a "video"
+    whose title starts with no such film's (a direct-to-video sequel) is itself."""
+    (_n, ttype, title, year, _end, _runtime, votes) = row
+    if ttype != "video" or BONUS_SEP not in (title or ""):
+        return None
+    pieces = title.split(BONUS_SEP)
+    for k in range(1, len(pieces)):
+        found = con.execute(
+            "SELECT t.id, t.type, t.title, t.year, t.end_year, t.runtime, COALESCE(r.votes,0) FROM titles t "
+            "LEFT JOIN ratings r ON r.id = t.id WHERE t.norm = ? AND t.type IN ('movie', 'tvMovie') "
+            "AND t.year <= ? ORDER BY 7 DESC LIMIT 1", (norm_title(BONUS_SEP.join(pieces[:k])), year or 9999)).fetchone()
+        if found and found[6] > votes:
+            return found
+    return None
+
+
 LOOSE_VOTES = 1000      # a cover phrase's loose search: well-known titles only
 LOOSE_ROWS = 400        # (the best known with any of its words; name_score sorts them)
 LOOSE_SKIP = {"the", "and", "for", "with", "from", "you", "your", "his", "her", "its", "our", "not", "but",
@@ -3656,13 +3678,16 @@ def imdb_candidates(con, queries, kind, facts):
             queries.append((split, truncated))
     covered = {p.lower() for p in facts.get("cover_phrases") or []}     # (read off cover art: searched loosely)
     for query, truncated in queries:
-        for (n, ttype, title, year, end_year, runtime, votes) in imdb_search(
-                con, query, truncated, types, loose=(query or "").lower() in covered):
-            ns = name_score(query, title, truncated)
+        for row in imdb_search(con, query, truncated, types, loose=(query or "").lower() in covered):
+            ns = name_score(query, row[2], truncated)
             if ns < 0.6:
                 continue
+            # (IMDb's entry for a film's extras names the film: the film is scored in its place, by the name the
+            # search found -- Fellowship's "... - Special Extended Edition Scenes" came out over the film itself)
+            parent = bonus_parent(con, row)
+            (n, ttype, title, year, end_year, runtime, votes) = parent or row
             score = ns * 50
-            why = ["name %.0f%%" % (ns * 100)]
+            why = ["name %.0f%%" % (ns * 100)] + (["by IMDb's entry for its extras, \"%s\"" % row[2]] if parent else [])
             if master_year and year:
                 if year <= master_year:
                     score += 10
