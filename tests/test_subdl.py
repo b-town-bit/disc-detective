@@ -139,7 +139,7 @@ def test_the_discs_cut_is_fetched_first_else_the_film_as_shown():
 def test_a_running_time_in_a_name_or_a_dvd_source_says_how_alike_a_file_is():
     """Some names give the running time of what they were timed to (Now You See Me 2's "(2.09.14 runtime)", Iron
     Giant's "[01.26.32, 2.53 GiB]", WALL·E's "1h.38m.25s"): one the disc's film runs (or at PAL speed) is that cut,
-    fetched first. A file made from a DVD matched Blu-ray discs worse than Blu-ray or web ones (the Plex cache,
+    fetched first (at the other speed, less: test_a_running_time_at_the_other_speed...). A file made from a DVD matched Blu-ray discs worse than Blu-ray or web ones (the Plex cache,
     2026-12-23): for a Blu-ray it goes after them; for a DVD it's as good as any."""
     assert subdl.runtime_in("Now.You.See.Me.2.2016.2160p.4K.BluRay.x265.10bit.AAC5.1-[YTS.MX] (2.09.14 runtime).en") == 7754
     assert subdl.runtime_in("The.Iron.Giant.1999.720p.WEB-DL.H264-CtrlHD [01.26.32, 2.53 GiB]") == 5192
@@ -153,3 +153,27 @@ def test_a_running_time_in_a_name_or_a_dvd_source_says_how_alike_a_file_is():
     dvd = [{"release_name": "Aladdin.1992.DVDRip.XviD-Stealthmaster"}, {"release_name": "Aladdin.1992.WEB-DL.DSNP"}]
     assert names(subdl.ranked(dvd, {"year": 1992}, {"format": "Blu-ray"})) == names(dvd[::-1])
     assert names(subdl.ranked(dvd, {"year": 1992}, {"format": "DVD"})) == names(dvd)
+
+
+def test_a_running_time_at_the_other_speed_counts_only_the_way_the_disc_plays_and_less_than_its_cut():
+    """The Iron Giant Blu-ray's Signature Edition (1:29:59, film speed): SubDL's CtrlHD file says "[01.26.32]", the
+    theatrical cut, which at PAL speed would be the Signature's length (the cuts are 3.7% apart, PAL 4.3%). It ranked
+    first, above the files named "Signature", and was the theatrical (iron_giant_cuts, 2026-12-24). A length only at
+    the other speed counts less than the disc's cut named, and only the way the disc's speed allows: a PAL copy's for
+    a film-speed disc, the film's for a PAL disc; a name saying PAL makes a PAL copy's length count in full."""
+    ctrl = "The.Iron.Giant.1999.720p.WEB-DL.H264-CtrlHD [01.26.32, 2.53 GiB]"
+    giant = [{"release_name": ctrl}, {"release_name": "The.Iron.Giant.1999.1080p.BluRay.H264.AAC-RARBG"},
+             {"release_name": "The Iron Giant Signature Edition 1999 1080p WEB-DL DD5.1 H.264-HogHug"}]
+    signature = {"cut": "Signature Edition", "seconds": 5398.6, "pal": False, "format": "Blu-ray"}
+    assert names(subdl.ranked(giant, {"year": 1999}, signature))[0] == giant[2]["release_name"]
+    assert subdl.length_score(ctrl, signature) == subdl.OTHER_SPEED_SCORE
+    assert subdl.length_score(ctrl, {"seconds": 5199.1}) == subdl.SAME_LENGTH_SCORE          # (the theatrical disc's)
+    pal_dvd = "The.Iron.Giant.1999.PAL.DVD [01.26.32]"
+    assert subdl.length_score(pal_dvd, signature) == subdl.SAME_LENGTH_SCORE                # (said so: a PAL copy's)
+    assert subdl.length_score(ctrl, dict(signature, pal=True)) == 0                         # (a PAL disc runs shorter)
+    film = "The.Iron.Giant.1999.1080p.BluRay [01.33.50]"                                   # (5630 s: 5399 at PAL speed)
+    assert subdl.length_score(film, dict(signature, pal=True)) == subdl.OTHER_SPEED_SCORE
+    assert subdl.length_score(film, signature) == 0
+    assert subdl.length_score("The.Iron.Giant.1999.PAL [01.33.50]", dict(signature, pal=True)) == 0
+    assert subdl.length_score(ctrl, dict(signature, pal=None)) == subdl.OTHER_SPEED_SCORE   # (speed unknown: either)
+    assert subdl.length_score(film, dict(signature, pal=None)) == subdl.OTHER_SPEED_SCORE

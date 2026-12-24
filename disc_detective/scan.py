@@ -1912,9 +1912,12 @@ class Scan:
     @classmethod
     def disc_facts(cls, rep):
         """What's known of the disc that says which subtitle files to fetch first (subdl.score): its film's cut
-        (disc_cut), running time (its feature's, the longest: a film in parts is that part's) and format."""
-        feats = [t.get("duration") or 0 for t in rep.get("titles") or [] if t.get("role") == Role.FEATURE]
-        return {"cut": cls.disc_cut(rep), "seconds": max(feats, default=0) or None, "format": rep.get("format")}
+        (disc_cut), running time and speed (its feature's, the longest: a film in parts is that part's;
+        core.pal_speed) and format."""
+        feats = [t for t in rep.get("titles") or [] if t.get("role") == Role.FEATURE]
+        main = max(feats, key=lambda t: t.get("duration") or 0, default={})
+        return {"cut": cls.disc_cut(rep), "seconds": main.get("duration") or None,
+                "pal": di.pal_speed(main.get("video_info")), "format": rep.get("format")}
 
     @staticmethod
     def disc_cut(rep):
