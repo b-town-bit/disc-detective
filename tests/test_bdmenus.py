@@ -3,7 +3,7 @@ project naming the disc's playlists (Sony's BD-J, Muppets from Space's Blu-ray).
 import os
 import struct
 
-from disc_detective import bdmenus, menutree
+from disc_detective import bdcode, bdlayout, bdmenus, bdsheets, bdsony, bdstreams, bdtable, bdtemplate, bdwarner, bdwatch, menutree
 
 
 def entry(name, playlist, fps, seconds):
@@ -262,7 +262,7 @@ def test_the_menus_own_words_from_its_code(tmp_path):
     assert labels["00002.mpls"]["title"] == "Easter Egg"                   # (no button text: the project's)
     # (the page tables are a partial menu tree, since 2026-12-14: the English page alone, its buttons in order,
     # what each plays and its words; no links between pages, no main menu -- the code's tables say none)
-    tree = bdmenus._project_tree(root, bdmenus.menu_project(root))
+    tree = bdsony._project_tree(root, bdmenus.menu_project(root))
     assert list(tree["pages"]) == ["00000.jar:dp.class#0"]
     assert [(b["action"]["plays"], b["words"]) for b in tree["buttons"].values()] == [
         (745, "Cardshark Serenade"), (751, "Expectorating Extraterrestrials"), (756, "Theatrical Trailer")]
@@ -292,8 +292,8 @@ def test_a_blu_ray_playlist_watched_in_ffplay(monkeypatch, tmp_path):
         def kill(self):
             self.open = False
     monkeypatch.setattr(subprocess, "Popen", Player)
-    monkeypatch.setattr(bdmenus, "decryption_dirs", lambda: [r"C:\Program Files (x86)\MakeMKV"])
-    monkeypatch.setattr(bdmenus, "straight_pieces", lambda source, playlist: None)  # (no disc read: a whole playlist)
+    monkeypatch.setattr(bdwatch, "decryption_dirs", lambda: [r"C:\Program Files (x86)\MakeMKV"])
+    monkeypatch.setattr(bdwatch, "straight_pieces", lambda source, playlist: None)  # (no disc read: a whole playlist)
     ffplay = str(tmp_path / "ffplay.exe")
     assert bdmenus.watch_playlist("E:\\", "00745.mpls", ffplay, title="Cardshark Serenade")
     cmd = ran[0].cmd
@@ -578,8 +578,8 @@ def test_watching_a_playlist_of_a_piece_deep_in_a_clip_reads_that_part(monkeypat
     """The preview of such a playlist (Robin Hood's songs): its pieces read straight (watch_clip), not ffplay's
     bluray: input, which reads the clip up to it -- the outcome told as watch_clip's."""
     got = []
-    monkeypatch.setattr(bdmenus, "straight_pieces", lambda source, playlist: [("00800.m2ts", (6144, 12288))])
-    monkeypatch.setattr(bdmenus, "watch_clip", lambda source, clip, ffplay, **kw: got.append(
+    monkeypatch.setattr(bdwatch, "straight_pieces", lambda source, playlist: [("00800.m2ts", (6144, 12288))])
+    monkeypatch.setattr(bdwatch, "watch_clip", lambda source, clip, ffplay, **kw: got.append(
         (clip, kw["pieces"], kw["audio"], kw["forced"])) or "opening")
     english = [{"pid": 0x1100, "lang": "en", "codec": "DTS-HD MA"}, {"pid": 0x1103, "lang": "es", "codec": "AC3"}]
     assert bdmenus.watch_playlist("E:\\", "00308.mpls", "ffplay.exe", title="Love", tracks=english) == "opening"
@@ -640,7 +640,7 @@ def test_watch_clip_plays_a_decrypted_folders_clip_as_it_is_and_says_what_it_lac
     assert started[-1][-2:] == ["-i", bdmenus.clip_path(root, "00016.m2ts")] and "S02E02" in started[-1]
     assert started[-1][started[-1].index("-vst") + 1] == "i:0x1011"          # (the main video, not a picture-in-picture)
     (tmp_path / "BDMV" / "STREAM" / "00016.m2ts").write_bytes(unit(0xC0, 1))
-    monkeypatch.setattr(bdmenus, "mmbd_library", lambda: None)
+    monkeypatch.setattr(bdwatch, "mmbd_library", lambda: None)
     assert bdmenus.watch_clip(root, "00016.m2ts", "ffplay.exe") == "library"
 
 
@@ -721,7 +721,7 @@ def test_a_menu_templates_pages_fill_the_menu_tree_even_its_main_menu_with_no_ac
         text = fh.read()
     with open(template, "w", encoding="utf-8") as fh:
         fh.write(text.replace("<template>\n", "<template>\n<root><button-text>sf_0,sf_4</button-text></root>\n"))
-    tree, feature = bdmenus._template_tree(root)
+    tree, feature = bdtemplate._template_tree(root)
     assert feature == 1 and tree["root"] == "root"
     assert [tree["buttons"][b]["action"] for b in tree["pages"]["root"]["buttons"]] == [None, None]
     sf = tree["pages"]["special_features"]["buttons"]
@@ -749,7 +749,7 @@ def test_a_menu_templates_fixed_buttons_open_the_pages_their_keys_name(tmp_path)
                                               "</button-text></root>\n"))
     with open(os.path.join(jar, "dictionary.txt"), "ab") as fh:
         fh.write(b"Play Movie\tPLAY MOVIE\tREPRODUCIR\nSpecial Features\tSPECIAL FEATURES\tEXTRAS\n")
-    tree, _feature = bdmenus._template_tree(root)
+    tree, _feature = bdtemplate._template_tree(root)
     assert [tree["buttons"][b]["action"] for b in tree["pages"]["root"]["buttons"]] == [None, {"opens": "special_features"}]
     assert menutree.missing(menutree.coverage(tree)) == []
     got = {e["playlist"]: (e.get("trail"), e.get("under")) for e in bdmenus.template_film(root)[0]}
@@ -763,7 +763,7 @@ def test_makemkvs_library_found_on_each_system(monkeypatch, tmp_path):
     from disc_detective import bdhdmv, core
     lib = tmp_path / "usr" / "lib"
     lib.mkdir(parents=True)
-    monkeypatch.setattr(bdmenus, "MMBD_DIRS", {"posix": (str(lib),), "darwin": (str(tmp_path / "Applications"),)})
+    monkeypatch.setattr(bdwatch, "MMBD_DIRS", {"posix": (str(lib),), "darwin": (str(tmp_path / "Applications"),)})
     monkeypatch.setattr(core, "find_makemkvcon", lambda: None)
     assert bdmenus.mmbd_library("posix") is None
     (lib / "libmmbd.so.0").write_bytes(b"")
@@ -806,7 +806,7 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     assert bdmenus.project_labels(titles, entries)["00100.mpls"]["type"] == "MainMovie"    # (no time: none doubted)
     assert texts == {} and not any("under" in e for e in entries)     # (nothing to read the art with)
     said = {"sf_focus_sel_png": "FOCUS POINTS", "sf_focus_lastdays_sel_png": "THE LAST DAYS OF PRIVET DRIVE"}
-    monkeypatch.setattr(bdmenus, "_sheet_reader", lambda folder, read, groups=None: (lambda name: said.get(name, ""), lambda name: None))
+    monkeypatch.setattr(bdwarner, "_sheet_reader", lambda folder, read, groups=None: (lambda name: said.get(name, ""), lambda name: None))
     entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
     assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
     assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
@@ -830,7 +830,7 @@ def test_warners_menu_file_fills_the_menu_tree_its_pages_where_a_button_opens_th
         "button_lastdays.onEnterPressed=ecController.playEC,ec,201\n"
         "millennium.videoStream=200,206000000000\n"
         "millennium.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper,millennium_preview,special_features\n")
-    tree = bdmenus._wb_tree(bdmenus._props(str(path)))
+    tree = bdwarner._wb_tree(bdwarner._props(str(path)))
     assert list(tree["pages"]) == ["focus_Menu"] and tree["root"] is None
     assert {b: (x["page"], x["action"], x["picture"]) for b, x in tree["buttons"].items()} == {
         "button_focusPt": (None, {"opens": "focus_Menu"}, "sf_focus_sel_png"),
@@ -863,7 +863,7 @@ def test_warners_menu_file_fills_the_menu_tree_from_its_root_the_older_forms_ope
         "inmovie_on.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper\n"
         "inmovie_on.activateMenu=mmm_popup\n"
         "mmm_popup.children=\n")
-    tree = bdmenus._wb_tree(bdmenus._props(str(path)))
+    tree = bdwarner._wb_tree(bdwarner._props(str(path)))
     assert tree["root"] == "root" and set(tree["pages"]) == {"root", "special_features_popup", "mmm_popup"}
     assert {b: (x["page"], x["action"]) for b, x in tree["buttons"].items()} == {
         "special_features": ("root", {"opens": "special_features_popup"}),
@@ -993,7 +993,7 @@ def test_a_streams_templates_pages_make_its_menu_tree_its_code_linking_each_butt
         z.writestr("c.class", _class({"b": [("switch", 3), ("case", 0), ("int", 0), ("call", "q.g"), ("case", 1),
                                             ("str", "B_0"), ("case", 2), ("int", 2), ("call", "q.g")]}, "c"))
         z.writestr("h.class", _class({"b": [("int", 1), ("str", "MenuDFiles"), ("str", "DF_0")]}, "h"))
-    tree = bdmenus._streams_tree(str(tmp_path))
+    tree = bdstreams._streams_tree(str(tmp_path))
     acts = {b: btn["action"] for b, btn in tree["buttons"].items()}
     assert tree["root"] == "MenuAOMain"
     assert acts == {"MenuAOMain/0": {"opens": "MenuBonus"}, "MenuAOMain/1": None,
@@ -1019,7 +1019,7 @@ def test_a_streams_templates_pages_make_its_menu_tree_its_code_linking_each_butt
     # (no Menu*.xml pages beside it: no tree, its extras listed all the same, unnamed)
     for f in eng.glob("Menu*.xml"):
         f.unlink()
-    assert bdmenus._streams_tree(str(tmp_path)) is None
+    assert bdstreams._streams_tree(str(tmp_path)) is None
     assert [e.get("unnamed") for e in bdmenus.streams_film(str(tmp_path), read)[0]][:2] == [None, True]
 
 
@@ -1116,7 +1116,7 @@ def test_a_table_discs_buttons_are_linked_to_its_rows_by_its_code_not_their_runt
         z.writestr("hw.class", _class({"a": [("switch", 4), ("case", 0), ("call", "gr.c"), ("case", 1), ("int", 0),
                                              ("call", "jh.p"), ("case", 2), ("int", 1), ("call", "jh.p"), ("case", 3),
                                              ("int", 2), ("call", "jh.p")]}, "hw"))
-    monkeypatch.setattr(bdmenus, "menu_languages", lambda root: ["English", "Italian", "Hindi", "Dutch"])
+    monkeypatch.setattr(bdtable, "menu_languages", lambda root: ["English", "Italian", "Hindi", "Dutch"])
     entries, texts = bdmenus.table_film(str(tmp_path), read)
     assert texts == {"00259.mpls": "Day & Night", "00251.mpls": "Buzz Logs", "00257.mpls": "Toys!", "00290.mpls": "Day & Night"}
     # (its menu tree: the pages as Menus.prp lists them, MainMenu's second button opening BonusMenu as the code
@@ -1133,7 +1133,7 @@ def test_a_table_discs_buttons_are_linked_to_its_rows_by_its_code_not_their_runt
     assert "worth a look" not in labels["00251.mpls"]["note"]
     rows = ["FEATURE_ENG", "DayNight0", "BuzzMission", "Toys", "DayNight3"]
     menus_prp = (folder / "0" / "Menus.prp").read_text()
-    assert bdmenus._table_links(str(tmp_path), menus_prp, rows, 3)["bf_scroll02_title_pos"] == "DayNight3"
+    assert bdtable._table_links(str(tmp_path), menus_prp, rows, 3)["bf_scroll02_title_pos"] == "DayNight3"
     (tmp_path / "BDMV" / "JAR" / "00000.jar").unlink()         # (no code: the runtimes alone, swapped as shown)
     assert bdmenus.table_film(str(tmp_path), read)[1] == {"00259.mpls": "Toys!", "00251.mpls": "Buzz Logs",
                                                           "00257.mpls": "Day & Night"}
@@ -1238,9 +1238,9 @@ def test_a_switch_case_playing_one_playlist_by_language_is_one_button(tmp_path):
     songs = [("switch", 2), ("case", 0), ("int", 710), ("int", 720), ("case", 1), ("int", 711), ("int", 721)]
     odd = [("switch", 2), ("case", 0), ("call", "x.y"), ("case", 1), ("int", 600), ("int", 601)]
     methods = [("fn.class", "a", play), ("an.class", "a", songs), ("zz.class", "a", odd)]
-    got = bdmenus._code_switches(methods, {730, 731, 710, 720, 711, 721, 600, 601}, length)
+    got = bdcode._code_switches(methods, {730, 731, 710, 720, 711, 721, 600, 601}, length)
     assert got == [("fn", {1: 730}, {730: [731]}), ("an", {0: 710, 1: 711}, {710: [720], 711: [721]})]
-    assert bdmenus._code_switches(methods, {730, 731}) == []          # (no lengths to tell a language's pick by)
+    assert bdcode._code_switches(methods, {730, 731}) == []          # (no lengths to tell a language's pick by)
 
 
 def test_two_buttons_paired_by_runtimes_alike_are_left_unnamed(tmp_path):
@@ -1443,7 +1443,7 @@ def test_a_compiled_tables_extras_are_named_by_their_pages_buttons_lined_up_by_r
     assert [e["name"] for e in entries][:2] == ["FPL_MainFeature", "SF_Play_All_00378"]
     # (each title its button's picture, as read: to look at in Edit titles, the Play All's too)
     assert set(texts) < set(crops) and "00378.mpls" in crops
-    assert all(bdmenus.menus_nice(bdmenus._runtime_words(read(crops[pl]))[0]) == texts[pl].split(": ")[-1]
+    assert all(bdmenus.menus_nice(bdcode._runtime_words(read(crops[pl]))[0]) == texts[pl].split(": ")[-1]
                for pl in texts)
     assert texts == {"00375.mpls": "Deleted Animation Intro", "00376.mpls": "Godzilla Rex",
                      "00377.mpls": "Crossing The Road", "00500.mpls": "Galleries: Woody", "00501.mpls": "Galleries: Buzz",
@@ -1553,13 +1553,13 @@ def test_a_page_whose_buttons_each_give_their_place_after_their_pictures_is_foun
     seq = (button(0, (216, 596, 100, 12)) + [("get", "f9"), ("int", 211), ("int", 566), ("int", 100), ("int", 12)]
            + button(1, (3, 0, 243, 1, 243, 2, 243, 12)) + button(2, (215, 662, 100, 12))
            + [("str", "buttons"), ("int", 3), ("int", 0), ("int", 1), ("int", 2)])
-    assert bdmenus._state_pages([("cu.class", "<init>", seq)], fields) == [("cu", ["b_one_n", "b_two_n", "b_three_n"], {})]
+    assert bdcode._state_pages([("cu.class", "<init>", seq)], fields) == [("cu", ["b_one_n", "b_two_n", "b_three_n"], {})]
     # (no list of its buttons after them: no page)
-    assert bdmenus._state_pages([("cu.class", "<init>", seq[:-4])], fields) == []
+    assert bdcode._state_pages([("cu.class", "<init>", seq[:-4])], fields) == []
     # (counted straight after, Finding Nemo's way: a page of its own, buttons set up after it or not -- Winter
     # Soldier's main menu)
     nemo = button(0, ()) + button(1, ()) + [("int", 2), ("int", 893)] + button(2, (215, 662))
-    assert bdmenus._state_pages([("ek.class", "<init>", nemo)], fields) == [("ek", ["b_one_n", "b_two_n"], {})]
+    assert bdcode._state_pages([("ek.class", "<init>", nemo)], fields) == [("ek", ["b_one_n", "b_two_n"], {})]
 
 
 def test_a_huge_number_in_a_menus_code_is_no_list_of_buttons():
@@ -1573,8 +1573,8 @@ def test_a_huge_number_in_a_menus_code_is_no_list_of_buttons():
                ("int", 1), ("get", "f3"), ("str", "buttons"), ("get", "x"), ("get", "y"), ("int", huge)]
     tracemalloc.start()
     try:
-        none = bdmenus._state_pages([("a.class", "<init>", buttons)], fields)
-        listed = bdmenus._state_pages([("a.class", "<init>", buttons + [("int", 2), ("int", 0), ("int", 1)])], fields)
+        none = bdcode._state_pages([("a.class", "<init>", buttons)], fields)
+        listed = bdcode._state_pages([("a.class", "<init>", buttons + [("int", 2), ("int", 0), ("int", 1)])], fields)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
@@ -1598,7 +1598,7 @@ def test_a_settings_button_names_nothing_and_a_part_takes_its_label():
            + [("int", 2), ("int", 0), ("get", "f6"), ("int", 330), ("int", 884), ("int", 0),
               ("int", 1), ("int", 0), ("get", "f7"), ("int", 698), ("int", 832), ("int", 0)])
     pages = [("le", ["b_part1_n", "b_part2_n"], {})]
-    assert bdmenus._page_labels([("le.class", "<init>", seq)], fields, pages) == {"le": ["header", "b_journey_a"]}
+    assert bdcode._page_labels([("le.class", "<init>", seq)], fields, pages) == {"le": ["header", "b_journey_a"]}
     labels = ["FEATURETTES", "A BROTHER'S JOURNEY: THOR & LOKI"]
     assert bdmenus.button_words("PLAY PART1", labels, "Featurettes") == "A Brother's Journey: Thor & Loki Part 1"
     assert bdmenus.button_words("PLAY PART1", ["FEATURETTES"], "Featurettes") == "PLAY PART1"      # (no label)
@@ -1635,7 +1635,7 @@ def test_a_menus_table_of_actions_says_what_each_button_plays_and_opens():
                             [("oget", "e.c"), ("int", 3)] + act(0, "x", ("int", 2), ("int", 0)) +
                             act(1, "eb", ("int", 252), ("int", 1)) + act(2, "eb", ("int", 253), ("int", 0)) +
                             [("call", "dv.a([Lch;)V")])]
-    plays, openers, first, buttons = bdmenus._code_actions(methods, found, {250, 252, 253})
+    plays, openers, first, buttons = bdcode._code_actions(methods, found, {250, 252, 253})
     assert plays == {"ex": {0: 250}, "cu": {2: 252, 3: 253}}
     assert openers == {"cu": ("ex", 1)} and first == "cs"
     assert buttons == {"ex": {0, 1, 2}, "cu": {1, 2, 3}}
@@ -1658,10 +1658,10 @@ def test_a_main_menu_with_no_table_opens_its_extras_by_its_controllers_switch():
                              ("new", "ba"), ("call", "x.ag()Ldp;"), ("call", "ba.<init>(Lbj;Ldp;)V"), ("oput", "bj.o")]),
         ("f.class", "a(I)V", [("case", 1), ("oget", "bj.m"), ("call", "dy.a(Lbb;)V"),
                               ("case", 3), ("oget", "bj.o"), ("call", "dy.a(Lbb;)V")])]
-    plays, openers, first, _buttons = bdmenus._code_actions(methods, found, {250}, {"bc": "f"})
+    plays, openers, first, _buttons = bdcode._code_actions(methods, found, {250}, {"bc": "f"})
     assert plays == {} and first == "cs"
     assert openers == {"ex": ("cs", 3)}
-    assert bdmenus._code_actions(methods, found, {250})[1] == {}
+    assert bdcode._code_actions(methods, found, {250})[1] == {}
 
 def test_winter_soldiers_menu_code_its_tabs_lone_play_and_main_menu_maker():
     """Winter Soldier's: a page class with both a grid of tabs ("Deleted Scenes" three times) and its buttons by
@@ -1675,31 +1675,31 @@ def test_winter_soldiers_menu_code_its_tabs_lone_play_and_main_menu_maker():
     states = []
     for k in range(3):
         states += [("int", 2), ("int", 0), ("get", "f%d" % (2 * k)), ("int", 1), ("get", "f%d" % (2 * k + 1))]
-    assert bdmenus._code_pages([("fw.class", "<init>", grid + states + [("int", 3)])], fields) == [
+    assert bdcode._code_pages([("fw.class", "<init>", grid + states + [("int", 3)])], fields) == [
         ("fw", ["on_n", "off_n", "scene_n"], {})]
     switch = lambda *cases: [x for k, body in enumerate(cases) for x in [("case", k)] + body]
     opens = [("call", "aa.p()Lkc;"), ("call", "hz.a(Lcd;)V")]
-    got = bdmenus._code_switches([("ch.class", "a(I)V", switch(opens, opens, [("int", 215), ("call", "hz.r(I)V")],
+    got = bdcode._code_switches([("ch.class", "a(I)V", switch(opens, opens, [("int", 215), ("call", "hz.r(I)V")],
                                                                  opens))], {215})
     assert got == [("ch", {2: 215}, {})]
-    assert bdmenus._code_switches([("ch.class", "a(I)V", switch(opens, [("int", 215), ("call", "hz.r(I)V")]))],
+    assert bdcode._code_switches([("ch.class", "a(I)V", switch(opens, [("int", 215), ("call", "hz.r(I)V")]))],
                                   {215}) == []
-    assert bdmenus._made_classes([("new", "cs"), ("call", "he.a()Ljw;"), ("int", -1),
+    assert bdcode._made_classes([("new", "cs"), ("call", "he.a()Ljw;"), ("int", -1),
                                   ("call", "cs.<init>(Lhz;Lkc;Ljw;I)V")]) == ["cs"]
 
 
 def test_made_classes_and_page_links_read_off_the_code_building_the_menu():
     """A maker: nothing but a class made (one of two, by a check); a page's link: the page it's made under, its
     button's place there, the higher of two; the root made at -1."""
-    assert bdmenus._made_classes([("call", "hq.bt()Z"), ("new", "as"), ("call", "x.y()Lju;"), ("call", "as.<init>(I)V"),
+    assert bdcode._made_classes([("call", "hq.bt()Z"), ("new", "as"), ("call", "x.y()Lju;"), ("call", "as.<init>(I)V"),
                                   ("new", "ch"), ("call", "ch.<init>(I)V")]) == ["as", "ch"]
-    assert bdmenus._made_classes([("new", "as"), ("call", "as.<init>()V"), ("int", 3)]) == []
+    assert bdcode._made_classes([("new", "as"), ("call", "as.<init>()V"), ("int", 3)]) == []
     methods = [("hx.class", "a()V", [("new", "cm"), ("call", "cm.<init>()V")]),
                ("hx.class", "b()V", [("new", "cb"), ("call", "cb.<init>()V")]),
                ("in.class", "bH()V", [("int", -1), ("call", "hx.a()V"), ("oput", "in.j"),
                                       ("oget", "in.j"), ("call", "x.f()V"), ("int", 2), ("call", "hx.b()V"), ("oput", "in.k"),
                                       ("oget", "in.j"), ("call", "x.f()V"), ("int", 1), ("call", "hx.b()V"), ("oput", "in.k")])]
-    assert bdmenus._code_links(methods, {"cb": "pb"}) == ({"pb": ("in.j", 2)}, ["in.j"])
+    assert bdcode._code_links(methods, {"cb": "pb"}) == ({"pb": ("in.j", 2)}, ["in.j"])
 
 
 
@@ -1716,19 +1716,19 @@ def test_page_links_in_the_other_shapes_of_the_code_building_the_menu():
            ("kk.class", "s()Lkl;", [("oget", "kk.a")]),
            ("kk.class", "b(Llz;)V", [("oput", "kk.c"), ("call", "kk.f()Lkl;"), ("oput", "kk.d"),
                                      ("call", "kk.g()Lkl;"), ("oput", "kk.a"), ("call", "kk.l()Lhr;"), ("oput", "kk.f")])]
-    assert bdmenus._code_links(tdw, {"ci": "eo", "by": "fz", "cy": "le"}) == (
+    assert bdcode._code_links(tdw, {"ci": "eo", "by": "fz", "cy": "le"}) == (
         {"fz": ("eo", 1), "le": ("fz", 0)}, ["eo"])
     lm = [("dl.class", "f(Lhb;Ljf;Ljc;IZ)Ljf;", [("new", "ey"), ("call", "ey.<init>()V")]),
           ("dl.class", "b(Lhb;Ljf;Ljc;IZ)Ljf;", [("new", "ec"), ("call", "ec.<init>()V")]),
           ("hk.class", "bE()V", [("int", -1), ("int", 0), ("call", "dl.b(Lhb;Ljf;Ljc;IZ)Ljf;"), ("oput", "gl.b"),
                                  ("oget", "gl.b"), ("int", 3), ("int", 0), ("call", "dl.f(Lhb;Ljf;Ljc;IZ)Ljf;"),
                                  ("oput", "gl.e")])]
-    assert bdmenus._code_links(lm, {"ec": "ej", "ey": "gk"}) == ({"gk": ("ej", 3)}, ["ej"])
-    assert bdmenus._flags_after_place("dl.f(Lhb;Ljf;Ljc;IZ)Ljf;") == 1 and bdmenus._flags_after_place("a.b([IZ)V") is None
+    assert bdcode._code_links(lm, {"ec": "ej", "ey": "gk"}) == ({"gk": ("ej", 3)}, ["ej"])
+    assert bdcode._flags_after_place("dl.f(Lhb;Ljf;Ljc;IZ)Ljf;") == 1 and bdcode._flags_after_place("a.b([IZ)V") is None
     sa = [("da.class", "a()V", [("new", "bh"), ("get", "da.l"), ("int", -1), ("call", "bh.<init>(Lfk;I)V"), ("put", "da.a"),
                                 ("new", "fv"), ("get", "da.l"), ("get", "da.a"), ("call", "fh.k()Ld;"), ("int", 2),
                                 ("call", "fv.<init>(Lfk;Lhd;Lgu;I)V"), ("put", "da.c")])]
-    assert bdmenus._code_links(sa, {"bh": "df", "fv": "gh"}) == ({"gh": ("df", 2)}, ["df"])
+    assert bdcode._code_links(sa, {"bh": "df", "fv": "gh"}) == ({"gh": ("df", 2)}, ["df"])
     # (its main menu's page: counted first, one row of five, each button its number before its pictures)
     fields = {"p%d" % k: "AOM_%d_N" % k for k in range(3)}
     seq = [("int", 1), ("int", 3), ("int", 0)]
@@ -1736,7 +1736,7 @@ def test_page_links_in_the_other_shapes_of_the_code_building_the_menu():
         seq += [("int", k), ("int", 0), ("int", 2), ("int", 0), ("get", "p%d" % k), ("int", 1), ("get", "s%d" % k),
                 ("int", 400 + 100 * k), ("int", 946), ("int", 1)]
     seq += [("int", 0), ("int", 2), ("int", 0), ("get", "p0"), ("int", 1), ("get", "s0"), ("int", 404)]
-    assert bdmenus._code_pages([("df.class", "<init>", seq)], fields) == [("df", ["AOM_0_N", "AOM_1_N", "AOM_2_N"], {})]
+    assert bdcode._code_pages([("df.class", "<init>", seq)], fields) == [("df", ["AOM_0_N", "AOM_1_N", "AOM_2_N"], {})]
 
 def test_a_pages_buttons_by_their_states_pictures_are_named_by_the_switch_that_plays_them(tmp_path):
     """Finding Nemo's Bonus Features: its page sets each button up as its pictures by state ("3 0 hf.o 1 hf.p 2
@@ -2113,7 +2113,7 @@ def test_a_compiled_tables_play_alls_are_named_by_their_pages_headings(tmp_path,
              381: "Story Reel", 382: "Storyboard", 600: "Trailers", 601: "TV Spots"}
     unders = {378: "Deleted Scenes", 375: "Deleted Scenes", 376: "Deleted Scenes", 390: "Story", 380: "Story",
               381: "Story", 382: "Story", 600: "Publicity", 601: "Publicity"}
-    monkeypatch.setattr(bdmenus, "code_names", lambda root, nums, read, cut, played=None, trails=None, notes=None:
+    monkeypatch.setattr(bdcode, "code_names", lambda root, nums, read, cut, played=None, trails=None, notes=None:
                         (named, unders))
     entries, texts = bdmenus.code_table_film(str(tmp_path), lambda image: "")
     from disc_detective import menus
@@ -2139,13 +2139,13 @@ def test_a_page_of_columns_and_its_buttons_panels_are_read_from_the_code():
            ("int", 2), ("int", 1), ("get", "gp.c"), ("int", 476), ("int", 737), ("int", 2),
            ("int", 3), ("int", 0), ("get", "gn.a"), ("get", "gp.p"), ("int", 945), ("int", 606), ("int", 6),
            ("int", 1), ("int", 2), ("get", "gn.a"), ("get", "gp.q"), ("int", 937), ("int", 606), ("int", 6)]
-    assert bdmenus._code_pages([("ct.class", "<init>", seq)], fields) == [
+    assert bdcode._code_pages([("ct.class", "<init>", seq)], fields) == [
         ("ct", ["BF_01_S", "BF_02_S", "BF_03_S"], {0: "PU_BF_01", 2: "PU_BF_03"})]
-    assert bdmenus._runtime_words("A Candidate In Calcutta\nRuntime: 1:10") == ("A Candidate In Calcutta", 70)
+    assert bdcode._runtime_words("A Candidate In Calcutta\nRuntime: 1:10") == ("A Candidate In Calcutta", 70)
     # (a dash ending a line before a capital: a separator, its space lost -- Finding Nemo's Roundtable; a word broken
     # over two lines not)
-    assert bdmenus._runtime_words("Finding Nemo-\nA Filmmakers'\nRoundtable")[0] == "Finding Nemo - A Filmmakers' Roundtable"
-    assert bdmenus._runtime_words("Behind-\nthe-Scenes")[0] == "Behind- the-Scenes"
+    assert bdcode._runtime_words("Finding Nemo-\nA Filmmakers'\nRoundtable")[0] == "Finding Nemo - A Filmmakers' Roundtable"
+    assert bdcode._runtime_words("Behind-\nthe-Scenes")[0] == "Behind- the-Scenes"
 
 
 def test_a_page_the_code_ties_to_its_list_is_paired_by_place_its_runtimes_the_check():
@@ -2156,16 +2156,16 @@ def test_a_page_the_code_ties_to_its_list_is_paired_by_place_its_runtimes_the_ch
     button bears out (two switched); a page whose runtimes don't fit its list at all none."""
     lengths = {1: 771, 2: 627, 3: 704, 4: 612, 5: 900}
     page = [("Magic", 771), ("Science", 627), ("Making", 704), ("Fantasia", 612), ("Timon", None), ("Info", None)]
-    assert bdmenus._by_code(page, [1, 2, 3, 4, 5], lengths) == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]
+    assert bdcode._by_code(page, [1, 2, 3, 4, 5], lengths) == [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4)]
     page = [("Sneak Peek", 240), ("Magic", 627), ("Science", 704), ("Making", 612)]
-    assert bdmenus._by_code(page, [5, 2, 3, 4], {**lengths, 5: 193}) == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    assert bdcode._by_code(page, [5, 2, 3, 4], {**lengths, 5: 193}) == [(0, 0), (1, 1), (2, 2), (3, 3)]
     page = [("A", 240), ("B", 193), ("Magic", 627), ("Science", 704), ("Making", 612)]
-    assert bdmenus._by_code(page, [5, 6, 2, 3, 4], {**lengths, 5: 193, 6: 240}) == [(2, 2), (3, 3), (4, 4)]
+    assert bdcode._by_code(page, [5, 6, 2, 3, 4], {**lengths, 5: 193, 6: 240}) == [(2, 2), (3, 3), (4, 4)]
     page = [("A", 60), ("B", 70), ("C", 80)]
-    assert bdmenus._by_code(page, [1, 2, 3], lengths) is None
+    assert bdcode._by_code(page, [1, 2, 3], lengths) is None
     # (no runtimes anywhere: in order, a Play All first that the list leaves out)
     page = [("Play All", None), ("A", None), ("B", None)]
-    assert bdmenus._by_code(page, [1, 2], lengths) == [(1, 0), (2, 1)]
+    assert bdcode._by_code(page, [1, 2], lengths) == [(1, 0), (2, 1)]
 
 
 def test_a_menu_laid_out_in_xml_names_its_titles_by_its_buttons_pictures(tmp_path, monkeypatch):
@@ -2220,7 +2220,7 @@ def test_a_menu_laid_out_in_xml_names_its_titles_by_its_buttons_pictures(tmp_pat
     boot.mkdir()
     (boot / "disc.xml").write_text('<disc><playlist id="Logo_eng" playlistID="20"/></disc>')
     (boot / "layout.xml").write_text('<layout><menu id="OPT"><button key="OPT_btn_01" enter="setLanguage"/></menu></layout>')
-    monkeypatch.setattr(bdmenus, "_layout_language", lambda s, audio: {"eng": ("English", 0), "frp": ("French", 1)}[s["end"]])
+    monkeypatch.setattr(bdlayout, "_layout_language", lambda s, audio: {"eng": ("English", 0), "frp": ("French", 1)}[s["end"]])
     crops = {}
     entries, texts = bdmenus.layout_film(str(tmp_path), lambda image: said.get(image.size, ""), crops)
     got = [(e["name"], e.get("under"), e.get("machinery"), e.get("copy_of"), e.get("spoken")) for e in entries]
@@ -2266,8 +2266,8 @@ def test_a_layout_menus_pop_ups_are_the_pages_its_playlists_pop_up_key_shows(tmp
         '<menu id="BF"><button key="BF_btn_01" enter="hideMenu;play,BF_01,0,self"/></menu>'
         '<menu id="PU"><button key="PU_Menus" enter="play,TopMenu,0"/></menu>'
         '<menu id="PU_NO_RTF"><button key="PU_Menus" enter="play,TopMenu,0"/></menu></layout>')
-    s = [s for s in bdmenus._layout_sets(str(tmp_path)) if s["layout"] is not None][0]
-    tree = bdmenus._layout_tree(s, None)
+    s = [s for s in bdlayout._layout_sets(str(tmp_path)) if s["layout"] is not None][0]
+    tree = bdlayout._layout_tree(s, None)
     assert tree["root"] == "MM" and tree["popups"] == ["PU", "PU_NO_RTF"]
     assert menutree.title_ways(tree) == {130: ["MM/MM_BF", "BF/BF_btn_01"], 50: ["PU/PU_Menus"]}
 
@@ -2334,9 +2334,9 @@ def test_a_layout_menus_film_by_any_resumable_spelling_and_a_play_buttons_title_
     assert backs and all(b == (255, 255, 255) for b in backs)
     clear = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
     clear.paste((90, 10, 10, 255), (2, 2, 8, 8))
-    assert bdmenus._layout_backing(clear) == (255, 255, 255, 255)
+    assert bdsheets._layout_backing(clear) == (255, 255, 255, 255)
     clear.paste((240, 230, 200, 255), (2, 2, 8, 8))
-    assert bdmenus._layout_backing(clear) == (0, 0, 0, 255)
+    assert bdsheets._layout_backing(clear) == (0, 0, 0, 255)
 
 
 def test_light_letters_in_a_dark_outline_are_read_on_black():
@@ -2359,11 +2359,11 @@ def test_light_letters_in_a_dark_outline_are_read_on_black():
     teal_outlined = letter((60, 140, 150), (10, 10, 10), size=16)    # (a narrow stroke: its outline a big share)
     alpha = teal_outlined.getchannel("A")
     assert sum(teal_outlined.convert("L").histogram(mask=alpha)[:bdmenus.DARK_LETTERING]) >         sum(alpha.histogram()[255:]) / 2                               # (judged as a whole: dark)
-    assert bdmenus._layout_backing(teal_outlined) == black
-    assert bdmenus._layout_backing(letter((30, 20, 20), (230, 200, 150))) == white     # (a light bevel)
-    assert bdmenus._layout_backing(letter((90, 10, 10), (90, 10, 10))) == white        # (plain dark)
-    assert bdmenus._layout_backing(letter((240, 230, 200), (240, 230, 200))) == black  # (plain light)
-    assert bdmenus._layout_backing(letter((240, 230, 200), (120, 110, 100))) == black  # (light, a darker edge)
+    assert bdsheets._layout_backing(teal_outlined) == black
+    assert bdsheets._layout_backing(letter((30, 20, 20), (230, 200, 150))) == white     # (a light bevel)
+    assert bdsheets._layout_backing(letter((90, 10, 10), (90, 10, 10))) == white        # (plain dark)
+    assert bdsheets._layout_backing(letter((240, 230, 200), (240, 230, 200))) == black  # (plain light)
+    assert bdsheets._layout_backing(letter((240, 230, 200), (120, 110, 100))) == black  # (light, a darker edge)
 
 
 def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_path):
@@ -2376,8 +2376,8 @@ def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_
     bdjo = tmp_path / "BDMV" / "BDJO"
     bdjo.mkdir(parents=True)
     (bdjo / "00000.bdjo").write_bytes(b"BDJO0200\x00*****\x00\x1ctitle.MulanXletUSASingleFeature\x00\x0500000")
-    assert "title.MulanXletUSASingleFeature" in bdmenus._bdjo_started(str(tmp_path))
-    assert "00000" not in bdmenus._bdjo_started(str(tmp_path))
+    assert "title.MulanXletUSASingleFeature" in bdcode._bdjo_started(str(tmp_path))
+    assert "00000" not in bdcode._bdjo_started(str(tmp_path))
     parents = {"al": "nl", "iq": "al", "cg": "iq", "fs": "cg", "bk": "iq", "il": "bk"}
     page = lambda cls, name, made: (cls + ".class", name, [("new", made), ("call", made + ".<init>()V")])
     methods = [("title/MulanXletUSASingleFeature.class", "f(Lav;)Lnl;", [("new", "il"), ("call", "il.<init>()V"),
@@ -2386,9 +2386,9 @@ def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_
                page("bk", "d()Lmq;", "nq"), page("bk", "h()Lmq;", "fu"), page("cg", "x()Lmq;", "mt"),
                ("x.class", "a()V", [("call", "al.d()Lmq;"), ("call", "al.h()Lmq;"), ("call", "cg.x()Lmq;"),
                                     ("call", "al.z()Lmq;")])]
-    got = bdmenus._code_dispatch(methods, parents, {"title.MulanXletUSASingleFeature"}, {"fw", "hr", "kb", "mt"})
+    got = bdcode._code_dispatch(methods, parents, {"title.MulanXletUSASingleFeature"}, {"fw", "hr", "kb", "mt"})
     assert [v for _k, v in got[-1][2]] == ["fs.d()Lmq;", "cg.h()Lmq;", "cg.x()Lmq;", "al.z()Lmq;"]
-    assert bdmenus._code_dispatch(methods, parents, set()) == methods
+    assert bdcode._code_dispatch(methods, parents, set()) == methods
     # (its builder: each page by the getter its maker is given, its controller "ba" driving two)
     built = [("al.class", "a(Llh;Lfr;Lmq;I)Lfr;", [("new", "ba"), ("call", "ba.<init>(Llh;Lfr;Lmq;I)V")]),
              ("al.class", "b(Llh;Lfr;Lmq;I)Lfr;", [("new", "le"), ("call", "le.<init>(Llh;Lfr;Lmq;I)V")]),
@@ -2398,12 +2398,12 @@ def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_
                                   ("call", "al.b(Llh;Lfr;Lmq;I)Lfr;"), ("oput", "x.c"),
                                   ("call", "cg.x()Lmq;"), ("int", -1), ("call", "al.a(Llh;Lfr;Lmq;I)Lfr;"),
                                   ("oput", "x.L")])]
-    assert bdmenus._code_links(built, {"ba": "mt"}, {"kb", "dn", "mt"}) == ({"dn": ("kb", 1)}, ["kb", "mt"])
+    assert bdcode._code_links(built, {"ba": "mt"}, {"kb", "dn", "mt"}) == ({"dn": ("kb", 1)}, ["kb", "mt"])
     lists = [("title.MulanXletUSASingleFeature", "e(Lav;)[I", {None: [250, 251]})]
     switch = [("ba.class", "a(I)V", [("case", 4), ("call", "title.MulanXletUSASingleFeature.e(Lav;)[I")])]
-    assert bdmenus._code_played_lists(switch, {}, {"ba": {"kb", "mt"}}, lists) == {
+    assert bdcode._code_played_lists(switch, {}, {"ba": {"kb", "mt"}}, lists) == {
         ("kb", 4): {None: [250, 251]}, ("mt", 4): {None: [250, 251]}}
     # (its Storyboard page's switch: 301 its first button, its second opening a page -- the page's own, by the code)
     lone = [("bb.class", "a(I)V", [("case", 0), ("int", 301), ("call", "lh.z(I)V"), ("case", 1), ("call", "x.q()V")])]
-    assert bdmenus._code_switches(lone, {301}) == []
-    assert bdmenus._code_switches(lone, {301}, tied={"bb": "b"}) == [("bb", {0: 301}, {})]
+    assert bdcode._code_switches(lone, {301}) == []
+    assert bdcode._code_switches(lone, {301}, tied={"bb": "b"}) == [("bb", {0: 301}, {})]
