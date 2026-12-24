@@ -36,6 +36,19 @@ def test_tv_bluray(tmp_path, imdb_dir):
     assert any("s01e01 - Fire in the Hole" in n for n in rep["plex_names"])
 
 
+def test_theDiscDB_naming_a_film_settles_a_disc_the_structure_left_unknown(tmp_path, github, imdb_dir, movie_disc,
+                                                                            monkeypatch):
+    """A disc whose structure says nothing sure (kind "unknown") that TheDiscDB names as a film is a film's disc,
+    TheDiscDB's vote deciding. Fixed 2026-10-31 (multi-edition check: Gladiator 4K's case card said "Disc", its 22
+    clips no sure feature); test added 2026-12-24 with the pre-2026-12-10 fixes."""
+    classify = core.classify
+    monkeypatch.setattr(core, "classify", lambda titles, fmt: ("unknown", classify(titles, fmt)[1]))
+    rep, _ = run(movie_disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True)
+    assert rep["status"] == "identified (TheDiscDB)"
+    assert rep["kind"] == "movie"
+    assert {"kind": "movie", "weight": core.KIND_DECIDES, "by": "TheDiscDB"} in rep["kind_votes"]
+
+
 def test_movie_found_in_downloaded_index(tmp_path, github, imdb_dir, movie_disc):
     rep, _ = run(movie_disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True)
     assert rep["status"] == "identified (TheDiscDB)"

@@ -6,6 +6,7 @@ files give the disc (menu_file_titles). The menus' AV streams are encrypted (AAC
 import os
 import struct
 
+from . import bdcode, bdlayout, bdsony, bdstreams, bdtable, bdtemplate, bdwarner
 from .bdcode import (  # noqa: F401 (named for callers: __all__)
     BUTTON_PLACE, CODE_AD_ROLES, CODE_EXTRA_ROLES, CODE_FILM_ROLE, CODE_ROWS_MIN, CODE_ROW_FIELDS,
     CODE_TIME_FIT, COUNT_REACH, LABEL_PLACE_MIN, LANGUAGE_LIST_MIN, NUMBER_BEFORE_GROUP, PLAY_ALL_ALONE_RE,
@@ -14,6 +15,7 @@ from .bdcode import (  # noqa: F401 (named for callers: __all__)
 from .bdfiles import (  # noqa: F401 (named for callers: __all__)
     CONTENT_EXTS, FRAMEWORK_FILES, PLAYLIST_WORDS, TEMPLATE_FILES, _framework, content_files,
     crawlable, menu_program, menu_style, playlist_mentions, style_line)
+from .bdfiles import nothing_read
 from .bdlayout import (  # noqa: F401 (named for callers: __all__)
     layout_film)
 from .bdmodel import (  # noqa: F401 (named for callers: __all__)
@@ -40,6 +42,7 @@ from .bdwatch import (  # noqa: F401 (named for callers: __all__)
     MMBD_NAMES, PART_START, UNIT, WATCH_MIN_HEIGHT, audio_stream, clip_encrypted,
     clip_part, clip_path, decryption_dirs, find_ffplay, mmbd_library, straight_pieces,
     watch_clip, watch_playlist, watch_size, watch_vlc)
+from .i18n import N_log
 
 __all__ = ["AD_COPY_FIT", "Aacs", "BROKEN_LENGTH", "BUTTON_PLACE", "CODE_AD_ROLES", "CODE_EXTRA_ROLES",
            "CODE_FILM_ROLE", "CODE_ROWS_MIN", "CODE_ROW_FIELDS", "CODE_TIME_FIT", "CONTENT_EXTS", "COUNT_REACH",
@@ -64,19 +67,21 @@ __all__ = ["AD_COPY_FIT", "Aacs", "BROKEN_LENGTH", "BUTTON_PLACE", "CODE_AD_ROLE
 def files_read(root, label=None):
     """What this program's readers get from a disc's menu files, nothing read off pictures (quick): (how many
     titles they name, which reader named them), or (0, None) when none can -- a layout of files not read yet."""
-    tries = (("Sony's menu project", lambda: menu_project(root)),
-             ("Warner's menu files (TV)", lambda: _tv_titles(root, label)),
-             ("Warner's menu files", lambda: wb_film(root)[0]),
-             ("a menu template", lambda: template_film(root)[0]),
-             ("a menu template's notes", lambda: streams_film(root)[0]),
-             ("its menu's XML layout", lambda: [e for e in layout_film(root)[0] if not e.get("machinery")]),
-             ("a table of its playlists", lambda: table_film(root)[0]),
-             ("its code's table of its playlists",
+    tries = ((bdsony.READER, lambda: menu_project(root)),
+             (bdwarner.READER_TV, lambda: _tv_titles(root, label)),
+             (bdwarner.READER_FILM, lambda: wb_film(root)[0]),
+             (bdtemplate.READER, lambda: template_film(root)[0]),
+             (bdstreams.READER, lambda: streams_film(root)[0]),
+             (bdlayout.READER, lambda: [e for e in layout_film(root)[0] if not e.get("machinery")]),
+             (bdtable.READER, lambda: table_film(root)[0]),
+             (bdcode.READER,
               lambda: [e for e in code_table_film(root)[0] if not e.get("machinery")]))   # (its logo, cards: not titles)
     for name, read in tries:
         try:
             found = read() or []
-        except (OSError, ValueError, struct.error, IndexError):
+        except (OSError, ValueError, struct.error, IndexError) as exc:
+            # (its files there but not as expected: said, never silence -- test_a_reader_that_reads_nothing_says_why)
+            nothing_read(name, N_log("its files broke off: {error}"), theirs=True, error=repr(exc))
             found = []
         if found:
             return len(found), name
@@ -84,6 +89,8 @@ def files_read(root, label=None):
 
 
 def _tv_titles(root, label):
+    """A Warner TV disc's episodes and extras (wb_menu) by its label, for files_read; [] without a label or for
+    another kind of disc."""
     menu = wb_menu(root, label) if label else None
     return (menu["episodes"] + menu["titles"]) if menu else []
 

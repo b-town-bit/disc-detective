@@ -78,6 +78,8 @@ def _note_cased(words, forms):
     """A reading's words in a mix of cases (not CAPITALS, Capitalised or small) that its notes spell (forms: {letters,
     lower case: as typed}), in the notes' case: "BrotheR's" by "Brothers" -> "Brother's". The rest as read."""
     def fix(m):
+        """A word's casing set right by the notes' spelling (forms): only for a word in mixed case whose
+        letters the notes spell; all capitals, all small or capitalised words kept as they are."""
         w = m.group(0)
         form = forms.get(re.sub(r"[^a-z]", "", w.lower()))
         if not form or w.isupper() or w.islower() or w[1:].islower():

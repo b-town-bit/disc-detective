@@ -4,8 +4,11 @@ the menu tree, each playlist named from it (template_film)."""
 import os
 import re
 
-from .bdfiles import TEMPLATE_FILES, _plain_text, _template_folder
+from .bdfiles import TEMPLATE_FILES, _plain_text, _template_folder, nothing_read
 from .bdmodel import model_entries, playlist_pieces, playlist_readers, playlists
+from .i18n import N_log
+
+READER = N_log("a menu template")
 
 
 def _dictionary(path):
@@ -80,20 +83,22 @@ def _template_tree(root):
     from . import menus, menutree
     folder = _template_folder(root)
     if not folder:
-        return None
+        return nothing_read(READER, N_log("no streams.xml, template.xml and dictionary.txt together"))
     try:
         streams, template = (_plain_text(os.path.join(folder, n)) for n in TEMPLATE_FILES[:2])
         words = _dictionary(os.path.join(folder, "dictionary.txt"))
     except (OSError, UnicodeError):
-        return None
+        return nothing_read(READER, N_log("its template files couldn't be read"), theirs=True)
     feature = re.search(r"<feature>\s*(\d{5})\s*</feature>", streams)
     if not feature:
-        return None
+        return nothing_read(READER, N_log("streams.xml names no <feature>"), theirs=True)
     added = re.search(r"<added-value>(.*?)</added-value>", streams, re.S)
     videos = {k: int(v) for k, v in re.findall(r"<(\w+)>\s*(\d{5})\s*</\1>", added.group(1))} if added else {}
     tree = menutree.new("its menu template's files")
 
     def walk(page, block, depth=0):
+        """Add a template page (block: its XML) and its subpages under <menus> to the tree, each once: its buttons
+        in order, each with its words and the link its <button> list states."""
         subs = re.search(r"<menus>(.*)</menus>", block, re.S)
         own = block[:subs.start()] + block[subs.end():] if subs else block
         pages = dict(_children(subs.group(1))) if subs else {}

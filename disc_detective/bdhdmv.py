@@ -285,6 +285,8 @@ def button_words(picture, read=None, selected=None, page=None, is_word=None):
     tried = []
 
     def take(lines, mask, scale=1):
+        """Keep a page's reading of a button's name (its lines under mask, the page's place in pixels) in tried;
+        True when it's sure enough to stop (READ_CONFIDENT)."""
         names = name_lines(lines, mask)
         kept = [b for t, b, _ in lines if t in names]
         sure = min((c for t, _, c in lines if t in names), default=None)
@@ -699,6 +701,8 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
             pic, sel = menu.button_image(page, b), menu.button_image(page, b, "selected")
 
             def near_it():
+                """The words beside this button on its page (beside_names), each page worked out once (near); None for
+                none."""
                 if key[:3] not in near:
                     doing = {bid for (pid, bid), o in m["outcome"].items() if pid == key[2] and o["kind"] in ("play", "page")}
                     near[key[:3]] = beside_names(menu, page, lines, doing)
@@ -926,6 +930,8 @@ def read(root, titles, out_dir, log=print, aacs=None, read_words=None, progress=
     done = set()
 
     def carried(k):
+        """Give each page of menu k the route from the menu that loaded it -- that one's route first, then the
+        button that loads it; nothing for a menu nothing loads. Each menu once (done)."""
         if k in done or k not in came_from:
             return
         done.add(k)

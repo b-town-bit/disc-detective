@@ -3,9 +3,12 @@ Blu-ray): pages, buttons, what each plays or opens on the menu tree, and each pl
 import os
 import re
 
-from .bdfiles import _class_name, _jar_calls, _plain_text, content_files, pages_made
+from .bdfiles import _class_name, _jar_calls, _plain_text, content_files, nothing_read, pages_made
 from .bdmodel import _page_setting, _words_of, model_entries, playlist_pieces, playlist_readers, playlists
 from .bdsheets import _sheet_piece
+from .i18n import N_log
+
+READER = N_log("a menu template's notes")
 
 
 _STREAM_NAMED_RE = re.compile(r"<(\w+)>\s*(\d{5})\s*</\1>[ \t]*<!--(.*?)-->")
@@ -242,7 +245,8 @@ def streams_film(root, read=None, crops=None):
     Example: Enchanted's 00012 (note "Nathaniel"): its button "5. Nathaniel's Revelation"."""
     titles, seen = [], set()
     feature = None
-    for _rel, text in _streams_files(root):
+    files = _streams_files(root)
+    for _rel, text in files:
         added = re.search(r"<added-value>(.*?)</added-value>", text, re.S)
         named = _STREAM_NAMED_RE.findall(added.group(1)) if added else []
         if not named:
@@ -256,7 +260,9 @@ def streams_film(root, read=None, crops=None):
             seen.add(int(num))
             titles.append({"num": int(num), "kind": "extra"})
     if not titles:
-        return [], {}
+        # (notes are optional: Spider-Man's streams.xml has none, its template reader names its titles)
+        return nothing_read(READER, N_log("its streams.xml has no notes beside its videos") if files else
+                            N_log("no streams.xml")) or ([], {})
     from . import menutree
     tree = _streams_tree(root)
     own_read = (lambda image: read(image, tree["spellings"])) if tree and read else None

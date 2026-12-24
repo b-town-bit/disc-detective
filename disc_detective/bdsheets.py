@@ -22,6 +22,7 @@ def _sheet_reader(folder, read, groups=None):
         pass
 
     def picture(name):
+        """A button picture cut from its sheet; None for a name no sheet lists or a sheet that can't be read."""
         if name not in pieces:
             return None
         sheet, box = pieces[name]
@@ -30,6 +31,8 @@ def _sheet_reader(folder, read, groups=None):
     marks, grouped = {}, []
 
     def mark(name):
+        """The icon a button's picture shares with its group's (icons.shared_mark), as a box; None without groups,
+        or when a picture of the group is missing. Each group worked out once."""
         if groups is None:
             return None
         from . import icons
@@ -42,6 +45,8 @@ def _sheet_reader(folder, read, groups=None):
         return marks[group]
 
     def words(name):
+        """A button picture's words as read (read, the shared icon blanked first); "" without read or picture, or
+        when reading fails."""
         image = picture(name) if read else None
         if image is None:
             return ""

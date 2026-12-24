@@ -6,9 +6,12 @@ import os
 import re
 import struct
 
-from .bdfiles import _class_name
+from .bdfiles import _class_name, class_chain, nothing_read
 from .bdmodel import _played_ads, language_copies, menus_nice, model_entries, playlist_pieces, playlist_readers, playlists
 from .bdsheets import READ_SCALE, _sheet_piece
+from .i18n import N_log
+
+READER = N_log("its code's table of its playlists")
 
 
 # ---- the same table of playlists by role, compiled into the menu's code (The Sorcerer's Apprentice's and Toy
@@ -490,15 +493,9 @@ def _code_played_lists(methods, parents, controllers, lists):
     ga.ar calling "ga.e(...)", the disc's class's e, ga a class it extends) -> {(page class, button's place): the
     lists}, on each page its class drives (controllers: _code_controllers', a page or a set of them: Mulan's Blu-ray
     main menus, two, a class's). methods: bdjclass's, calls kept."""
-    def chain(c):
-        out = []
-        while c and c not in out:
-            out.append(c)
-            c = parents.get(c)
-        return out
     owners = {}                                         # ((class, method): the lists, by each class it extends)
     for cls, name, found in lists:
-        for c in chain(cls):
+        for c in class_chain(cls, parents):
             owners.setdefault((c, name), found)
     calls = {}
     for cls, name, seq in methods:
@@ -509,6 +506,8 @@ def _code_played_lists(methods, parents, controllers, lists):
         return head.rsplit(".", 1)[0].replace("/", "."), v[len(head.rsplit(".", 1)[0]) + 1:]
 
     def reach(v, depth):
+        """The language lists a call v reaches: its own method's (owners), else the first a method it calls
+        reaches, up to depth calls on; None when none does."""
         key = target(v)
         if key in owners:
             return owners[key]
@@ -608,12 +607,6 @@ def _code_dispatch(methods, parents, started, pages=()):
     bodies = {(_class_name(cls), name): seq for cls, name, seq in methods}
     defined = set(bodies)
 
-    def chain(c):
-        out = []
-        while c and c not in out:
-            out.append(c)
-            c = parents.get(c)
-        return out
     chosen = set()
     for cls, _name, seq in methods:
         if _class_name(cls) in started:
@@ -623,12 +616,15 @@ def _code_dispatch(methods, parents, started, pages=()):
     cache = {}
 
     def runs(v):
+        """The method a call v really runs: as it is when its class or one it extends defines it; else the one
+        definition among the started classes that extend it (two: the one making a page), named "class.method"."""
         if v not in cache:
             cls = v.split("(")[0].rsplit(".", 1)[0]
             name = v[len(cls) + 1:]
             cache[v] = v
-            if not any((c, name) in defined for c in chain(cls)):
-                got = {next((c for c in chain(k) if (c, name) in defined), None) for k in chosen if cls in chain(k)[1:]}
+            if not any((c, name) in defined for c in class_chain(cls, parents)):
+                got = {next((c for c in class_chain(k, parents) if (c, name) in defined), None)
+                       for k in chosen if cls in class_chain(k, parents)[1:]}
                 got.discard(None)
                 if len(got) > 1:
                     got = {c for c in got if set(_made_classes(bodies[(c, name)])) & set(pages)}
@@ -659,22 +655,16 @@ def _code_controllers(methods, parents, pages, every=False):
         elif made and not set(made) & set(pages):
             made_by[(_class_name(cls), name)] = set(made)
 
-    def chain(c):
-        out = []
-        while c and c not in out:
-            out.append(c)
-            c = parents.get(c)
-        return out
     under, made_under = {}, {}                          # (class, method) -> made by it or an extension's
     for src, dst in ((makes, under), (made_by, made_under)):
         for (cls, name), made in src.items():
-            for c in chain(cls):
+            for c in class_chain(cls, parents):
                 dst.setdefault((c, name), set()).update(made)
 
     def look(table, key):
         """What a call's method makes, the method its class's own or one it inherits (Guardians' "hx.m()", bm's m
         making its main menu, hx extending it)."""
-        for c in chain(key[0]):
+        for c in class_chain(key[0], parents):
             if (c, key[1]) in table:
                 return table[(c, key[1])]
         return set()
@@ -902,12 +892,6 @@ def _code_actions(methods, found, playlists, parents=None):
                 child = page_of(act["opens"], next((len(x) for num, x in tables if num == act["opens"]), None))
                 openers.setdefault(child, (page, offset + a))
 
-    def chain(c):
-        out = []
-        while c and c not in out:
-            out.append(c)
-            c = (parents or {}).get(c)
-        return out
     for cls, _name, seq in methods:
         shows, case = {}, None                          # (each case: the controllers it shows)
         for k, v in seq:
@@ -918,7 +902,7 @@ def _code_actions(methods, found, playlists, parents=None):
         if not shows:
             continue
         for field, number in held.items():
-            if _class_name(cls) not in chain(held_as[field]):
+            if _class_name(cls) not in class_chain(held_as[field], parents):
                 continue
             page = page_of(number)
             for case, numbers in shows.items():
@@ -1147,6 +1131,8 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
     sheets, said, cut = {}, {}, {}
 
     def words(name):
+        """A button picture's words as read and the runtime in them (_runtime_words): ("", None) for no picture;
+        each picture read once (said), its piece kept in cut."""
         if name is None:
             return "", None
         if name not in said:
@@ -1355,7 +1341,7 @@ def code_table_film(root, read=None, crops=None):
     languages, audio = {}, {}
     rows = code_table(root, languages, audio)
     if not rows:
-        return [], {}
+        return nothing_read(READER, N_log("no playlist table in its menu code")) or ([], {})
     pl_dir, pl = os.path.join(root, "BDMV", "PLAYLIST"), playlists(root)
     clips, length = playlist_readers(root, pl)
     feature = next(num for num, kind in rows if kind == CODE_FILM_ROLE)

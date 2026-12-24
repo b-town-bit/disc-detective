@@ -213,6 +213,8 @@ class Aacs:
     """libaacs's functions in MakeMKV's libmmbd, through ctypes: a disc opened, its units decrypted in place."""
 
     def __init__(self, library, root):
+        """Open a disc with the user's own MakeMKV library (libmmbd, AACS calls) to decrypt its clips for a
+        preview. Raises OSError when the library can't open it. Ships no keys or library of its own."""
         import ctypes
         if os.name == "nt":
             os.add_dll_directory(os.path.dirname(library))
@@ -230,12 +232,14 @@ class Aacs:
         self._buf = ctypes.create_string_buffer(UNIT)
 
     def decrypt(self, unit):
+        """An aligned unit (UNIT bytes) of a clip, decrypted. Raises OSError when the library can't."""
         self._c.memmove(self._buf, unit, UNIT)
         if self._lib.aacs_decrypt_unit(self._h, self._buf) != 1:
             raise OSError("MakeMKV's library couldn't decrypt the clip")
         return self._buf.raw
 
     def close(self):
+        """Let go of the disc; safe to call twice."""
         h, self._h = self._h, None
         if h:
             self._lib.aacs_close(h)
@@ -250,6 +254,8 @@ class ClipWatch:
     decrypted folder's clip, nothing to open."""
 
     def __init__(self, command, path, root, library, on_fail=None, opener=Aacs, popen=None, part=None, pieces=None):
+        """A player (command) fed a clip's pieces through its stdin from a thread, decrypting with library when
+        given; nothing runs until start(). pieces: [(clip path, (start, stop) bytes)], else path's part."""
         import subprocess
         import threading
         self.command, self.root, self.library = command, root, library
@@ -260,10 +266,14 @@ class ClipWatch:
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
+        """Start feeding the player; returns self."""
         self._thread.start()
         return self
 
     def _run(self):
+        """The feeding thread: open the library, start the player, feed each piece until done or stopped; a
+        failure (unless
+        stopped) kept in failed and handed to on_fail."""
         import subprocess
         aacs = None
         try:
@@ -313,11 +323,13 @@ class ClipWatch:
         return True
 
     def poll(self):
+        """None while feeding or playing, else the player's exit code (0 when it never started)."""
         if self._thread.is_alive():
             return None
         return self.proc.poll() if self.proc is not None else 0
 
     def kill(self):
+        """Stop feeding, end the player if still running, and wait up to 5 s for the thread."""
         self._stop.set()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
@@ -383,6 +395,7 @@ def straight_pieces(source, playlist):
     points = {}
 
     def entry_points(clip):
+        """A clip's entry points (its CLPI file's), each clip read once."""
         if clip not in points:
             points[clip] = core.clpi_entry_points(core.read_file(os.path.join(info, clip + ".clpi")))
         return points[clip]

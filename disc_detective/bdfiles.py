@@ -4,10 +4,28 @@ them, plain text read whatever its encoding, binary fields, and a JAR's class na
 menu-family readers (bdwarner, bdtemplate, bdstreams, bdtable, bdlayout, bdcode, bdsony); reads files only, never a
 picture, never a disc's streams (encrypted; these files aren't)."""
 import codecs
+import logging
 import os
 import re
 import struct
 
+from . import i18n
+
+log = logging.getLogger("disc_detective")
+
+
+def nothing_read(reader, why, theirs=False, **kw):
+    """Log why a menu-file reader read nothing from a disc; returns None. reader and why: N_log strings, translated
+    here, why's {placeholders} filled from kw. theirs: the disc has this reader's own files, so nothing read means
+    something in them wasn't understood -- logged at INFO, kept in the log file; otherwise the disc is simply another
+    kind (most readers find nothing on most discs) -- DEBUG, the case notes only. Never logs more than the disc's own
+    file names.
+
+    Example: a Warner TV disc whose menu_base.prop lists episodes, none for its label: "Warner's menu files (TV):
+    nothing read -- no episode button for the disc's label" (INFO); a Warner film disc: "... no episode buttons (a
+    film disc)" (DEBUG)."""
+    log.log(logging.INFO if theirs else logging.DEBUG,
+            i18n.log("{reader}: nothing read -- {why}", reader=i18n.log(reader), why=i18n.log(why, **kw)))
 
 
 FRAMEWORK_FILES = (("Sony", "bluray-project.bin"), ("Warner", "menu_base.prop"))
@@ -34,6 +52,8 @@ def menu_program(root):
         return None
 
     def obj(b):
+        """An index.bdmv title entry (12 bytes) as what it runs: ("hdmv", movie object), ("bdj", its BD-J object's
+        five-digit name), or (None, None)."""
         kind = b[0] >> 6
         if kind == 1:
             return ("hdmv", _u16(b, 6))
@@ -171,6 +191,8 @@ codecs.register_error("disc_detective_cp1252", _cp1252)
 
 
 def _plain_text(path):
+    """A menu file's text: UTF-8, else Windows-1252 byte by byte, its byte-order mark and what's commented out
+    (<!-- -->) left out. Raises OSError when it can't be read."""
     with open(path, "rb") as fh:
         b = fh.read()
     text = b.decode("utf-8", "disc_detective_cp1252").lstrip("﻿")
@@ -244,6 +266,17 @@ def pages_made(calls, names=None):
         for cls, name, _args, _after in _named_makes(seq, names):
             made.setdefault(cls, name)
     return made
+
+
+def class_chain(cls, parents):
+    """A class and each class it extends, nearest first: [cls, its parent, ...]; stops at a loop or a class with no
+    parent listed (parents: {class: the class it extends}, None for none). Example: Finding Nemo's ga extends the
+    disc's main class: [ga, that class]."""
+    out = []
+    while cls and cls not in out:
+        out.append(cls)
+        cls = (parents or {}).get(cls)
+    return out
 
 
 def _class_name(entry):

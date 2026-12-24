@@ -3265,3 +3265,22 @@ def test_a_name_lettered_in_small_capitals_is_recased_as_a_whole():
     for kept in ("Studio Stories: Baby AJ", "On Blu-ray Disc TM", "Gag Reel", "Men in Black II", "Making of the DVD",
                  "The Last ATM", "xXx", "Old McDonald"):
         assert menus.nice_name(kept) == kept
+
+
+def test_a_sure_second_reading_that_left_out_a_line_reads_on_and_the_fullest_sure_one_wins(monkeypatch):
+    """A button's second readings (_read_second): one READ_CONFIDENT but with a line of words left out (sure
+    enough to be words, RAPID_LEAST, not to be kept, READ_LEAST) doesn't end the search; the next ways are read, a
+    whole sure one ends it, and among sure ones the one with the most letters wins. Fixed 2026-11 (the reading
+    chain's tuning, ROADMAP "0.5 to 0.80 no longer ends the search"): Stan Lee's name had come back one line short;
+    test added 2026-12-24 with the pre-2026-12-10 fixes."""
+    box = (0, 0, 10, 10)
+    sure, unsure = menus.READ_CONFIDENT + 0.02, (menus.RAPID_LEAST + menus.READ_LEAST) / 2
+    ways = [[("STAN LEE'S", box, sure), ("DREAM TEAM", box, unsure)],      # (sure, a line left out)
+            [("STAN LEE'S", box, sure), ("DREAM TEAM", box, sure)],        # (sure and whole)
+            [("NOT READ", box, sure)]]                                     # (never reached)
+    monkeypatch.setattr(menus, "_second_readings", lambda pic, box, heads=(): iter(ways))
+    assert menus._read_second(None, box) == ("STAN LEE'S DREAM TEAM", sure)
+    # (no whole one: the sure one with the most letters, not the first)
+    ways = [[("STAN", box, sure), ("LEE'S", box, unsure)], [("STAN LEE'S", box, sure), ("DREAM", box, unsure)]]
+    assert menus._read_second(None, box) == ("STAN LEE'S", sure)
+
