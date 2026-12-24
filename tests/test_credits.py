@@ -193,6 +193,20 @@ def test_tilted_mark_found():
     assert credits.find_logo(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))[0] >= credits.LOGO_MIN
 
 
+def test_a_rounder_mark_is_still_checked():
+    """A card whose mark is drawn rounder than ours (1.79 wide to high; ours 2.33) is still found: the outlines
+    checked run from LOGO_ASPECT's 1.5, not 1.8. Fixed 2026-11 (mpa-logo-detection issues: a rounder logo fell
+    under the outline step's 1.8); test added 2026-12-24 with the pre-2026-12-10 fixes."""
+    import numpy as np
+    import cv2
+    w = 140
+    h = int(round(w / 1.79))
+    mark = cv2.resize(credits.draw_logo(w), (w, h), interpolation=cv2.INTER_AREA)
+    frame = np.zeros((540, 960), np.uint8)
+    frame[250:250 + h, 400:400 + w] = mark
+    assert credits.find_logo(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))[0] >= credits.LOGO_MIN
+
+
 @pytest.mark.parametrize("rows, nums", [
     (["N.42616"], ["42616"]), (["MPAA #32795"], ["32795"]), (["No.45254"], ["45254"]),
     (["CERTIFICATE NO. 29589"], ["29589"]), (["(AHA 01057)", "No. 42582"], ["1057", "42582"]),

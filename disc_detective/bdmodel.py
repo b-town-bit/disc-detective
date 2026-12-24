@@ -45,6 +45,8 @@ def language_copies(titles, pl_dir, spoken=None, playlist=None):
     playlist = playlist or _playlists_in(pl_dir)
 
     def read(num):
+        """A playlist's clip lengths (whole seconds) and its audio languages, in order: (lengths, languages);
+        None when it can't be read."""
         p = playlist(num)
         if p is None:
             return None
@@ -86,6 +88,7 @@ def _playlists_in(pl_dir):
     read_pl = {}
 
     def playlist(num):
+        """Playlist num's parsed file (core.parse_mpls), each read once; None when missing or unreadable."""
         if num not in read_pl:
             try:
                 with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:

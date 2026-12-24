@@ -2407,3 +2407,49 @@ def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_
     lone = [("bb.class", "a(I)V", [("case", 0), ("int", 301), ("call", "lh.z(I)V"), ("case", 1), ("call", "x.q()V")])]
     assert bdcode._code_switches(lone, {301}) == []
     assert bdcode._code_switches(lone, {301}, tied={"bb": "b"}) == [("bb", {0: 301}, {})]
+
+
+def test_a_reader_that_reads_nothing_says_why(tmp_path, monkeypatch, caplog):
+    """A menu-file reader that reads nothing logs a short reason, never silence (the dev standards; 2026-12-24): a
+    broken reader must not look like a disc with no menus. A disc simply not a reader's kind: DEBUG (most readers on
+    most discs). Its own files there but not understood: INFO, kept in the log file -- a Warner TV disc listing
+    episodes only under other discs' labels (Arrow's set: every disc lists them all); a reader whose files break off
+    mid-read (files_read keeps going, saying which reader and why)."""
+    import logging
+    from disc_detective import bdsony, bdwarner
+    log = "disc_detective"
+    with caplog.at_level(logging.DEBUG, logger=log):
+        assert bdmenus.files_read(str(tmp_path), "ARROW_S1_D1") == (0, None)
+    said = {r.getMessage() for r in caplog.records}
+    assert "Sony's menu project: nothing read -- no BDMV/JAR folder" in said
+    assert all(r.levelno == logging.DEBUG for r in caplog.records)       # (no menu files: not a fault)
+    # (a Warner TV disc whose episodes are all another disc's: something to look at)
+    jar = tmp_path / "BDMV" / "JAR" / "04518"
+    jar.mkdir(parents=True)
+    (jar / "menu_base.prop").write_text("episode1.type=EpisodeButton\nepisode1.discName=ARROW_S1_D2\n"
+                                        "episode1.playlistNumber=51\n")
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=log):
+        assert bdwarner.wb_menu(str(tmp_path), "ARROW_S1_D1") is None
+        assert bdwarner.wb_film(str(tmp_path)) == ([], {})
+    got = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert (logging.INFO, "Warner's menu files (TV): nothing read -- no episode button for the disc's label") in got
+    assert (logging.DEBUG, "Warner's menu files: nothing read -- states.prop names no main movie (a TV disc)") in got
+    # (a film disc's menu_base.prop has no episode buttons: a film, DEBUG)
+    (jar / "menu_base.prop").write_text("x.type=Button\n")
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=log):
+        bdwarner.wb_menu(str(tmp_path), "HP6")
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.DEBUG, "Warner's menu files (TV): nothing read -- no episode buttons (a film disc)")]
+
+    def broken(root):
+        raise ValueError("unpack past the end")
+    monkeypatch.setattr(bdmenus, "menu_project", broken)
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=log):
+        bdmenus.files_read(str(tmp_path))
+    assert (logging.INFO, "Sony's menu project: nothing read -- its files broke off: ValueError('unpack past the end')"
+            ) in [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert bdsony.READER == "Sony's menu project"
+

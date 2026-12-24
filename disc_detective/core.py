@@ -3576,8 +3576,8 @@ RUNON_GAP = r"(?: [a-z0-9]+)*?"
 
 
 def split_runon(con, query):
-    """HARRYPOTTER3 -> "Harry Potter 3": a label word no title contains, split into words that
-    appear together, in that order, in a well-known title. None when nothing needs splitting."""
+    """A label word no title contains, split into words that appear together, in that order, in a well-known
+    title; None when nothing needs splitting. Example: HARRYPOTTER3 -> "Harry Potter 3"."""
     def has(phrase, min_votes=0):
         try:
             r = con.execute("SELECT COALESCE(MAX(r.votes), 0) FROM titles_fts f LEFT JOIN ratings r ON r.id = f.rowid "
@@ -7090,7 +7090,8 @@ def discdb_roles(titles, hit):
 
 
 def edition_name(title, film):
-    """'The Iron Giant: Signature Edition' -> 'Signature Edition' (None when it's just the film's name)."""
+    """The edition a title names beyond its film's name; None when it's just the film's name. Example: 'The Iron
+    Giant: Signature Edition' -> 'Signature Edition'."""
     if not title:
         return None
     norm = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())
@@ -8221,7 +8222,9 @@ def best_guess(rep):
 
 
 def parse_truth(truth):
-    """'Gone in 60 Seconds (2000)' / 'Psych S1 D2' -> title, year, season, disc."""
+    """A recorded answer for a disc, its parts: {"title", "year", "season", "disc", "imdb_id", "films": [(film,
+    IMDb id)], "extras": {title: IMDb id}}; a part not given None (films, extras: empty). A disc of several films
+    ({films:...}) has no season or disc. Examples: 'Gone in 60 Seconds (2000)', 'Psych S1 D2 {imdb-tt0491738}'."""
     t = truth or ""
     imdb = re.search(r"\{imdb-(tt\d+)\}", t)
     t = re.sub(r"\{imdb-tt\d+\}", " ", t)

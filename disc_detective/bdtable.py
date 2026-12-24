@@ -6,9 +6,13 @@ import re
 import struct
 
 from .bdcode import CODE_AD_ROLES, CODE_EXTRA_ROLES, CODE_FILM_ROLE, menu_languages
-from .bdfiles import _class_name, _jar_calls, _named_makes, _plain_text, content_files, pages_made
+from .bdfiles import (_class_name, _jar_calls, _named_makes, _plain_text, class_chain, content_files, nothing_read,
+                      pages_made)
 from .bdmodel import TABLE_FIT, _words_of, model_entries, playlist_pieces, playlist_readers, playlists
 from .bdsheets import READ_SCALE, _sheet_piece
+from .i18n import N_log
+
+READER = N_log("a table of its playlists")
 
 
 # ---- a table of the disc's playlists, each by name and role, in plain text (Toy Story 3's Blu-ray: Playlist.prp,
@@ -80,6 +84,8 @@ def _table_links(root, menus_prp, names, lang, built=None):
         return None
 
     def cases(seq):
+        """A switch's method body by case: {case value: the steps after it, to the next case}; steps before the
+        first case left out."""
         out, case = {}, None
         for x in seq:
             if x[0] == "case":
@@ -103,16 +109,10 @@ def _table_links(root, menus_prp, names, lang, built=None):
         if len(named) >= 2:
             lists[(_class_name(cls), meth)] = named
 
-    def ancestry(c):
-        out = []
-        while c and c not in out:
-            out.append(c)
-            c = parents.get(c)
-        return out
     relays = {}                                         # "jh.p(I)V" -> the list it reaches
     for cls, meth, seq in calls:
         for (lcls, lmeth), items in lists.items():
-            if any(k == "call" and v.rsplit(".", 1)[0] in ancestry(lcls) and v.rsplit(".", 1)[1] == lmeth
+            if any(k == "call" and v.rsplit(".", 1)[0] in class_chain(lcls, parents) and v.rsplit(".", 1)[1] == lmeth
                    for k, v in seq):
                 relays["%s.%s" % (_class_name(cls), meth)] = items
     made = pages_made(calls)                            # a class -> the page name it's made with
@@ -234,14 +234,14 @@ def table_film(root, read=None, crops=None):
     from . import core
     path = _table_file(root)
     if not path:
-        return [], {}
+        return nothing_read(READER, N_log("no file listing its playlists with a feature")) or ([], {})
     folder = os.path.dirname(path)
     try:
         prp = _prp(path)
         text = _plain_text(path)
         disc = _prp(os.path.join(folder, "Disc.prp")) if os.path.isfile(os.path.join(folder, "Disc.prp")) else {}
     except (OSError, UnicodeError):
-        return [], {}
+        return nothing_read(READER, N_log("its playlist table couldn't be read"), theirs=True) or ([], {})
     lang = int(disc["Menu.default"]) if (disc.get("Menu.default") or "").lstrip("-").isdigit() else 0
     rows = [(name, int(num), role.lower(), int(lg)) for name, num, role, lg in _TABLE_ROW_RE.findall(text)]
     ads = set((prp.get("SneakPeeks") or "").split())

@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-23 15:08-0600\n"
+"POT-Creation-Date: 2026-12-24 10:39-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -243,6 +243,14 @@ msgstr ""
 msgid "Disc Detective closed"
 msgstr ""
 
+#: disc_detective/bdcode.py
+msgid "its code's table of its playlists"
+msgstr ""
+
+#: disc_detective/bdcode.py
+msgid "no playlist table in its menu code"
+msgstr ""
+
 #: disc_detective/bdcrawl.py
 #, python-brace-format
 msgid "the menu's episode {number} plays {playlist}, not among the disc's titles"
@@ -251,6 +259,11 @@ msgstr ""
 #: disc_detective/bdcrawl.py
 #, python-brace-format
 msgid "the disc's menu files list {count} of its titles, nothing played"
+msgstr ""
+
+#: disc_detective/bdfiles.py
+#, python-brace-format
+msgid "{reader}: nothing read -- {why}"
 msgstr ""
 
 #: disc_detective/bdhdmv.py
@@ -364,6 +377,119 @@ msgstr ""
 
 #: disc_detective/bdhdmv.py
 msgid "hdmv-menus: no button plays one of the scan's titles"
+msgstr ""
+
+#: disc_detective/bdlayout.py
+msgid "its menu's XML layout"
+msgstr ""
+
+#: disc_detective/bdlayout.py
+msgid "its disc XML names playlists, but no layout XML could be read"
+msgstr ""
+
+#: disc_detective/bdlayout.py
+msgid "no disc XML naming playlists"
+msgstr ""
+
+#: disc_detective/bdlayout.py
+msgid "no layout button plays a playlist"
+msgstr ""
+
+#: disc_detective/bdlayout.py
+msgid "no button resumes or plays a film-long playlist"
+msgstr ""
+
+#: disc_detective/bdmenus.py
+#, python-brace-format
+msgid "its files broke off: {error}"
+msgstr ""
+
+#: disc_detective/bdsony.py
+msgid "Sony's menu project"
+msgstr ""
+
+#: disc_detective/bdsony.py
+msgid "no BDMV/JAR folder"
+msgstr ""
+
+#: disc_detective/bdsony.py
+msgid "its project file names no playlist"
+msgstr ""
+
+#: disc_detective/bdsony.py
+msgid "no project file"
+msgstr ""
+
+#: disc_detective/bdstreams.py
+msgid "a menu template's notes"
+msgstr ""
+
+#: disc_detective/bdstreams.py
+msgid "its streams.xml has no notes beside its videos"
+msgstr ""
+
+#: disc_detective/bdstreams.py
+msgid "no streams.xml"
+msgstr ""
+
+#: disc_detective/bdtable.py
+msgid "a table of its playlists"
+msgstr ""
+
+#: disc_detective/bdtable.py
+msgid "no file listing its playlists with a feature"
+msgstr ""
+
+#: disc_detective/bdtable.py
+msgid "its playlist table couldn't be read"
+msgstr ""
+
+#: disc_detective/bdtemplate.py
+msgid "a menu template"
+msgstr ""
+
+#: disc_detective/bdtemplate.py
+msgid "no streams.xml, template.xml and dictionary.txt together"
+msgstr ""
+
+#: disc_detective/bdtemplate.py
+msgid "its template files couldn't be read"
+msgstr ""
+
+#: disc_detective/bdtemplate.py
+msgid "streams.xml names no <feature>"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "Warner's menu files (TV)"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "Warner's menu files"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "no menu_base.prop"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "menu_base.prop couldn't be read"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "states.prop names no main movie (a TV disc)"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "no disc label to match"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "no episode button for the disc's label"
+msgstr ""
+
+#: disc_detective/bdwarner.py
+msgid "no episode buttons (a film disc)"
 msgstr ""
 
 #: disc_detective/cases.py

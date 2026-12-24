@@ -5,8 +5,12 @@ import os
 import re
 import struct
 
+from .bdfiles import nothing_read
 from .bdmodel import _page_setting, menus_ad_text, model_entries, playlist_pieces
 from .bdsheets import _on_backing
+from .i18n import N_log
+
+READER = N_log("its menu's XML layout")
 
 
 # ---- a menu laid out in plain XML: its playlists by name (disc_eng.xml: '<playlist id="BF_01" playlistID="130">'),
@@ -195,9 +199,11 @@ def layout_film(root, read=None, crops=None):
     buttons ads ("Next Preview"), an ad reel; any other the menu's own (its logo, warnings, cards, its menu). The
     set read the one in the film's first language (its first audio stream), else its first."""
     from . import core
-    sets = [s for s in _layout_sets(root) if s["layout"] is not None]
+    every = _layout_sets(root)
+    sets = [s for s in every if s["layout"] is not None]
     if not sets:
-        return [], {}
+        return nothing_read(READER, N_log("its disc XML names playlists, but no layout XML could be read") if every else
+                            N_log("no disc XML naming playlists"), theirs=bool(every)) or ([], {})
     pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
     read_pl = {}
 
@@ -216,9 +222,11 @@ def layout_film(root, read=None, crops=None):
         return [(page, b, _layout_plays(b, s["playlists"])) for page, b in _layout_buttons(s["layout"])]
     menus_sets = [s for s in sets if any(name for _p, _b, name in plays(s))]
     if not menus_sets:
-        return [], {}
+        return nothing_read(READER, N_log("no layout button plays a playlist"), theirs=True) or ([], {})
     # (the film: what a button resumes, or a playlist that says it is resumable, the longest; film-long)
     def film_of(s):
+        """A layout set's film: the longest playlist a button resumes or one its disc file marks resumable,
+        named by a button; None when none is film-long (core.FEATURE_MIN)."""
         names = {name for _p, b, name in plays(s) if name and any(v == "resume" for v, _a in _actions(b.get("enter")))}
         names |= {n for n, (_num, a) in s["playlists"].items() if _layout_resumable(a) and
                   any(name == n for _p, _b, name in plays(s))}
@@ -226,7 +234,7 @@ def layout_film(root, read=None, crops=None):
         return best if best and length(s["playlists"][best][0]) >= core.FEATURE_MIN else None
     menus_sets = [s for s in menus_sets if film_of(s)]
     if not menus_sets:
-        return [], {}
+        return nothing_read(READER, N_log("no button resumes or plays a film-long playlist"), theirs=True) or ([], {})
     first = film_of(menus_sets[0])
     film_audio = ((playlist(menus_sets[0]["playlists"][first][0]) or {}).get("video") or {}).get("audio") or []
     langs = {id(s): _layout_language(s, film_audio) for s in menus_sets}

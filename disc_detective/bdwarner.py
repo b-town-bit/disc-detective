@@ -5,8 +5,13 @@ extras in plain text; Harry Potter 6's extras."""
 import os
 import re
 
+from .bdfiles import nothing_read
 from .bdmodel import model_entries, playlist_pieces, playlist_readers, playlists
 from .bdsheets import _sheet_reader
+from .i18n import N_log
+
+READER_TV = N_log("Warner's menu files (TV)")
+READER_FILM = N_log("Warner's menu files")
 
 
 WB_HEADER_READ = 4096                    # bytes: the top of menu_base.prop, where its header comment sits
@@ -72,6 +77,7 @@ def _wb_folders(root):
     states = next((f for f in folders if os.path.isfile(os.path.join(f, "states.prop"))), None)
 
     def english(folder):
+        """True when a Warner menu folder's images.txt names English pictures ("_eng"); False without one."""
         try:
             with open(os.path.join(folder, "images.txt"), encoding="latin1") as fh:
                 return "_eng" in fh.read()
@@ -156,6 +162,7 @@ def _wb_tree(props):
                 pending.extend(x for x in (props.get(child, {}).get("children") or "").split(",") if x)
 
     def page_of(name):
+        """The opened page a button sits on: its nearest parent that is one, up to WB_PAGE_HOPS; None for none."""
         at, hops = parent.get(name), 0
         while at and hops < WB_PAGE_HOPS:
             if at in opened:
@@ -230,12 +237,12 @@ def wb_film(root, read=None, crops=None):
     ({"00201.mpls": the picture})."""
     folder, shared = _wb_folders(root)
     if not folder:
-        return [], {}
+        return nothing_read(READER_FILM, N_log("no menu_base.prop")) or ([], {})
     try:
         props = _props(os.path.join(folder, "menu_base.prop"))
         states = _props(os.path.join(shared, "states.prop")) if shared else {}
     except OSError:
-        return [], {}
+        return nothing_read(READER_FILM, N_log("menu_base.prop couldn't be read"), theirs=True) or ([], {})
     words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
     main = states.get("main_movie") or {}
     # (the film's playlists under whichever "...Ids" its file uses: Half-Blood Prince's streamIds, Deathly Hallows
@@ -243,7 +250,8 @@ def wb_film(root, read=None, crops=None):
     ids = next((v for k, v in main.items() if k.endswith("Ids") and re.match(r"\d", v or "")), "")
     m = re.match(r"(\d+)", ids)
     if not m:
-        return [], {}
+        # (no main movie: a TV disc, Arrow's -- wb_menu's)
+        return nothing_read(READER_FILM, N_log("states.prop names no main movie (a TV disc)")) or ([], {})
     # (no running time given -- Deathly Hallows part 1's has none -- none to doubt it by, not 0 s)
     film = {"num": int(m.group(1)),
             "seconds": float(main["duration"]) / WB_TICKS if (main.get("duration") or "").isdigit() else None}
@@ -295,12 +303,12 @@ def wb_menu(root, label, read=None, pictures=False):
     A "scissor" button beside an episode ties a page's extra to that episode (of_episode)."""
     folder, shared = _wb_folders(root)
     if not folder or not label:
-        return None
+        return nothing_read(READER_TV, N_log("no menu_base.prop") if not folder else N_log("no disc label to match"))
     try:
         props = _props(os.path.join(folder, "menu_base.prop"))
         states = _props(os.path.join(shared, "states.prop")) if shared else {}
     except OSError:
-        return None
+        return nothing_read(READER_TV, N_log("menu_base.prop couldn't be read"), theirs=True)
     words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
     pic = lambda name: picture(name) if (pictures and name) else None
     episodes = []
@@ -315,7 +323,10 @@ def wb_menu(root, label, read=None, pictures=False):
             episodes.append({"num": int(o["playlistNumber"]), "number": number,
                              "words": re.sub(r"\s+", " ", said).strip(), "picture": pic(_own_image(o))})
     if not episodes:
-        return None
+        # (episode buttons, none for this label: something to look at; none at all: a film disc)
+        listed = any(o.get("type") == "EpisodeButton" for o in props.values())
+        return nothing_read(READER_TV, N_log("no episode button for the disc's label") if listed else
+                            N_log("no episode buttons (a film disc)"), theirs=listed)
     own = {n for n, o in states.items() if o.get("discName") == label}
     pressed = lambda o: _PLAY_EC.match(o.get("onEnterPressed") or "")
     scissors = {}

@@ -6,8 +6,11 @@ import os
 import re
 import struct
 
-from .bdfiles import _u16, _u32
+from .bdfiles import _u16, _u32, nothing_read
 from .bdmodel import _joined_lines
+from .i18n import N_log
+
+READER = N_log("Sony's menu project")
 
 
 PROJECT_NAMES = ("bluray-project.bin", "bluray_project.bin")   # (the second Winter Soldier's 4K's)
@@ -58,8 +61,8 @@ def menu_project(root):
     try:
         folders = sorted(os.listdir(jar))
     except OSError:
-        return []
-    out, seen = [], set()
+        return nothing_read(READER, N_log("no BDMV/JAR folder")) or []
+    out, seen, found = [], set(), False
     for f in folders:
         for name in PROJECT_NAMES:
             path = os.path.join(jar, f, name)
@@ -68,6 +71,7 @@ def menu_project(root):
                     d = fh.read()
             except OSError:
                 continue
+            found = True
             for m in ENTRY_RE.finditer(d):
                 i = m.end()
                 if i + 12 > len(d):
@@ -89,6 +93,9 @@ def menu_project(root):
                 seen.add(pl)
                 out.append({"name": m.group().decode("ascii"), "playlist": pl, "fps": round(fps, 3),
                             "seconds": round(secs, 1)})
+    if not out:
+        nothing_read(READER, N_log("its project file names no playlist") if found else N_log("no project file"),
+                     theirs=found)
     return out
 
 
@@ -126,6 +133,8 @@ def _class_strings(b):
     o += 2 + 2 * _u16(b, o)                       # (its interfaces)
 
     def members(o, codes):
+        """Walk a class file's members (fields or methods) at offset o, putting each Code attribute's bytes in
+        codes; returns the offset after them."""
         count = _u16(b, o)
         o += 2
         for _ in range(count):
