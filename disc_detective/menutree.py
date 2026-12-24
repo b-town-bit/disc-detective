@@ -111,10 +111,12 @@ def way_in(tree, page):
 
 
 def find_root(tree, pages=None):
-    """The root a reader not told which page is the main menu sets: of pages (by default every page no button
-    opens), the one the most pages are reached from, the first of those alike; None with none reaching another."""
+    """The root a reader not told which page is the main menu sets, the one rule for every reader: of the candidates,
+    the one the most pages are reached from, the first of those alike. pages: the ones its files point to (a
+    layout's backdrop pages, a code table's first pages made) -- one of them the root even reaching no other page;
+    None: every page no button opens, and None with none reaching another (no page guessed)."""
     opened = {(b["action"] or {}).get("opens") for b in tree["buttons"].values()}
-    best, most = None, 1
+    best, most = None, 0 if pages is not None else 1
     for page in pages if pages is not None else [p for p in tree["pages"] if p not in opened]:
         tree["root"] = page
         n = len(page_ways(tree))

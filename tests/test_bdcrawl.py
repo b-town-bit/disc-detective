@@ -7,7 +7,7 @@ import types
 import fixtures
 import pytest
 
-from disc_detective import bdcrawl, bdmenus, core, menus, naming
+from disc_detective import bdcrawl, bdmenus, bdsheets, bdwarner, core, menus, naming
 
 W = [(72, 282), (376, 282), (72, 305), (376, 305), (72, 328), (376, 328)]
 NAMES = ["Chuck Versus the Fat Lady", "Chuck Versus the Gravitron", "Chuck Versus the Sensei", "Chuck Versus the DeLorean",
@@ -826,10 +826,10 @@ def test_an_icon_every_button_of_a_page_begins_with_isnt_read(tmp_path):
     read = lambda image: ("ICON " if image.getpixel((8, 38))[0] > 128 else "") + "words"
     titles = {t["num"]: t["words"] for t in bdmenus.wb_menu(root, "SHOW_S3_D1", read)["titles"]}
     assert titles == {201: "words", 202: "words", 204: "words"}
-    words, _picture = bdmenus._sheet_reader(folder, read, lambda picture: {"b1_sel": ("b1_sel", "b2_sel")})
+    words, _picture = bdsheets._sheet_reader(folder, read, lambda picture: {"b1_sel": ("b1_sel", "b2_sel")})
     assert words("b1_sel") == "ICON words"           # (two buttons: too few to tell an icon by)
-    words, _picture = bdmenus._sheet_reader(folder, read, lambda picture: bdmenus._wb_groups(
-        bdmenus._props(os.path.join(folder, "menu_base.prop")), picture))
+    words, _picture = bdsheets._sheet_reader(folder, read, lambda picture: bdwarner._wb_groups(
+        bdwarner._props(os.path.join(folder, "menu_base.prop")), picture))
     assert words("b4_sel") == "ICON words"           # (beside them, but of another size: the scissors)
 
 

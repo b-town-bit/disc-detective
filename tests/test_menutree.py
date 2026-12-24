@@ -1,5 +1,5 @@
 """The menu tree (menutree): one form for every disc's menus, the way to each page and title worked out from it."""
-from disc_detective import menutree
+from disc_detective import bdfiles, menutree
 
 
 def hocus():
@@ -157,3 +157,34 @@ def test_coverage_counts_each_part_a_reader_filled_and_names_the_ones_left_empty
     assert menutree.missing(menutree.coverage(bare)) == ["root", "ways", "pictures"]
     assert menutree.missing(menutree.coverage(menutree.new("test"))) == ["pages", "buttons", "actions", "root",
                                                                        "ways", "pictures"]
+
+
+def test_one_root_rule_a_page_the_files_point_to_stays_the_root_a_guess_never_made():
+    """Every reader picks its root by one rule (menutree.find_root, 2026-12-24: the XML layout had its own copy):
+    of the candidates, the one reaching the most pages, the first of those alike. Candidates the files point to (a
+    layout's backdrop pages, a code table's first pages made) keep one even when it reaches no other page; with
+    none given, every page no button opens is tried and nothing is guessed when none reaches another."""
+    tree = menutree.new("test")
+    menutree.add_button(tree, "main", "main/0", {"opens": "extras"})
+    menutree.add_button(tree, "extras", "extras/0", {"plays": 5, "chapter": None})
+    menutree.add_button(tree, "lone", "lone/0", {"plays": 6, "chapter": None})
+    assert menutree.find_root(tree, ["lone", "main"]) == "main"         # (the one reaching the most)
+    assert menutree.find_root(tree, ["lone"]) == "lone"                 # (stated: kept, reaching no other)
+    assert menutree.find_root(tree) == "main"                           # (unstated: main reaches extras)
+    flat = menutree.new("test")
+    menutree.add_button(flat, "a", "a/0", {"plays": 1, "chapter": None})
+    menutree.add_button(flat, "b", "b/0", {"plays": 2, "chapter": None})
+    assert menutree.find_root(flat) is None and flat["root"] is None    # (no links: no page guessed)
+    assert menutree.find_root(flat, ["b", "a"]) == "b"                  # (alike: the first)
+
+
+def test_the_page_each_class_of_a_menus_code_is_made_for_is_read_one_way():
+    """Which page each class of a menu's code is made for (bdfiles.pages_made, 2026-12-24: the streams and
+    playlist-table readers each had their own copy): the name it's first made with, in the order the code makes
+    them -- Toy Story 3's hw made with "BonusMenu"; names given, only those."""
+    calls = [("a.class", "x()V", [("new", "hw"), ("str", "MainMenu"), ("call", "hw.<init>(Ljava/lang/String;)V"),
+                                  ("new", "hw"), ("str", "Other"), ("call", "hw.<init>(Ljava/lang/String;)V")]),
+             ("b.class", "y()V", [("new", "gr"), ("str", "BonusMenu"), ("int", 2), ("call", "gr.<init>(Ljava/lang/String;I)V"),
+                                  ("new", "zz"), ("str", "NotAPage"), ("call", "zz.<init>(Ljava/lang/String;)V")])]
+    assert bdfiles.pages_made(calls) == {"hw": "MainMenu", "gr": "BonusMenu", "zz": "NotAPage"}
+    assert list(bdfiles.pages_made(calls, {"MainMenu", "BonusMenu"}).values()) == ["MainMenu", "BonusMenu"]
