@@ -1652,4 +1652,21 @@ def test_the_discs_known_cut_says_which_subtitles_to_fetch_first():
     assert scan.Scan.disc_cut({}) is None
     rep = {"format": "Blu-ray", "titles": [{"id": "00100.mpls", "role": "feature", "duration": 6343},
                                            {"id": "00200.mpls", "role": "extra", "duration": 7000}]}
-    assert scan.Scan.disc_facts(rep) == {"cut": None, "seconds": 6343, "format": "Blu-ray"}
+    assert scan.Scan.disc_facts(rep) == {"cut": None, "seconds": 6343, "pal": None, "format": "Blu-ray"}
+    rep["titles"][0]["video_info"] = {"height": 1080, "fps": "23.976"}
+    assert scan.Scan.disc_facts(rep)["pal"] is False
+    rep = {"format": "DVD", "titles": [{"id": "1", "role": "feature", "duration": 5120,
+                                        "video_info": {"standard": "PAL", "aspect": "16:9"}}]}
+    assert scan.Scan.disc_facts(rep) == {"cut": None, "seconds": 5120, "pal": True, "format": "DVD"}
+
+
+def test_a_discs_speed_is_pal_by_its_standard_or_frames():
+    """Whether a title plays 4% fast (core.pal_speed), for the subtitle files' running times: a DVD's PAL standard; a
+    Blu-ray's 25 or 50 frames (UK television sets; films are 23.976 on Blu-ray anywhere); unknown, None."""
+    assert core.pal_speed({"standard": "PAL"}) is True
+    assert core.pal_speed({"standard": "NTSC"}) is False
+    assert core.pal_speed({"height": 1080, "fps": "25"}) is True
+    assert core.pal_speed({"height": 576, "fps": "50"}) is True
+    assert core.pal_speed({"height": 1080, "fps": "23.976"}) is False
+    assert core.pal_speed({"height": 1080}) is None
+    assert core.pal_speed(None) is None

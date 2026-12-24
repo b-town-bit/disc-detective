@@ -1195,6 +1195,18 @@ def video_rank(v):
     return (height, bool(v.get("hdr")), wide)
 
 
+PAL_RATES = ("25", "50")    # a Blu-ray's frames (BD_RATE) at PAL speed: UK television sets; films are 23.976 anywhere
+
+
+def pal_speed(v):
+    """Whether a title plays at PAL speed, 4% faster than the film (v: its video_info): a DVD's PAL standard, a
+    Blu-ray's 25 or 50 frames (PAL_RATES); None when neither is known."""
+    v = v or {}
+    if v.get("standard"):
+        return v["standard"] == "PAL"
+    return v["fps"] in PAL_RATES if v.get("fps") else None
+
+
 def version_label(v, other):
     """How this copy differs from the other one: 'Fullscreen', 'Widescreen', '4K', '1080p', '3D'."""
     v, other = v or {}, other or {}

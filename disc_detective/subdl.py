@@ -132,6 +132,11 @@ SOME_CUT_SCORE = -1                     # naming a longer cut when the disc's is
 # (no sign for hearing-impaired files: a disc's own English track is often one, and those matched best -- The Music
 # Man's and Pocahontas' "DVD.US.Retail" HI files 100%, the plain ones after them 75-87%; library run 2026-12-23)
 SAME_LENGTH_SCORE = 2                   # naming a running time the disc's film runs (an exact sign of its cut)
+OTHER_SPEED_SCORE = 1                   # naming one it runs only at the other speed, PAL's or film's: PAL's 4% is near
+                                        # what some cuts differ by (Iron Giant's theatrical file "[01.26.32]" from a PAL
+                                        # copy would be the Signature's 1:29:59), so less than naming the disc's cut
+PAL_MADE = re.compile(r"(?<![a-z])pal(?![a-z])|(?<!\d)25[ ._]?fps", re.I)   # (a file made from a PAL copy, a soft
+                                        # sign: "PAL.DVD", "25fps")
 DVD_FOR_BLURAY_SCORE = -1               # made from a DVD, for a Blu-ray: they matched Blu-ray discs worse (middle 80%,
                                         # Blu-ray- and web-made 95-96%: subdl_choice/sources.txt); web files are fine
 # a running time a name gives: "(2.09.14 runtime)", "[01.26.32, 2.53 GiB]", "1h.38m.25s" (Now You See Me 2, Iron
@@ -153,18 +158,31 @@ def runtime_in(name):
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3)) if m else None
 
 
-def same_length(said, seconds):
-    """Whether a running time a name gives (s) is the disc's film's (seconds), as it plays or with one of them at PAL
-    speed (a PAL disc, or a file made from one, plays 4% shorter: dialogue.PAL_FAST)."""
+def length_score(name, disc):
+    """How much a running time a file's name gives (runtime_in) says it's the disc's cut: SAME_LENGTH_SCORE when it's
+    the disc's film's (disc["seconds"]) within LENGTH_NEAR; else OTHER_SPEED_SCORE when it's that at the other speed
+    (dialogue.PAL_FAST) the disc's own allows -- a file made from a PAL copy for a disc that isn't PAL, a film-speed
+    file for a PAL disc, either when the disc's speed isn't known (disc["pal"] None) -- raised to SAME_LENGTH_SCORE
+    when the name says it was made from a PAL copy (PAL_MADE); 0 for no time or another length."""
     from .dialogue import PAL_FAST
-    return any(abs(said - plays) <= LENGTH_NEAR for plays in (seconds, seconds * (1 + PAL_FAST), seconds / (1 + PAL_FAST)))
+    said, seconds, pal = runtime_in(name), disc.get("seconds"), disc.get("pal")
+    if not said or not seconds:
+        return 0
+    if abs(said - seconds) <= LENGTH_NEAR:
+        return SAME_LENGTH_SCORE
+    named_pal = bool(PAL_MADE.search(name))
+    if pal is not True and abs(said - seconds / (1 + PAL_FAST)) <= LENGTH_NEAR:     # (a PAL copy's, 4% short)
+        return SAME_LENGTH_SCORE if named_pal else OTHER_SPEED_SCORE
+    if pal is not False and not named_pal and abs(said - seconds * (1 + PAL_FAST)) <= LENGTH_NEAR:   # (the film's)
+        return OTHER_SPEED_SCORE
+    return 0
 
 
 def score(item, film, disc=None):
     """How worth downloading a listed file looks by its name and flags (the scores above, added). film: {"name",
     "year"} (a year in its name is no other film's: Blade Runner 2049). disc: what's known of the disc, each may be
-    missing -- "cut", as a name gives it ("Extended Edition"); "seconds", its film's running time; "format" ("Blu-ray",
-    "DVD")."""
+    missing -- "cut", as a name gives it ("Extended Edition"); "seconds", its film's running time; "pal", whether it
+    plays at PAL speed; "format" ("Blu-ray", "DVD")."""
     disc, name = disc or {}, "%s %s" % (item.get("release_name") or "", item.get("name") or "")
     got = USELESS_SCORE if USELESS.search(name) else 0
     got += LONE_CD_SCORE if LONE_CD.search(name) else 0
@@ -176,8 +194,7 @@ def score(item, film, disc=None):
         got += SAME_CUT_SCORE if said == wanted else OTHER_CUT_SCORE if said else 0
     elif said and said != "theatrical":
         got += SOME_CUT_SCORE
-    runs = runtime_in(name)
-    got += SAME_LENGTH_SCORE if runs and disc.get("seconds") and same_length(runs, disc["seconds"]) else 0
+    got += length_score(name, disc)
     got += DVD_FOR_BLURAY_SCORE if disc.get("format") == "Blu-ray" and DVD_MADE.search(name) \
         and not BLURAY_MADE.search(name) else 0
     return got
