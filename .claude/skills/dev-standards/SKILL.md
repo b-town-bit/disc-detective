@@ -76,6 +76,8 @@ Leave out long narration. The test is the record.
 
 **Readers keep saved outputs.** A change to a reader or to naming is judged against what it produced before. Keep each check's output under `temp/reader_outputs/<check>/` (the menu copies' disc names as keys), not in the scratchpad, where it gets lost. A reader change reports the difference per disc, or "no change on N discs". A changed result is fine when it's the intended one. An unexplained change is a finding.
 
+**One command runs them all.** `temp/py314/Scripts/python.exe temp/reader_outputs/scripts/run_checks.py` runs every saved check on main's code (a worktree beside the repo) and on this checkout's, and prints the difference per disc, check by check. It takes about 2 minutes, or 5 when main's outputs need making again. `--only` and `--skip` pick checks. A new check joins its `CHECKS` list in the same piece of work, so the next change is measured by it too.
+
 **Refactors and behaviour changes are separate steps.** A refactor must leave every saved output identical, and the comparison proves it. Make a behaviour change as its own step, before or after, so each changed result can be traced to the change that meant it. When one diff mixes both, nobody can tell which moved a result.
 
 **Failure says why.** A reader or step that can't do its job logs a short reason ("no menu files", "jar layout not recognised") instead of quietly returning nothing. An empty result has to be distinguishable from "this disc has no menus", or a broken reader looks like a working one. The reason goes to the log (never with keys or personal data), not to the user as a traceback.
@@ -94,7 +96,7 @@ Before reporting any change as ready, review your own diff against these standar
 
 Check, in this order:
 
-1. **Correctness:** does it do what it claims on the inputs it will really get? Run the tests, and `ruff check --select F,B` on the changed files: it catches unused names and imports, undefined names and loop-variable slips in seconds. For reader or naming changes, also compare against the saved outputs (see 4). Name every disc whose result changed and say whether it was intended. If the diff mixes a refactor with a behaviour change, say so.
+1. **Correctness:** does it do what it claims on the inputs it will really get? Run the tests, and `ruff check --select F,B` on the changed files: it catches unused names and imports, undefined names and loop-variable slips in seconds. For reader or naming changes, also run the saved checks (`run_checks.py`, see 4). Name every disc whose result changed and say whether it was intended. If the diff mixes a refactor with a behaviour change, say so.
 2. **Simplicity:** is this the simplest change that does the job? Does it build for anything nobody needs yet? If it needed a special case wedged in, should it have been the proper refactor instead?
 3. **Existing code and one home:** was existing code that solves a similar problem looked for and reused or extended? Did the change copy a behaviour that already exists somewhere? Does a fix in a shared step reach every caller? Is each fix made where the wrong value is produced, or does the comment say why not?
 4. **Readability:** are there chains of `if`s that guard clauses, a lookup table, an enum or a functional form would state more plainly? Any magic values that should be named constants?
