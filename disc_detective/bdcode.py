@@ -131,21 +131,19 @@ def _number_roles(root, rows, said):
     (CODE_FILM_ROLE) for the one role none says all of whose playlists are a film's length and none a loop (a
     menu's background, hours of its few clips: Finding Nemo's top menu, 2), else "role<number>"."""
     from . import core
-    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
+    playlist = playlists(root)
 
     def title(num):
-        try:
-            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                p = core.parse_mpls(fh.read())
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
+        """A playlist as core's branching checks take it: {"duration", "segments"}; None when unreadable."""
+        p = playlist(num)
+        if p is None:
             return None
         return {"duration": p.get("duration") or 0, "segments": tuple(tuple(x[:3]) for x in p["items"])}
 
     def film_long(num):
-        try:
-            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                p = core.parse_mpls(fh.read())
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
+        """True for a playlist of a film's length that isn't a loop (a menu's background: a few clips, repeated)."""
+        p = playlist(num)
+        if p is None:
             return False
         counts = {}
         for c, *_ in p["items"]:
@@ -1048,6 +1046,224 @@ def _align(buttons, playlists, lengths):
         sum(run[3] for run in kept)
 
 
+def _menu_jar(jar, jars):
+    """The menu's own jar among a disc's (jars, under jar): the one whose code names the most button pictures, as
+    (its file, pictures, fields, methods) (_code_sheets'); None when none names any. Each jar's class names its own,
+    shortened -- "bm" one class in Guardians of the Galaxy's menu, another in its BD-Live jar: taken together, one
+    stood for both."""
+    from . import bdjclass
+    best = None
+    for f in jars:
+        methods = bdjclass.jar_methods(os.path.join(jar, f))
+        pictures, fields = _code_sheets(methods)
+        if pictures and (best is None or len(pictures) > len(best[1])):
+            best = (f, pictures, fields, methods)
+    return best
+
+
+def _acting_cases(calls):
+    """Each class's switch cases that do something -- call, push a number or read a field: {class: {case}}. They're
+    buttons, never a section's heading, whatever they do (opening a page, playing the film a way: Robin Hood's
+    "Disney Song Selection", "Sing Along With The Movie")."""
+    acting = {}
+    for cls, _name, seq in calls:
+        case = None
+        for kind, v in seq:
+            if kind == "case":
+                case = v
+            elif isinstance(case, int) and kind in ("call", "int", "get"):
+                acting.setdefault(_class_name(cls), set()).add(case)
+    return acting
+
+
+def _order_lists(calls, methods, vams, lengths, controllers):
+    """The code's lists of extras' playlists, each once, in its order: (lists, owners, keyed). lists: each a list
+    of playlist numbers -- a button switch's (_code_switches, each button its own playlist: keyed, {its place in the
+    list: the button's place}), then a method that only lists numbers, two or more of them extras' and not a
+    switch's own; owners: the class each is in. Example: Toy Story's Sneak Peeks switch, a playlist two buttons play
+    (its Play All starting the reel at the first, then the first's own button) keyed to the later one."""
+    lists, owners, keyed, switched = [], [], {}, {}
+    for cls, plays, copies in _code_switches(calls, vams, lengths.get, controllers):
+        nums = sorted(set(plays.values()), key=lambda n: min(c for c, p in plays.items() if p == n))
+        switched.setdefault(cls, set()).update(nums, *copies.values())
+        if nums not in lists:
+            keyed[len(lists)] = {nums.index(p): c for c, p in sorted(plays.items())}
+            lists.append(nums)
+            owners.append(cls)
+    for cls, _name, seq in methods:
+        seq = [x for x in seq if x[0] not in ("get", "put")]
+        if len(seq) >= 2 and all(k == "int" for k, _ in seq):
+            nums = list(dict.fromkeys(v for _, v in seq if v in vams))
+            # (the switch's own playlists, as a list of numbers: its buttons known already -- Aladdin's fn, "730, 731")
+            if set(nums) <= switched.get(_class_name(cls), set()):
+                continue
+            if len(nums) >= 2 and len(nums) >= len(seq) - 2 and nums not in lists:
+                lists.append(nums)
+                owners.append(_class_name(cls))
+    return lists, owners, keyed
+
+
+class _ButtonWords:
+    """A menu's button pictures read on demand (read: a picture to its words), each once: words(name) -> (words, the
+    runtime in them: _runtime_words), ("", None) for no picture; each picture's piece kept in cut."""
+
+    def __init__(self, jar, pictures, read):
+        self.jar, self.pictures, self.read = jar, pictures, read
+        self.sheets, self.said, self.cut = {}, {}, {}
+
+    def __call__(self, name):
+        if name is None:
+            return "", None
+        if name not in self.said:
+            sheet, x, y, w, h = self.pictures[name]
+            piece = _sheet_piece(self.sheets, os.path.join(self.jar, *_sheet_folder(self.jar, sheet)),
+                                 (x, y, x + w, y + h))
+            text = ""
+            if piece is not None:
+                self.cut[name] = piece
+                text = self.read(piece.resize((w * READ_SCALE, h * READ_SCALE))) or ""
+            self.said[name] = _runtime_words(text)
+        return self.said[name]
+
+
+def _shown(words, page):
+    """A page's buttons as read, [(words, runtime)] (page: _code_pages' (class, rows, panels)); a button showing no
+    runtime takes its panel's."""
+    _cls, rows, panels = page
+    out = []
+    for i, name in enumerate(rows):
+        said = words(name)
+        if said[1] is None and i in panels:
+            said = (said[0], words(panels[i])[1])
+        out.append(said)
+    return out
+
+
+def _fit(page, nums, openers, shown, lengths, by_code=False):
+    """A page's buttons paired with a list's playlists, less the buttons opening other pages (never a playlist: The
+    Sorcerer's Apprentice's "Deleted Scenes" among its extras): by runtimes and order (_align: (pairs, how sure)),
+    or by place, the runtimes a check (by_code, _by_code: pairs, None where they say the page isn't the list's).
+    Pairs: [(button's place, list's place)]."""
+    keep = [i for i in range(len(page[1])) if (page[0], i) not in set(openers.values())]
+    said = [shown[i] for i in keep]
+    if by_code:
+        pairs = _by_code(said, nums, lengths)
+        return None if pairs is None else [(keep[i], j) for i, j in pairs]
+    pairs, sure = _align(said, nums, lengths)
+    return [(keep[i], j) for i, j in pairs], sure
+
+
+def _pair_by_code(lists, owners, keyed, linked, at, pages, fit):
+    """Each list the code ties to its page (linked: owner -> page; at: page -> its index) paired with it: a switch's
+    by each button's own playlist, the code's word; any other by place, its runtimes the check (fit, by_code). A
+    page they don't bear out left unnamed, its list not tried elsewhere either. (chosen, dropped): chosen [(list,
+    page, pairs)], dropped the lists given up."""
+    chosen, dropped = [], set()
+    for li, nums in enumerate(lists):
+        k = at.get(linked.get(owners[li]))
+        if k is None:
+            continue
+        if li in keyed:
+            pairs = sorted((b, j) for j, b in keyed[li].items() if b < len(pages[k]))
+            if pairs:
+                chosen.append((li, k, pairs))
+            else:
+                dropped.add(li)
+            continue
+        pairs = fit(k, nums, by_code=True)
+        if pairs is None:
+            dropped.add(li)
+            continue
+        chosen.append((li, k, pairs))
+    return chosen, dropped
+
+
+def _pair_by_runtimes(lists, pages, keyed, chosen, dropped, fit):
+    """The lists the code doesn't tie to a page, each tried on every page still free, the surest pairings first
+    (at least 2 runtimes alike, or all of a shorter list's): [(list, page, pairs)], to add to chosen. A pairing as
+    sure as another of the same list or page is left out, and a switch playing one playlist alone never pairs
+    here (never a runtime alike by chance). A list fits its own page best, another's only by chance: Toy Story 2's
+    Production list, six runtimes, over its Sneak Peeks list's three."""
+    lists_done, pages_done = {li for li, _k, _p in chosen} | dropped, {k for _li, k, _p in chosen}
+    tried = []
+    for li, nums in enumerate(lists):
+        for k, _page in enumerate(pages):
+            if li in lists_done or k in pages_done or li in keyed and len(nums) == 1:
+                continue
+            pairs, sure = fit(k, nums)
+            if sure >= min(2, len(nums)):
+                tried.append((sure, li, k, pairs))
+    tried.sort(key=lambda t: -t[0])
+    out = []
+    for score, li, k, pairs in tried:
+        if li in lists_done or k in pages_done:
+            continue
+        if any(s2 == score and (l2 == li) != (k2 == k) and l2 not in lists_done and k2 not in pages_done
+               for s2, l2, k2, _p in tried):
+            continue
+        lists_done.add(li)
+        pages_done.add(k)
+        out.append((li, k, pairs))
+    return out
+
+
+def _played_by_button(root, methods, calls, parents, found, at, words, vams):
+    """Each button that plays a list per language (_code_played_lists: Finding Nemo's Sneak Peeks), by its words:
+    {words: {language, None for the rest: [playlist number, ...]}}; a button read as nothing left out."""
+    try:
+        have = {int(f[:5]) for f in os.listdir(os.path.join(root, "BDMV", "PLAYLIST"))
+                if f.lower().endswith(".mpls") and f[:5].isdigit()}
+    except OSError:
+        have = set()
+    fields_of = dict(_language_list([m for m in methods if m[1] == "<clinit>"])[1])
+    by_language = _language_lists(calls, fields_of, have, lone=vams)
+    every = _code_controllers(calls, parents, {cls for cls, _rows, _panels in found}, every=True)[0]
+    out = {}
+    for (page, button), plays in _code_played_lists(calls, parents, every, by_language).items():
+        k = at.get(page)
+        rows = found[k][1] if k is not None else ()
+        said = words(rows[button])[0] if k is not None and button < len(rows) else ""
+        if said:
+            out.setdefault(menus_nice(said), plays)
+    return out
+
+
+def _code_tree(found, openers, chosen, lists, roots, notes):
+    """The menu as a tree (menutree): its pages, each button with its picture, the pages it opens (openers) and the
+    playlist paired with it (chosen); its root the code's (roots) where it's a page; notes (menunotes.name_table's)
+    on their titles. Never an action the code doesn't state."""
+    from . import menutree
+    tree = menutree.new("its menu's code")
+    for cls, rows, _panels in found:
+        for i, name in enumerate(rows):
+            menutree.add_button(tree, cls, "%s/%d" % (cls, i), None, picture=name)
+    for page, (by, i) in openers.items():
+        button = "%s/%d" % (by, i)
+        if button not in tree["buttons"]:
+            menutree.add_button(tree, by, button, None)
+        tree["buttons"][button]["action"] = tree["buttons"][button]["action"] or {"opens": page}
+        menutree.add_page(tree, page)
+    for li, k, pairs in chosen:
+        for i, j in pairs:
+            button = tree["buttons"]["%s/%d" % (found[k][0], i)]
+            button["action"] = button["action"] or {"plays": lists[li][j], "chapter": None}
+    menutree.find_root(tree, [p for p in roots if p in tree["pages"]] or None)
+    for num, told in (notes or {}).items():
+        for n in told:
+            menutree.add_note(tree, num, n["text"], n["from"], n.get("section"))
+    return tree
+
+
+def _section_heads(shown, pairs, acting):
+    """A page's section headings: buttons with words and no runtime, playing none of the list (pairs), not a
+    button that acts (acting: a switch's cases that do something), each with a paired button between it and the
+    next heading. Example: Toy Story 2's Design page, "GALLERIES", "3-D VISUALIZATION"."""
+    playing = {i for i, _j in pairs}
+    heads = [i for i in range(len(shown)) if i not in playing and shown[i][0] and shown[i][1] is None
+             and any(r > i for r in playing) and i not in acting]
+    return [i for i in heads if any(i < r < min([h for h in heads if h > i] or [len(shown)]) for r in playing)]
+
+
 def code_names(root, extras, read, crops=None, played=None, trails=None, menu=None, notes=None):
     """Names for the extras of a menu whose table is in its code (code_table_film's): each page's button pictures
     (_code_pages: Toy Story 2's Toy Box page, Outtakes to Autographed Pictures) read (read: a picture to its words),
@@ -1063,24 +1279,16 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
     the pairs made into a menu tree (menutree), each page's heading and each title's way worked out there; menu: a
     dict given, filled with that tree; notes, what the files say of each title beside its button (menunotes.name_table
     's), put in it."""
-    from . import bdjclass, core, menus, menutree
+    from . import bdjclass, menus, menutree
     jar = os.path.join(root, "BDMV", "JAR")
     try:
         jars = sorted(f for f in os.listdir(jar) if f.lower().endswith(".jar"))
     except OSError:
         return {}, {}
-    # (the menu's own jar alone, the one naming the most pictures: each jar's class names its own, shortened -- "bm"
-    # one class in Guardians of the Galaxy's menu, another in its BD-Live jar; taken together, one stood for both)
-    best = None
-    for f in jars:
-        methods = bdjclass.jar_methods(os.path.join(jar, f))
-        pictures, fields = _code_sheets(methods)
-        if pictures and (best is None or len(pictures) > len(best[1])):
-            best = (f, pictures, fields, methods)
+    best = _menu_jar(jar, jars)
     if best is None:
         return {}, {}
     f, pictures, fields, methods = best
-    jars = [f]
     parents = bdjclass.jar_parents(os.path.join(jar, f))
     found = _code_pages(methods, fields)
     # (a call on a method only declared, as the version the disc's started xlet runs: Mulan's "al.d()", "fs.d")
@@ -1088,74 +1296,14 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
                          _bdjo_started(root), {cls for cls, _rows, _panels in found})
     calls = [(cls, name, [x for x in seq if x[0] not in ("oget", "oput")]) for cls, name, seq in own]
     vams = set(extras)
-    lengths = {}
-    for num in vams:
-        try:
-            with open(os.path.join(root, "BDMV", "PLAYLIST", "%05d.mpls" % num), "rb") as fh:
-                lengths[num] = core.parse_mpls(fh.read())["duration"]
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
-            pass
-    lists, owners = [], []                              # (each list, and the class it's in)
-    keyed = {}                                          # (a list that's a switch's: {its place: button's place})
-    switched = {}                                       # (each switch's class: its playlists, their copies too)
-    # (each switch's buttons that do something, whatever: opening a page, playing the film a way -- buttons, not a
-    # section's heading: Robin Hood's "Disney Song Selection", "Sing Along With The Movie")
-    acting = {}
-    for cls, _name, seq in calls:
-        case = None
-        for kind, v in seq:
-            if kind == "case":
-                case = v
-            elif isinstance(case, int) and kind in ("call", "int", "get"):
-                acting.setdefault(_class_name(cls), set()).add(case)
+    playlist = playlists(root)
+    lengths = {num: p["duration"] for num in vams if (p := playlist(num)) is not None and "duration" in p}
+    acting = _acting_cases(calls)
     controllers, kept = _code_controllers(calls, parents, {cls for cls, _rows, _panels in found})
-    for cls, plays, copies in _code_switches(calls, vams, lengths.get, controllers):
-        nums = sorted(set(plays.values()), key=lambda n: min(c for c, p in plays.items() if p == n))
-        switched.setdefault(cls, set()).update(nums, *copies.values())
-        if nums not in lists:
-            # (a playlist two of its buttons play, the later one's: Toy Story's Sneak Peeks, its Play All starting
-            # the reel at the first, then the first's own button)
-            keyed[len(lists)] = {nums.index(p): c for c, p in sorted(plays.items())}
-            lists.append(nums)
-            owners.append(cls)
-    for cls, _name, seq in methods:
-        seq = [x for x in seq if x[0] not in ("get", "put")]
-        if len(seq) >= 2 and all(k == "int" for k, _ in seq):
-            nums = list(dict.fromkeys(v for _, v in seq if v in vams))
-            # (the switch's own playlists, as a list of numbers: its buttons known already -- Aladdin's fn, "730, 731")
-            if set(nums) <= switched.get(_class_name(cls), set()):
-                continue
-            if len(nums) >= 2 and len(nums) >= len(seq) - 2 and nums not in lists:
-                lists.append(nums)
-                owners.append(_class_name(cls))
-    sheets, said, cut = {}, {}, {}
-
-    def words(name):
-        """A button picture's words as read and the runtime in them (_runtime_words): ("", None) for no picture;
-        each picture read once (said), its piece kept in cut."""
-        if name is None:
-            return "", None
-        if name not in said:
-            sheet, x, y, w, h = pictures[name]
-            piece = _sheet_piece(sheets, os.path.join(jar, *_sheet_folder(jar, sheet)), (x, y, x + w, y + h))
-            text = ""
-            if piece is not None:
-                cut[name] = piece
-                text = read(piece.resize((w * READ_SCALE, h * READ_SCALE))) or ""
-            said[name] = _runtime_words(text)
-        return said[name]
+    lists, owners, keyed = _order_lists(calls, methods, vams, lengths, controllers)
+    words = _ButtonWords(jar, pictures, read)
     pages = [rows for _cls, rows, _panels in found]
     labels = _page_labels(methods, fields, found)
-
-    def shown(k):
-        """Page k's buttons as read, [(words, runtime)]: a runtime its panel's where the button shows none."""
-        out = []
-        for i, name in enumerate(pages[k]):
-            said_here = words(name)
-            if said_here[1] is None and i in found[k][2]:
-                said_here = (said_here[0], words(found[k][2][i])[1])
-            out.append(said_here)
-        return out
     linked = {cls: page for cls, page in controllers.items() if cls in owners}
     at = {cls: k for k, (cls, _rows, _panels) in enumerate(found)}
     openers = _code_openers(calls, controllers, kept)
@@ -1178,93 +1326,19 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
     if first:
         roots.append(first)
     if played is not None:
-        try:
-            have = {int(f[:5]) for f in os.listdir(os.path.join(root, "BDMV", "PLAYLIST"))
-                    if f.lower().endswith(".mpls") and f[:5].isdigit()}
-        except OSError:
-            have = set()
-        fields_of = dict(_language_list([m for m in methods if m[1] == "<clinit>"])[1])
-        by_language = _language_lists(calls, fields_of, have, lone=vams)
-        every = _code_controllers(calls, parents, {cls for cls, _rows, _panels in found}, every=True)[0]
-        for (page, button), plays in _code_played_lists(calls, parents, every, by_language).items():
-            k = at.get(page)
-            said_here = words(pages[k][button])[0] if k is not None and button < len(pages[k]) else ""
-            if said_here:
-                played.setdefault(menus_nice(said_here), plays)
+        for said, plays in _played_by_button(root, methods, calls, parents, found, at, words, vams).items():
+            played.setdefault(said, plays)
+    shown_of = {}
 
-    def fit(k, nums, by_code=False):
-        """Page k's buttons paired with a list's playlists (_align's, or _by_code's: None where its runtimes say the
-        page isn't the list's), less the buttons opening other pages (never a playlist: The Sorcerer's Apprentice's
-        "Deleted Scenes" among its extras)."""
-        keep = [i for i in range(len(pages[k])) if (found[k][0], i) not in set(openers.values())]
-        said_here = [shown(k)[i] for i in keep]
-        if by_code:
-            pairs = _by_code(said_here, nums, lengths)
-            return None if pairs is None else [(keep[i], j) for i, j in pairs]
-        pairs, sure = _align(said_here, nums, lengths)
-        return [(keep[i], j) for i, j in pairs], sure
-    # (a list the code ties to its page: paired by place, the page's runtimes the check; a page they don't bear
-    # out left unnamed, its list not tried elsewhere either)
-    chosen, dropped = [], set()                         # (list, page, its buttons paired with the list's playlists)
-    for li, nums in enumerate(lists):
-        k = at.get(linked.get(owners[li]))
-        if k is None:
-            continue
-        if li in keyed:                                 # (a switch: each button's own playlist, as the code says)
-            pairs = sorted((b, j) for j, b in keyed[li].items() if b < len(pages[k]))
-            if pairs:
-                chosen.append((li, k, pairs))
-            else:
-                dropped.add(li)
-            continue
-        pairs = fit(k, nums, by_code=True)
-        if pairs is None:
-            dropped.add(li)
-            continue
-        chosen.append((li, k, pairs))
-    # (a list the code doesn't tie to a page: every page tried, the surest pairs first -- a list fits its own page
-    # best, a page another's only by chance: Toy Story 2's Production list, six runtimes, over its Sneak Peeks
-    # list's three)
-    lists_done, pages_done = {li for li, _k, _p in chosen} | dropped, {k for _li, k, _p in chosen}
-    tried = []
-    for li, nums in enumerate(lists):
-        for k, page in enumerate(pages):
-            # (a switch playing one playlist alone: its page the code's, or none -- never a runtime alike by chance)
-            if li in lists_done or k in pages_done or li in keyed and len(nums) == 1:
-                continue
-            pairs, sure = fit(k, nums)
-            if sure >= min(2, len(nums)):
-                tried.append((sure, li, k, pairs))
-    tried.sort(key=lambda t: -t[0])
-    for score, li, k, pairs in tried:
-        if li in lists_done or k in pages_done:
-            continue
-        if any(s2 == score and (l2 == li) != (k2 == k) and l2 not in lists_done and k2 not in pages_done
-               for s2, l2, k2, _p in tried):
-            continue                                    # (as sure as another pairing of the same list or page)
-        lists_done.add(li)
-        pages_done.add(k)
-        chosen.append((li, k, pairs))
-    # (the menu as a tree: its pages, each button's picture, the pages it opens and the titles paired with it --
-    # each page's heading, each title's way from the main menu, worked out there)
-    tree = menutree.new("its menu's code")
-    for cls, rows, _panels in found:
-        for i, name in enumerate(rows):
-            menutree.add_button(tree, cls, "%s/%d" % (cls, i), None, picture=name)
-    for page, (by, i) in openers.items():
-        button = "%s/%d" % (by, i)
-        if button not in tree["buttons"]:
-            menutree.add_button(tree, by, button, None)
-        tree["buttons"][button]["action"] = tree["buttons"][button]["action"] or {"opens": page}
-        menutree.add_page(tree, page)
-    for li, k, pairs in chosen:
-        for i, j in pairs:
-            button = tree["buttons"]["%s/%d" % (found[k][0], i)]
-            button["action"] = button["action"] or {"plays": lists[li][j], "chapter": None}
-    menutree.find_root(tree, [p for p in roots if p in tree["pages"]] or None)
-    for num, told in (notes or {}).items():
-        for n in told:
-            menutree.add_note(tree, num, n["text"], n["from"], n.get("section"))
+    def shown_at(k):
+        """Page k's buttons as read (_shown), each page read once it's asked for."""
+        if k not in shown_of:
+            shown_of[k] = _shown(words, found[k])
+        return shown_of[k]
+    fit = lambda k, nums, by_code=False: _fit(found[k], nums, openers, shown_at(k), lengths, by_code)
+    chosen, dropped = _pair_by_code(lists, owners, keyed, linked, at, pages, fit)
+    chosen += _pair_by_runtimes(lists, pages, keyed, chosen, dropped, fit)
+    tree = _code_tree(found, openers, chosen, lists, roots, notes)
     said_by = lambda name: words(name)[0]
     # (the way to each title read only where its trail is asked for: trails)
     places = menutree.title_places(tree, said_by if trails is not None else None)
@@ -1273,14 +1347,9 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
     out, under = {}, {}
     for li, k, pairs in chosen:
         heading = menutree.heading(tree, found[k][0], said_by)
-        # (a page of sections, each under a heading -- a button of words, no runtime, none of the list's, above
-        # them: its Design page's "GALLERIES", "3-D VISUALIZATION" -- names them by it, the sections' own names
-        # alike: Woody in both)
-        played = {i for i, _j in pairs}
-        heads = [i for i in range(len(pages[k])) if i not in played and shown(k)[i][0] and
-                 shown(k)[i][1] is None and any(r > i for r in played)
-                 and not (li in keyed and i in acting.get(owners[li], ()))]
-        heads = [i for i in heads if any(i < r < min([h for h in heads if h > i] or [len(pages[k])]) for r in played)]
+        # (a page of sections, each under a heading, names its titles by it, the sections' own names alike: Woody
+        # in both)
+        heads = _section_heads(shown_at(k), pairs, acting.get(owners[li], ()) if li in keyed else ())
         # (what the page as a whole shows: a numbered list's numbers, misread or not, dropped; a "1" read "I")
         texts = menus.page_numbers([words(name)[0] for name in pages[k]])
         # (paired by runtimes, two of its list's alike: which is which not known -- Aladdin's 730 and 731, both 1:30:41,
@@ -1306,8 +1375,8 @@ def code_names(root, extras, read, crops=None, played=None, trails=None, menu=No
                 # (its way from the main menu, every button on it read: "Bonus Features › Featurettes"; one not
                 # known -- a main menu whose pictures aren't -- none, never a way with a step left out)
                 trails.setdefault(lists[li][j], place["trail"])
-            if crops is not None and cut.get(pages[k][i]) is not None:
-                crops.setdefault(lists[li][j], cut[pages[k][i]])
+            if crops is not None and words.cut.get(pages[k][i]) is not None:
+                crops.setdefault(lists[li][j], words.cut[pages[k][i]])
     return out, under
 
 

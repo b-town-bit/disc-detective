@@ -3,10 +3,9 @@ Pocus): pages, buttons, pop-ups and actions on the menu tree, each playlist name
 (layout_film)."""
 import os
 import re
-import struct
 
 from .bdfiles import nothing_read
-from .bdmodel import _page_setting, menus_ad_text, model_entries, playlist_pieces
+from .bdmodel import _page_setting, menus_ad_text, model_entries, playlist_pieces, playlist_readers, playlists
 from .bdsheets import _on_backing
 from .i18n import N_log
 
@@ -204,19 +203,8 @@ def layout_film(root, read=None, crops=None):
     if not sets:
         return nothing_read(READER, N_log("its disc XML names playlists, but no layout XML could be read") if every else
                             N_log("no disc XML naming playlists"), theirs=bool(every)) or ([], {})
-    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
-    read_pl = {}
-
-    def playlist(num):
-        if num not in read_pl:
-            try:
-                with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                    read_pl[num] = core.parse_mpls(fh.read())
-            except (OSError, ValueError, KeyError, IndexError, struct.error):
-                read_pl[num] = None
-        return read_pl[num]
-    clips = lambda num: [c for c, *_ in (playlist(num) or {}).get("items") or []]
-    length = lambda num: (playlist(num) or {}).get("duration") or 0
+    playlist = playlists(root)
+    clips, length = playlist_readers(root, playlist)
 
     def plays(s):
         return [(page, b, _layout_plays(b, s["playlists"])) for page, b in _layout_buttons(s["layout"])]
@@ -313,4 +301,4 @@ def layout_film(root, read=None, crops=None):
             else:
                 machinery.append((num, name))
     return model_entries({"film": film, "versions": versions, "titles": titles, "machinery": machinery},
-                         clips, read, crops, length, pieces=playlist_pieces(root))
+                         clips, read, crops, length, pieces=playlist_pieces(root, playlist))

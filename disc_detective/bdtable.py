@@ -220,6 +220,131 @@ def _table_pictures(folder, lang, read, crops=None):
     return out
 
 
+def _table_film_row(root, rows, lang):
+    """The film among a playlist table's rows, and its dubs: (film, versions, seen). film: the "feature" row in the
+    menus' language (lang), else the first, {"num", "spoken": its row's language where the menu names it}; versions:
+    each other "feature" row whose language the menu's list names (menu_languages), {"num", "language", "spoken"};
+    seen: their playlist numbers. (None, [], set()) without a feature row.
+
+    Example: Toy Story 3's "FEATURE_DUT 801 feature true 3": a Dutch version."""
+    film, versions, seen = None, [], set()
+    feature = (next((r for r in rows if r[2] == CODE_FILM_ROLE and r[3] == lang), None) or
+               next((r for r in rows if r[2] == CODE_FILM_ROLE), None))
+    if not feature:
+        return film, versions, seen
+    dubs = [r for r in rows if r[2] == CODE_FILM_ROLE and r[1] != feature[1]]
+    names = menu_languages(root) if dubs else []
+    film = dict({"num": feature[1]}, **({"spoken": names[feature[3]]} if 0 <= feature[3] < len(names) else {}))
+    seen.add(feature[1])
+    for _name, num, _role, lg in dubs:
+        if 0 <= lg < len(names):
+            seen.add(num)
+            versions.append({"num": num, "language": names[lg], "spoken": names[lg]})
+    return film, versions, seen
+
+
+def _timed_pictures(pictures):
+    """Each button picture whose words end in a runtime: {picture: (seconds, its words before the runtime)}; a
+    picture with none left out. Example: "Toys! 6:37" -> (397, "Toys!")."""
+    timed = {}
+    for pic, said in pictures.items():
+        lines = [ln.strip() for ln in said.splitlines() if ln.strip()] if "\n" in said else [said.strip()]
+        m = _RUNTIME_RE.search(lines[-1]) if lines and lines[-1] else None
+        if m:
+            words = " ".join([*lines[:-1], lines[-1][:m.start()].strip()]).strip()
+            timed[pic] = (int(m.group(1)) * 60 + int(m.group(2)), words)
+    return timed
+
+
+def _play_all_pieces(extras, in_play_all, clips):
+    """The extras that are a Play All's piece: a row named on a "...PlayAll" line (in_play_all) whose playlist is
+    only other extras' clips, more than one. Example: Toy Story 3's AllBonusVPC, Buzz's and Toys!' back to back;
+    DayNight0 beside it there its own."""
+    return {r[1] for r in extras if r[0] in in_play_all and len(clips[r[1]]) > 1 and
+            set(clips[r[1]]) <= {c for o in extras if o[1] != r[1] for c in clips[o[1]]}}
+
+
+def _names_by_link(root, rows, extras, lang, links, built, pictures, timed, pieces, ads):
+    """Each extra a button's code link plays named by that button's words (links: {picture: row name}): (named,
+    shown, copies). named: {playlist number: (words, picture)} -- its words before a runtime where it shows one;
+    shown: {playlist number: its button's runtime}, a check on the link, not the link (a menu's timings can be far
+    off); copies: a row the code builds by language (built) its other languages' rows, the same name with their
+    language's number. Never a Play All's piece or an ad. Example: Toy Story 3's Bonus page, Day & Night's DayNight3
+    and DayNight36, Dutch and Flemish copies."""
+    by_name, named, shown, copies = {r[0]: r for r in extras}, {}, {}, {}
+    for pic, row_name in links.items():
+        r = by_name.get(row_name)
+        if not (r and pic in pictures and r[1] not in pieces and r[0] not in ads and r[1] not in named):
+            continue
+        named[r[1]] = (timed[pic][1] if pic in timed else pictures[pic].strip(), pic)
+        if pic in timed:
+            shown[r[1]] = timed[pic][0]
+        if row_name in built:
+            prefix = row_name[:-len(str(lang))]
+            languages = menu_languages(root)
+            theirs = {}
+            for o_name, o_num, _role, o_lg in rows:
+                if o_lg != lang and o_num != r[1] and o_name == prefix + str(o_lg) and 0 <= o_lg < len(languages):
+                    theirs.setdefault(o_num, []).append(languages[o_lg])
+            copies[r[1]] = [{"num": n, "language": ", ".join(ls)} for n, ls in theirs.items()]
+    return named, shown, copies
+
+
+def _names_by_runtime(timed, extras, lengths, pieces, ads, named):
+    """named with each picture no link used given to the extra whose playlist is nearest its runtime (within
+    TABLE_FIT, or 2% of a long one), each extra once, and only with words; never a Play All's piece or an ad. A new
+    dict; named is left as it is."""
+    named = dict(named)
+    used = set(named)
+    for pic, (secs, words) in timed.items():
+        if pic in {v[1] for v in named.values()}:
+            continue
+        near = [r for r in extras if lengths[r[1]] and r[1] not in pieces and
+                abs(lengths[r[1]] - secs) <= max(TABLE_FIT, 0.02 * secs) and r[0] not in ads]
+        near.sort(key=lambda r: abs(lengths[r[1]] - secs))
+        if near and near[0][1] not in used and words:
+            named[near[0][1]] = (words, pic)
+            used.add(near[0][1])
+    return named
+
+
+def _names_by_picture_words(extras, pictures, timed, ads, pieces, named):
+    """named with each extra still unnamed given the first unused picture sharing a word of its name with its row's
+    ("buzz_logs_text", BuzzMission); never an ad or a Play All's piece (a word alone, "bonus", is any heading's). A
+    new dict; named is left as it is."""
+    named = dict(named)
+    for r in extras:
+        if r[1] in named or r[0] in ads or r[1] in pieces:
+            continue
+        pic = next((p for p in pictures if p not in {v[1] for v in named.values()} and _words_of(p) & _words_of(r[0])),
+                   None)
+        if pic:
+            words = timed.get(pic, (None, pictures[pic].strip()))[1]
+            named[r[1]] = (words or "", pic)
+    return named
+
+
+def _table_titles(extras, seen, named, ads, pieces, cut, shown, copies):
+    """The menu model's titles of a playlist table's extras, each playlist once (seen: the film's and its dubs'
+    already): an ad's "SF_Sneak_Peeks_<name>", any other an extra "SF_<name>" (a Play All's piece "SF_Play_All_",
+    whole) with its button's words, picture, runtime shown and copies where known."""
+    seen, titles = set(seen), []
+    for name, num, _role, _lg in extras:
+        if num in seen:
+            continue
+        seen.add(num)
+        words, pic = named.get(num) or ("", None)
+        if name in ads:
+            titles.append({"num": num, "kind": "ad", "name": "SF_Sneak_Peeks_" + name})
+            continue
+        titles.append({"num": num, "kind": "extra", "name": ("SF_Play_All_" if num in pieces else "SF_") + name,
+                       "words": words, "whole": num in pieces, "text_whole": True,
+                       "picture": cut.get(pic) if pic is not None else None,
+                       **({"shown": shown[num]} if num in shown else {}),
+                       **({"copies": copies[num]} if copies.get(num) else {})})
+    return titles
+
+
 def table_film(root, read=None, crops=None):
     """A film disc's titles as a table of its playlists has them (Toy Story 3's Blu-ray: Playlist.prp): (entries,
     texts), the shape of menu_project() and menu_texts(), for project_labels. Each row a playlist's name, number,
@@ -231,7 +356,6 @@ def table_film(root, read=None, crops=None):
     playlist's long (TABLE_FIT), else a word of its picture's name in the playlist's ("buzz_logs_text",
     BuzzMission). No running time kept (seconds None): a button's can be off. ([], {}) for another kind of disc.
     crops: a dict given, each named extra's button picture put in it ({"00251.mpls": the picture})."""
-    from . import core
     path = _table_file(root)
     if not path:
         return nothing_read(READER, N_log("no file listing its playlists with a feature")) or ([], {})
@@ -246,110 +370,33 @@ def table_film(root, read=None, crops=None):
     rows = [(name, int(num), role.lower(), int(lg)) for name, num, role, lg in _TABLE_ROW_RE.findall(text)]
     ads = set((prp.get("SneakPeeks") or "").split())
     in_play_all = {n for k, v in prp.items() if re.match(r"\w*PlayAll\b", k, re.I) for n in v.split()}
-    pl_dir = os.path.join(root, "BDMV", "PLAYLIST")
-
-    def playlist(num):
-        try:
-            with open(os.path.join(pl_dir, "%05d.mpls" % num), "rb") as fh:
-                return core.parse_mpls(fh.read())
-        except (OSError, ValueError, KeyError, IndexError, struct.error):
-            return None
-    film, versions, seen = None, [], set()
-    feature = (next((r for r in rows if r[2] == CODE_FILM_ROLE and r[3] == lang), None) or
-               next((r for r in rows if r[2] == CODE_FILM_ROLE), None))
-    if feature:
-        dubs = [r for r in rows if r[2] == CODE_FILM_ROLE and r[1] != feature[1]]
-        names = menu_languages(root) if dubs else []
-        film = dict({"num": feature[1]}, **({"spoken": names[feature[3]]} if 0 <= feature[3] < len(names) else {}))
-        seen.add(feature[1])
-        # (the film in the menu's other languages: each row's language number, in the menu's own list -- Toy Story
-        # 3's "FEATURE_DUT 801 feature true 3": Dutch)
-        for _name, num, _role, lg in dubs:
-            if 0 <= lg < len(names):
-                seen.add(num)
-                versions.append({"num": num, "language": names[lg], "spoken": names[lg]})
+    pl = playlists(root)
+    film, versions, seen = _table_film_row(root, rows, lang)
     extras = [r for r in rows if r[2] in CODE_EXTRA_ROLES + CODE_AD_ROLES and r[3] == lang and r[1] not in seen]
     cut = {}
     pictures = _table_pictures(folder, lang, read, cut)
-    # (each picture's words and runtime; a picture to the playlist its runtime is nearest, uniquely)
-    timed, used = {}, set()
-    for pic, said in pictures.items():
-        lines = [ln.strip() for ln in said.splitlines() if ln.strip()] if "\n" in said else [said.strip()]
-        m = _RUNTIME_RE.search(lines[-1]) if lines and lines[-1] else None
-        if m:
-            words = " ".join([*lines[:-1], lines[-1][:m.start()].strip()]).strip()
-            timed[pic] = (int(m.group(1)) * 60 + int(m.group(2)), words)
-    read_pl = {r[1]: playlist(r[1]) for r in extras}
+    timed = _timed_pictures(pictures)
+    read_pl = {r[1]: pl(r[1]) for r in extras}
     lengths = {n: (p or {}).get("duration") for n, p in read_pl.items()}
     clips = {n: [c for c, *_ in (p or {}).get("items") or []] for n, p in read_pl.items()}
-    # (a Play All's piece: a name on a "...PlayAll" line whose playlist is only other extras' clips -- Toy Story 3's
-    # AllBonusVPC, Buzz's and Toys!' back to back; DayNight0 beside it there its own)
-    pieces = {r[1] for r in extras if r[0] in in_play_all and len(clips[r[1]]) > 1 and
-              set(clips[r[1]]) <= {c for o in extras if o[1] != r[1] for c in clips[o[1]]}}
-    named = {}
-    # (what the menu's code says each button plays: its words the button's, its runtime off them -- the runtime a
-    # check, not the link: a menu's timings can be far off; Toy Story 3's Bonus page, Day & Night, Buzz, Toys!)
+    pieces = _play_all_pieces(extras, in_play_all, clips)
     try:
         menus_prp = _plain_text(os.path.join(folder, str(lang), "Menus.prp"))
     except OSError:
         menus_prp = ""
-    by_name, built, shown, copies = {r[0]: r for r in extras}, set(), {}, {}
+    built = set()
     links = _table_links(root, menus_prp, [r[0] for r in rows], lang, built)
-    for pic, row_name in links.items():
-        r = by_name.get(row_name)
-        if r and pic in pictures and r[1] not in pieces and r[0] not in ads and r[1] not in named:
-            named[r[1]] = (timed[pic][1] if pic in timed else pictures[pic].strip(), pic)
-            used.add(r[1])
-            if pic in timed:
-                shown[r[1]] = timed[pic][0]         # (its button's runtime: a check on the link, not the link)
-            if row_name in built:
-                # (its other languages' rows, the same name their language's number after it: its copies -- Day &
-                # Night's DayNight3 and DayNight36, Dutch and Flemish, both 290)
-                prefix = row_name[:-len(str(lang))]
-                languages = menu_languages(root)
-                theirs = {}
-                for o_name, o_num, _role, o_lg in rows:
-                    if o_lg != lang and o_num != r[1] and o_name == prefix + str(o_lg) and 0 <= o_lg < len(languages):
-                        theirs.setdefault(o_num, []).append(languages[o_lg])
-                copies[r[1]] = [{"num": n, "language": ", ".join(ls)} for n, ls in theirs.items()]
-    for pic, (secs, words) in timed.items():
-        if pic in {v[1] for v in named.values()}:
-            continue
-        near = [r for r in extras if lengths[r[1]] and r[1] not in pieces and abs(lengths[r[1]] - secs) <= max(TABLE_FIT, 0.02 * secs) and r[0] not in ads]
-        near.sort(key=lambda r: abs(lengths[r[1]] - secs))
-        if near and near[0][1] not in used and words:
-            named[near[0][1]] = (words, pic)
-            used.add(near[0][1])
-    for r in extras:
-        # (a Play All's piece named only by its runtime: a word alone, "bonus", is any heading's)
-        if r[1] in named or r[0] in ads or r[1] in pieces:
-            continue
-        pic = next((p for p in pictures if p not in {v[1] for v in named.values()} and _words_of(p) & _words_of(r[0])), None)
-        if pic:
-            words = timed.get(pic, (None, pictures[pic].strip()))[1]
-            named[r[1]] = (words or "", pic)
-    titles = []
-    for name, num, role, _lg in extras:
-        if num in seen:
-            continue
-        seen.add(num)
-        words, pic = named.get(num) or ("", None)
-        if name in ads:
-            titles.append({"num": num, "kind": "ad", "name": "SF_Sneak_Peeks_" + name})
-            continue
-        # (a Play All's piece its words kept, as any title's)
-        titles.append({"num": num, "kind": "extra", "name": ("SF_Play_All_" if num in pieces else "SF_") + name,
-                       "words": words, "whole": num in pieces, "text_whole": True,
-                       "picture": cut.get(pic) if pic is not None else None,
-                       **({"shown": shown[num]} if num in shown else {}),
-                       **({"copies": copies[num]} if copies.get(num) else {})})
+    # (names: the code's link first, then a runtime on the button, then a word of its picture's name)
+    named, shown, copies = _names_by_link(root, rows, extras, lang, links, built, pictures, timed, pieces, ads)
+    named = _names_by_runtime(timed, extras, lengths, pieces, ads, named)
+    named = _names_by_picture_words(extras, pictures, timed, ads, pieces, named)
+    titles = _table_titles(extras, seen, named, ads, pieces, cut, shown, copies)
     # (each title's way from the main menu, by its buttons' words: "Bonus Features" -- its pictures cut where read)
     from . import menutree
     places = menutree.title_places(_table_tree(root, menus_prp, links, cut, {r[0]: r[1] for r in rows}), read)
     for t in titles:
         if read and t["num"] in places:
             t["trail"] = places[t["num"]]["trail"]
-    pl = playlists(root)
     clips_of, length = playlist_readers(root, pl)
     return model_entries({"film": film, "versions": versions, "titles": titles}, clips_of, crops=crops, length=length,
                          pieces=playlist_pieces(root, pl))
