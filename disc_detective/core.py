@@ -3020,16 +3020,27 @@ def imdb_open(imdb_dir, allow_download=True, force=False, log=say):
 
 # a word is a word when a title this well known has it (OCR's misreadings mostly aren't)
 WORD_VOTES = 100          # words in titles with this many votes count as words (1000 left out "costume", "blooper")
+SPELT_ROWS = 500          # the most titles with a word looked through for its spelling (title_words' spelt)
 
 
 def title_words(con):
-    """is_word(w): whether a well-known title has the word, the IMDb index as a dictionary.
-    None without the index (or FTS5): then nothing can be checked."""
+    """is_word(w): whether a well-known title has the word, the IMDb index as a dictionary; is_word(w, spelt=True):
+    whether one spells it so, letter case and all ("DeLorean", "YouTube", "iPhone"; none spells "TaKes", OCR's misread
+    small capital -- of SPELT_ROWS titles with it at most). None without the index (or FTS5): then nothing can be
+    checked."""
     if con is None:
         return None
-    seen = {}
+    seen, spelt_seen = {}, {}
 
-    def is_word(w):
+    def is_word(w, spelt=False):
+        if spelt:
+            if w not in spelt_seen:
+                rows = con.execute("SELECT t.title FROM titles_fts f JOIN titles t ON t.id = f.rowid JOIN ratings r "
+                                   "ON r.id = t.id WHERE titles_fts MATCH ? AND r.votes >= ? LIMIT ?",
+                                   ('"%s"' % w.lower().replace('"', ''), WORD_VOTES, SPELT_ROWS)).fetchall()
+                so = re.compile(r"(?<![A-Za-z])%s(?![A-Za-z])" % re.escape(w))
+                spelt_seen[w] = any(so.search(t or "") for (t,) in rows)
+            return spelt_seen[w]
         w = w.lower()
         if w not in seen:
             seen[w] = con.execute("SELECT 1 FROM titles_fts f JOIN ratings r ON r.id = f.rowid "
@@ -3059,9 +3070,9 @@ def word_checker(imdb_dir):
     if lookup is None:
         return None
 
-    def is_word(w):
+    def is_word(w, spelt=False):
         with lock:
-            return lookup(w)
+            return lookup(w, spelt=spelt)
     return is_word
 
 
