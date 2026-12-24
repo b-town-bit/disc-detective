@@ -2373,7 +2373,9 @@ class Scan:
         names, people = Scan.film_people(rep, args)
         if is_word and people:
             log(i18n.log("the show's credits: {count} words of names", count=len(people)) if rep.get("kind") == "tv" else i18n.log("the film's credits: {count} words of names", count=len(people)))
-            is_word = (lambda known: lambda w: w.lower() in people or known(w))(is_word)
+            # (the spelling asked of the titles alone: core.title_words' spelt)
+            is_word = (lambda known: lambda w, spelt=False: known(w, spelt=True) if spelt else
+                       w.lower() in people or known(w))(is_word)
         return titles, is_word, names
 
     @staticmethod

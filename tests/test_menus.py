@@ -3155,6 +3155,34 @@ def test_a_menu_files_button_picture_gets_a_crawled_buttons_number_fixes(monkeyp
     assert menus.read_picture("ten") == "1O. This Elevator"              # (no dictionary: as read)
 
 
+def test_a_capital_misread_in_one_words_middle_is_put_small_but_a_names_own_isnt(tmp_path):
+    """Toy Story's Blu-rays (library labels, 2026-12-11): small capitals misread in one word among plain ones --
+    "Buzz TaKes Manhattan", "MaKing Toy Story 2", "TinKer Bell" -- too few for in_capitals to recase the name. The word
+    put small where the dictionary has it and no well-known title spells it so (core.title_words' spelt); Chuck's
+    "DeLorean", "YouTube", Mc names, words starting small ("iPhone") and a name lettered in capitals as a whole kept."""
+    import sqlite3
+    from disc_detective import core
+    db = sqlite3.connect(str(tmp_path / "imdb.sqlite"))
+    db.executescript("CREATE TABLE titles (id INTEGER PRIMARY KEY, title TEXT);"
+                     "CREATE TABLE ratings (id INTEGER PRIMARY KEY, votes INTEGER);"
+                     "CREATE VIRTUAL TABLE titles_fts USING fts5(title, content='titles', content_rowid='id');")
+    films = ["Buzz Takes Manhattan", "The Making of a Legend", "Framing John DeLorean", "YouTube Stories",
+             "Tinker Bell", "Professor McGonagall", "Playing with iPhone", "Toy Story"]
+    for i, title in enumerate(films, 1):
+        db.execute("INSERT INTO titles VALUES (?, ?)", (i, title))
+        db.execute("INSERT INTO ratings VALUES (?, ?)", (i, core.WORD_VOTES))
+    db.execute("INSERT INTO titles_fts(titles_fts) VALUES('rebuild')")
+    is_word = core.title_words(db)
+    assert is_word("DeLorean", spelt=True) and not is_word("TaKes", spelt=True) and is_word("takes")
+    fix = lambda t: menus.tidy_reading(t, is_word)
+    assert fix("Buzz TaKes Manhattan") == "Buzz Takes Manhattan" and fix("MaKing Toy Story 2") == "Making Toy Story 2"
+    assert fix("Genuine Treasure: TinKer Bell") == "Genuine Treasure: Tinker Bell"
+    for kept in ("Chuck Versus the DeLorean", "Watch on YouTube", "Bone Saw McGraw", "Playing with iPhone",
+                 "SCorING ThOr: The DArk World WITH BRIAN TYLER", "Buzz BlaHs Manhattan"):   # (last: not a word)
+        assert fix(kept) == kept, kept
+    assert menus.tidy_reading("Buzz TaKes Manhattan", lambda w: True) == "Buzz TaKes Manhattan"   # (can't tell: as read)
+
+
 def test_a_pages_heading_and_the_button_opening_it_weigh_alike():
     """Of a page's heading and the button it's opened by, the one naming a type says what its titles are: a hub's
     heading ("SPECIAL FEATURES", Hitch's tab bar on every page under it) says only Extra; two types told apart,

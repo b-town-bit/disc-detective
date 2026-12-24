@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import types
 
 import pytest
 
@@ -1167,6 +1168,22 @@ def test_thediscdbs_cleaner_name_is_kept_where_the_menus_read_the_same(monkeypat
     assert rep["labels"]["00220.mpls"]["title"] == "O Play All"                       # (another type)
     assert rep["labels"]["00215.mpls"]["title"] == "ProFessor Rex"     # (theirs adds words: the button's are its name)
     assert scan.keep_cleaner_names(rep) == []                                          # (done once)
+
+
+def test_the_menus_dictionary_with_the_films_people_still_answers_spellings(monkeypatch):
+    """The Blu-ray menu-file readers' dictionary adds the film's people's names to the titles' words; its wrapper
+    took a word alone, so asking how titles spell a word ("TaKes": menus._stray_capitals_fixed) failed there and the
+    misread capital stayed. Spellings go to the titles' dictionary; plain words still count the people's."""
+    from disc_detective import menus
+    asked = []
+    titles = lambda w, spelt=False: asked.append((w, spelt)) or (not spelt and w.lower() == "takes")
+    monkeypatch.setattr(core, "imdb_open", lambda *a, **k: object())
+    monkeypatch.setattr(core, "title_words", lambda con: titles)
+    monkeypatch.setattr(scan.Scan, "film_people", staticmethod(lambda rep, args: (["Pete Docter"], {"docter"})))
+    _con, is_word, _names = scan.Scan.menu_dictionary({}, types.SimpleNamespace(imdb_dir="x"), lambda m: None)
+    assert is_word("Docter") and is_word("takes") and not is_word("TaKes", spelt=True)
+    assert asked[-1] == ("TaKes", True)
+    assert menus.tidy_reading("Buzz TaKes Manhattan", is_word) == "Buzz Takes Manhattan"
 
 
 def test_the_film_in_each_of_its_menus_languages(monkeypatch):
