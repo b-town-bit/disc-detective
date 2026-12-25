@@ -2914,7 +2914,7 @@ def test_enchanteds_titles_are_named_by_their_buttons_not_the_authors_notes(monk
     from disc_detective import bdmenus, plan
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
     monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
-    monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops: ([], {}))
+    monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops, is_word=None: ([], {}))
     entries = [{"name": "FPL_MainFeature", "playlist": "00001.mpls", "fps": None, "seconds": None},
                {"name": "SF_DS_1", "playlist": "00008.mpls", "fps": None, "seconds": None},
                {"name": "SF_B_0", "playlist": "00002.mpls", "fps": None, "seconds": None}]
