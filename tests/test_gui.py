@@ -2957,7 +2957,7 @@ def test_a_blu_rays_menus_own_words_are_saved_as_known(monkeypatch, tmp_path):
     import types
     from disc_detective import bdmenus
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [{"name": "x", "playlist": "p", "fps": 1, "seconds": 1}])
-    monkeypatch.setattr(bdmenus, "menu_texts", lambda root, entries: {})
+    monkeypatch.setattr(bdmenus, "project_film", lambda root, entries: (entries, {}))
     monkeypatch.setattr(bdmenus, "project_pieces", lambda titles, labels: {})
     monkeypatch.setattr(bdmenus, "project_play_alls", lambda titles, entries: [])
     labels = {"00004.mpls": {"type": "MainMovie", "title": None, "exact": True},
@@ -2993,7 +2993,7 @@ def test_a_menu_projects_whole_or_its_pieces_whichever_has_buttons(monkeypatch, 
     import types
     from disc_detective import bdmenus
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [{"name": "x", "playlist": "p", "fps": 1, "seconds": 1}])
-    monkeypatch.setattr(bdmenus, "menu_texts", lambda root, entries: {})
+    monkeypatch.setattr(bdmenus, "project_film", lambda root, entries: (entries, {}))
     monkeypatch.setattr(bdmenus, "project_play_alls", lambda titles, entries: [])
     monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
     t = lambda pid, clips, secs: {"id": pid, "clip_list": clips, "duration": secs, "role": "junk"}

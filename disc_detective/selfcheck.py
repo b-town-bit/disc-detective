@@ -17,7 +17,7 @@ MODULES = ("app", "core", "scan", "jobs", "plan", "ripping", "serve", "client", 
            "kinds", "textblocks", "theme", "tools", "i18n", "layers", "layers_win", "drive_profiles",
            "dialogue", "subdl", "naming", "icons", "name_quality",
            "bdfiles", "bdsheets", "bdmodel", "bdwarner", "bdtemplate", "bdstreams", "bdtable", "bdlayout", "bdcode",
-           "bdsony", "bdwatch")
+           "bdsony", "bdradius", "bdwatch")
 
 
 def _modules():
