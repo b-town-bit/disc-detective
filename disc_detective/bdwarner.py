@@ -131,6 +131,26 @@ _WB_STREAM = re.compile(r"(\d+),(\d+)$")                           # (its videoS
 WB_PAGE_HOPS = 8        # parents climbed to find a button's page: a loop's guard
 
 
+NAME_WORDS = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")      # a CamelCase name's words: SFAudio -> SF, Audio
+
+
+def _named_words(words, props, is_word=None):
+    """A picture-to-words reader (_sheet_reader's words) whose readings have two words joined where the object
+    showing that picture is named as one (menus.joined_as_spelt, the dictionary is_word: The Matrix's "WHO A",
+    named "whoa" -> WHOA; "TheMatrixTVSpots" gives The, Matrix, TV, Spots, NAME_WORDS). Never more: the names are
+    authors' (Deathly Hallows part 1's "HagridsMotorbike"), not spellings to fix a reading by. A picture two objects
+    of different names show: neither name used. The reader as it is without a dictionary."""
+    if is_word is None:
+        return words
+    from . import menus
+    names = {}
+    for o in props.values():
+        pic = _own_image(o)
+        if pic and o.get("name"):
+            names[pic] = o["name"] if names.get(pic, o["name"]) == o["name"] else None
+    return lambda picture: menus.joined_as_spelt(words(picture), is_word, NAME_WORDS.findall(names.get(picture) or ""))
+
+
 def _wb_tree(props):
     """Warner's BD-J menu (menu_base.prop's objects, _props) as a menu tree (menutree): a page each object a button
     opens; a button each object whose Enter opens a page ("onEnterPressed=menuController.activateMenu,focus_Menu")
@@ -221,7 +241,7 @@ def _wb_pressed(props, own, words, leave=lambda name: False, tree=None):
 WB_TICKS = 1e9          # a Warner menu file's running times, in these a second ("206000000000": 206 s)
 
 
-def wb_film(root, read=None, crops=None):
+def wb_film(root, read=None, crops=None, is_word=None):
     """A film disc's titles as Warner's BD-J framework's plain text files have them: (entries, texts), the shape of
     menu_project() and menu_texts(), for project_labels. The film is states.prop's main movie ("main_movie.
     streamIds=100", Half-Blood Prince's; "playlistIds=100", Deathly Hallows part 1's: FPL_MainFeature). Each special
@@ -234,7 +254,8 @@ def wb_film(root, read=None, crops=None):
     texts: its button's art as read (a picture to its words) reads it ("The Millennium Bridge"; none without
     read). Each extra the words of the button opening its page (under) and its way from the menu bar (trail:
     menutree.title_places; read giving words). ([], {}) for another kind of disc. crops: a dict given, each named extra's button picture put in it
-    ({"00201.mpls": the picture})."""
+    ({"00201.mpls": the picture}). is_word: the dictionary, two words read apart joined by it and the button's
+    object name (_named_words: "WHO A" Whoa)."""
     folder, shared = _wb_folders(root)
     if not folder:
         return nothing_read(READER_FILM, N_log("no menu_base.prop")) or ([], {})
@@ -244,6 +265,7 @@ def wb_film(root, read=None, crops=None):
     except OSError:
         return nothing_read(READER_FILM, N_log("menu_base.prop couldn't be read"), theirs=True) or ([], {})
     words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
+    words = _named_words(words, props, is_word)     # (The Matrix's Whoa read "WHO A": its object's name joins it)
     main = states.get("main_movie") or {}
     # (the film's playlists under whichever "...Ids" its file uses: Half-Blood Prince's streamIds, Deathly Hallows
     # part 1's playlistIds; the main movie's own, never another state's -- warnings and the menu's loop have theirs)
@@ -269,7 +291,7 @@ def wb_film(root, read=None, crops=None):
             continue
         seen.add(num)
         # ("DirectorDavidYatesReturns" -> SF_Director_David_Yates_Returns: nice() makes it words)
-        parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", o.get("name") or "")
+        parts = NAME_WORDS.findall(o.get("name") or "")
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(parts), "seconds": int(v.group(2)) / WB_TICKS,
                        "words": words(_own_image(o)), "picture": pic(_own_image(o)), "whole": False,
                        "under": (menutree.heading(tree, btn["page"], words) or "") if btn["page"] is not None else ""})
@@ -278,7 +300,7 @@ def wb_film(root, read=None, crops=None):
         if num in seen:
             continue
         seen.add(num)
-        parts = re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", re.sub(r"^button_?", "", b["object"], flags=re.I))
+        parts = NAME_WORDS.findall(re.sub(r"^button_?", "", b["object"], flags=re.I))
         # (as any menu's: "THE RETURN OF GRIPHOOK", The Return of Griphook)
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(p.capitalize() for p in parts),
                        "words": b["read"], "picture": pic(b["button"]), "under": b["under"], "whole": False})
@@ -292,7 +314,7 @@ def wb_film(root, read=None, crops=None):
                          pieces=playlist_pieces(root, pl))
 
 
-def wb_menu(root, label, read=None, pictures=False):
+def wb_menu(root, label, read=None, pictures=False, is_word=None):
     """What Warner's BD-J framework's plain text files say of a TV disc (its menu covers the whole set), as a menu
     model with its episodes in the film's place: {"season", "disc", "episodes": [{"num", "number", "words",
     "picture"}], "titles": [{"num", "kind": "extra", "words", "under", "of_episode", "picture"}]}, or None for
@@ -300,7 +322,7 @@ def wb_menu(root, label, read=None, pictures=False):
     to its words) reads them off the menu's sheets, its art ("" without read; an episode's without its number,
     nor what was read on with it at the start: "13] Betrayal", Betrayal);
     "under": the words of the button that leads to its page; "picture": its button's image (pictures), else None.
-    A "scissor" button beside an episode ties a page's extra to that episode (of_episode)."""
+    A "scissor" button beside an episode ties a page's extra to that episode (of_episode). is_word: as wb_film's."""
     folder, shared = _wb_folders(root)
     if not folder or not label:
         return nothing_read(READER_TV, N_log("no menu_base.prop") if not folder else N_log("no disc label to match"))
@@ -310,6 +332,7 @@ def wb_menu(root, label, read=None, pictures=False):
     except OSError:
         return nothing_read(READER_TV, N_log("menu_base.prop couldn't be read"), theirs=True)
     words, picture = _sheet_reader(folder, read, lambda picture: _wb_groups(props, picture))
+    words = _named_words(words, props, is_word)     # (as a film's: its objects' names join split readings)
     pic = lambda name: picture(name) if (pictures and name) else None
     episodes = []
     for name, o in props.items():

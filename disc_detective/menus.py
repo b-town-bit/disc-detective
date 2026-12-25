@@ -1136,7 +1136,7 @@ def tidy_reading(text, is_word, proper=None):
     but for proper."""
     if not text or is_word is None:
         return _proper_capitalized(text, proper)
-    known = lambda w: w.lower() in EXTRAS_VOCAB or is_word(w)
+    known = _known_word(is_word)
     return _proper_capitalized(_stray_capitals_fixed(number_slips(join_split_words(text, known), known), is_word),
                                proper)
 
@@ -1158,6 +1158,20 @@ def _proper_capitalized(text, proper):
     if not text or not proper:
         return text
     return re.sub(r"(?<![\w'’])[a-z]+(?!\w)", lambda m: proper.get(m.group(0), m.group(0)), text)
+
+
+def _known_word(is_word):
+    """Whether a word is known, as readings are put right by: the extras' words, then the dictionary (is_word)."""
+    return lambda w: w.lower() in EXTRAS_VOCAB or is_word(w)
+
+
+def joined_as_spelt(text, is_word, own):
+    """A reading with two words side by side joined where the disc's files spell them as one word that's also a
+    known one (join_split_words' own; _known_word): The Matrix's "WHO A", its button object named "whoa" -> WHOA.
+    The reading as it is without a dictionary (is_word None) or words (own)."""
+    if not text or is_word is None or not own:
+        return text
+    return join_split_words(text, _known_word(is_word), own)
 
 
 def _spelt_so(is_word, word):
@@ -1192,16 +1206,22 @@ def _stray_capitals_fixed(text, is_word):
     return re.sub(r"\b[A-Z]{2,}\b", short, new)
 
 
-def join_split_words(text, known):
+def join_split_words(text, known, own=()):
     """A reading's words read in two put back together: two side by side, joined a word (known) that
-    either alone isn't ("Nathaniel's Revelat ion": Revelation). Neither of two words is joined ("Up Set")."""
+    either alone isn't ("Nathaniel's Revelat ion": Revelation). Neither of two words is joined ("Up Set"), unless
+    the disc's own files spell the joined word too (own, case aside): The Matrix's "WHO A", its button object
+    named "whoa" -- WHOA. Never a join that isn't a word: Deathly Hallows part 1's "LAST DAYS" stays apart though
+    its object is named "Lastdays"."""
+    spelt = {w.lower() for w in own or ()}
     toks = text.split(" ")
     out, i = [], 0
     while i < len(toks):
         a = toks[i]
         b = toks[i + 1] if i + 1 < len(toks) else None
         pa, pb = re.fullmatch(r"([A-Za-z]+)", a or ""), re.fullmatch(r"([A-Za-z]+)([^A-Za-z]*)", b or "")
-        if pa and pb and len(a) >= 2 and not (known(a) and known(pb.group(1))) and known(a + pb.group(1)):
+        joined = a + pb.group(1) if pa and pb else ""
+        if pa and pb and len(a) >= 2 and known(joined) and \
+                (not (known(a) and known(pb.group(1))) or joined.lower() in spelt):
             out.append(a + b)
             i += 2
             continue
