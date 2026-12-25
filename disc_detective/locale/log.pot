@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-24 10:39-0600\n"
+"POT-Creation-Date: 2026-12-24 16:30-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -404,12 +404,20 @@ msgstr ""
 msgid "its files broke off: {error}"
 msgstr ""
 
-#: disc_detective/bdsony.py
-msgid "Sony's menu project"
+#: disc_detective/bdradius.py
+msgid "its menu code's button handlers"
+msgstr ""
+
+#: disc_detective/bdradius.py disc_detective/bdsony.py
+msgid "no BDMV/JAR folder"
+msgstr ""
+
+#: disc_detective/bdradius.py
+msgid "no shown page with button handlers in its code"
 msgstr ""
 
 #: disc_detective/bdsony.py
-msgid "no BDMV/JAR folder"
+msgid "its menu project file"
 msgstr ""
 
 #: disc_detective/bdsony.py

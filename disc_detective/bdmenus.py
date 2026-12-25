@@ -27,7 +27,7 @@ from .bdsheets import (  # noqa: F401 (named for callers: __all__)
     DARK_LETTERING, EDGE_WIDTH, READ_SCALE)
 from .bdsony import (  # noqa: F401 (named for callers: __all__)
     ENTRY_RE, MENU_ID_RE, MENU_NOISE_RE, PROJECT_ENTRY_TAIL, PROJECT_NAMES, PROJECT_PAD,
-    PROJECT_WORD_MAX, button_texts, menu_project, menu_texts, project_title)
+    PROJECT_WORD_MAX, button_texts, menu_project, menu_texts, project_film, project_title)
 from .bdstreams import (  # noqa: F401 (named for callers: __all__)
     KEY_APPEND_REACH, MENU_PAGE_PREFIX, MENU_PAGE_RE, SPRITE_INDEX_FIELDS, STRING_APPEND_INT, streams_film)
 from .bdtable import (  # noqa: F401 (named for callers: __all__)
@@ -57,7 +57,7 @@ __all__ = ["AD_COPY_FIT", "Aacs", "BROKEN_LENGTH", "BUTTON_PLACE", "CODE_AD_ROLE
            "button_texts", "button_words", "clip_encrypted", "clip_part", "clip_path", "code_names", "code_table",
            "code_table_film", "content_files", "crawlable", "decryption_dirs", "files_lines", "files_read",
            "find_ffplay", "language_copies", "layout_film", "menu_file_titles", "menu_languages", "menu_program",
-           "menu_project", "menu_style", "menu_texts", "menus_ad_text", "menus_nice", "menus_play_all",
+           "menu_project", "menu_style", "menu_texts", "project_film", "menus_ad_text", "menus_nice", "menus_play_all",
            "mmbd_library", "model_entries", "nice", "playlist_mentions", "playlist_pieces", "playlist_readers",
            "playlists", "project_labels", "project_pieces", "project_play_alls", "project_title", "straight_pieces",
            "streams_film", "style_line", "table_film", "template_film", "watch_clip", "watch_playlist", "watch_size",

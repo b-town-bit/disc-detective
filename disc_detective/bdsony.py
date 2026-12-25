@@ -1,16 +1,17 @@
-"""Sony Pictures' BD-J framework ("radius", Muppets from Space's Blu-ray): its menu project
-(BDMV/JAR/<folder>/bluray-project.bin: each playlist by name, number, frame rate and running time; menu_project), the
-project's own title (project_title), and the menus' words in its Java code, a table per page (menu_texts), on the menu
-tree (_project_tree). The names are the menus' own words, exact: no picture to read."""
+"""The "radius" BD-J framework's menu project (Sony Pictures' Muppets from Space; Universal's Emma; the framework's menu tree in
+bdradius): BDMV/JAR/<folder>/bluray-project.bin, each playlist by name, number, frame rate and running time
+(menu_project); the project's own title (project_title); and the menus' words in its Java code, a table per page
+(menu_texts), on the menu tree (_project_tree). The names are the menus' own words, exact: no picture to read."""
 import os
 import re
 import struct
 
+from . import bdradius
 from .bdfiles import _u16, _u32, nothing_read
 from .bdmodel import _joined_lines
 from .i18n import N_log
 
-READER = N_log("Sony's menu project")
+READER = N_log("its menu project file")
 
 
 PROJECT_NAMES = ("bluray-project.bin", "bluray_project.bin")   # (the second Winter Soldier's 4K's)
@@ -167,14 +168,17 @@ MENU_ID_RE = re.compile(r"^(?:F?PL_|SF_)")
 MENU_NOISE_RE = re.compile(r"^(?:font\d*|text_\d+|[a-z0-9]+(?:_[a-z0-9]+)+|[a-z]{1,8}\d*)$")
 
 
-def button_texts(seq):
+def button_texts(seq, names=frozenset()):
     """A menu page's buttons, from the strings its code loads: [(text, the title id it plays)],
     in the page's order. Each button's text comes once per state (normal, selected...), then
     the id of what it plays ("Cardshark Serenade" ... "SF_Cardshark_Serenade"); the id last
-    before the next text is its."""
+    before the next text is its. names: other buttons' names (a page's opener, "Outtakes",
+    "originalTrailers"), each an id at its last place only -- its words may be the same string,
+    before it (Muppets from Space: "Outtakes" four times, then the button "Outtakes")."""
+    last = {s: k for k, s in enumerate(seq) if s in names}
     pairs, text = [], None
-    for s in seq:
-        if MENU_ID_RE.match(s):
+    for k, s in enumerate(seq):
+        if MENU_ID_RE.match(s) or last.get(s) == k:
             if text is not None:
                 if pairs and pairs[-1][0] == text:
                     pairs[-1] = (text, s)
@@ -195,36 +199,71 @@ def menu_texts(root, entries):
     {playlist: text}, from the menu application's Java code (BDMV/JAR/*.jar): the page tables
     whose ids are this disc's (another film's left in the framework aren't), each id one
     text; of a page's languages, the one whose words are most its ids' (English, on Muppets
-    from Space: "Expectorating\\nExtraterrestrials" for SF_Expectorating). Lines joined:
-    "Expectorating Extraterrestrials". {} when there's none. Read off the menu tree (_project_tree): each title
-    its first button's words."""
-    tree = _project_tree(root, entries)
-    out = {}
-    for page in tree["pages"].values():
-        for b in page["buttons"]:
-            btn = tree["buttons"][b]
-            out.setdefault("%05d.mpls" % btn["action"]["plays"], btn["words"])
-    return out
+    from Space: "Expectorating\nExtraterrestrials" for SF_Expectorating). Lines joined:
+    "Expectorating Extraterrestrials". {} when there's none. The page tables' words first, then those of the
+    tree the button handlers give (bdradius: Emma's, Universal's, from a words table of its own): _project_read."""
+    return _project_read(root, entries)[1]
 
 
-def _project_tree(root, entries):
-    """A menu project's pages as a menu tree (menutree), partial: each page table in the menu application's Java code
-    (BDMV/JAR/*.jar) naming this disc's titles (entries: menu_project()) a page, by its jar, class and method
-    ("00000.jar:a/b.class#3"); its buttons in order, each the title it plays and its words, lines joined. Of a
-    page's languages, the one whose words are most its ids' (menu_texts). No links between pages, no root, no
-    pictures: the code's tables say none. An empty tree when there's none."""
-    import zipfile
+def project_film(root, entries):
+    """A menu project's titles and their words, the shape of the other menu-file readers' (entries, texts), for
+    project_labels: its entries (menu_project()'s), each with its page's heading ("under": "Outtakes", the words of the
+    button opening it) and its way from the main menu ("trail": ["Outtakes"]) where the button handlers' tree
+    (bdradius) reaches it and its buttons have words; texts: menu_texts'. ([], {}) for no entries.
+
+    Example: Muppets from Space's SF_Cardshark_Serenade: under "Outtakes", its extras page's opener wordless."""
     from . import menutree
-    tree = menutree.new("its menu project's code")
+    if not entries:
+        return [], {}
+    tree, texts = _project_read(root, entries)
+    places = menutree.title_places(tree) if tree else {}
+    out = []
+    for e in entries:
+        place = places.get(int(e["playlist"][:5]))
+        under = menutree.heading(tree, place["page"]) if place else None
+        out.append({**e, **({"under": under} if under else {}), **({"trail": place["trail"]} if place and place["trail"] else {})})
+    return out, texts
+
+
+def _project_read(root, entries):
+    """A menu project's tree and its titles' words, read once: (the button handlers' tree, bdradius, or None;
+    {playlist: words}). The page tables (_page_tables) are read for the titles and for the tree's other buttons by
+    name (a page's opener: "Outtakes"); each title its page tables' words, else the tree's first playing button's
+    (the code's own words table: Emma's). The tree's buttons without words take the tables'."""
+    tree = bdradius.radius_tree(root, entries)
+    names = frozenset(b.split("/", 1)[1] for b in tree["buttons"]) if tree else frozenset()
+    tables = [tb for tb in _page_tables(root, entries, names) if tb[0] > 0]
+    texts, named = {}, {}
+    for _fit, titles, _page, others in tables:
+        for p, words in titles.items():
+            texts.setdefault(p, _joined_lines(words))
+        for n, words in others.items():
+            named.setdefault(n, _joined_lines(words))
+    for b, btn in (tree or {"buttons": {}})["buttons"].items():
+        plays = (btn["action"] or {}).get("plays")
+        if not btn["words"]:
+            btn["words"] = texts.get("%05d.mpls" % plays) if plays is not None else named.get(b.split("/", 1)[1])
+        if plays is not None and btn["words"]:
+            texts.setdefault("%05d.mpls" % plays, btn["words"])
+    return tree, texts
+
+
+def _page_tables(root, entries, names=frozenset()):
+    """Each page table in the menu application's Java code (BDMV/JAR/*.jar) naming this disc's titles (entries:
+    menu_project()), in its best language: [(how much its words are its ids', {playlist: text}, its id
+    "00000.jar:a/b.class#3", {other button's name: text})] -- a table at least two titles, each once; of a page's
+    languages, the one whose words are most its ids' (English, on Muppets from Space); names: the other buttons
+    whose words to keep (button_texts). [] when there's none."""
+    import zipfile
     ids = {_key(e["name"]): e["playlist"] for e in entries}
     named = {e["playlist"]: e["name"] for e in entries}
     jar = os.path.join(root, "BDMV", "JAR")
     try:
         jars = [os.path.join(jar, f) for f in sorted(os.listdir(jar)) if f.lower().endswith(".jar")]
     except OSError:
-        return tree
+        return []
     words = lambda s: set(re.findall(r"[a-z0-9]{3,}", s.lower().replace("_", " ")))
-    best = {}                                      # {the page's ids, as a set: (how English it is, {playlist: text}, its id)}
+    best = {}                                      # {the page's ids, as a set: (how English it is, {playlist: text}, its id, {name: text})}
     for path in jars:
         try:
             z = zipfile.ZipFile(path)
@@ -238,15 +277,27 @@ def _project_tree(root, entries):
             except (ValueError, IndexError, struct.error):
                 continue
             for k, seq in enumerate(seqs):
-                pairs = [(t, ids[_key(i)]) for t, i in button_texts(seq) if _key(i) in ids]
+                found = button_texts(seq, names)
+                pairs = [(t, ids[_key(i)]) for t, i in found if _key(i) in ids]
                 plays = [p for _, p in pairs]
                 if len(pairs) < 2 or len(set(plays)) != len(plays):      # (each title once: else unsure)
                     continue
                 fit = sum(len(words(t) & words(named[p])) for t, p in pairs) / len(pairs)
                 page = frozenset(plays)
                 if page not in best or fit > best[page][0]:
-                    best[page] = (fit, {p: t for t, p in pairs}, "%s:%s#%d" % (os.path.basename(path), name, k))
-    for fit, texts, page in best.values():
+                    best[page] = (fit, {p: t for t, p in pairs}, "%s:%s#%d" % (os.path.basename(path), name, k),
+                                  {i: t for t, i in found if i in names and _key(i) not in ids})
+    return list(best.values())
+
+
+def _project_tree(root, entries):
+    """A menu project's pages as a menu tree (menutree), partial: each page table (_page_tables) a page, by its jar,
+    class and method ("00000.jar:a/b.class#3"); its buttons in order, each the title it plays and its words, lines
+    joined. No links between pages, no root, no pictures: the tables say none (the button handlers' tree has them:
+    bdradius). An empty tree when there's none."""
+    from . import menutree
+    tree = menutree.new("its menu project's code")
+    for fit, texts, page, _others in _page_tables(root, entries):
         if fit <= 0:
             continue
         menutree.add_page(tree, page)

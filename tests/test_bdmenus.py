@@ -3,7 +3,7 @@ project naming the disc's playlists (Sony's BD-J, Muppets from Space's Blu-ray).
 import os
 import struct
 
-from disc_detective import bdcode, bdlayout, bdmenus, bdsheets, bdsony, bdstreams, bdtable, bdtemplate, bdwarner, bdwatch, menutree
+from disc_detective import bdcode, bdlayout, bdmenus, bdsheets, bdsony, bdstreams, bdtable, bdtemplate, bdwarner, bdwatch, bdradius, menutree
 
 
 def entry(name, playlist, fps, seconds):
@@ -2421,7 +2421,7 @@ def test_a_reader_that_reads_nothing_says_why(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG, logger=log):
         assert bdmenus.files_read(str(tmp_path), "ARROW_S1_D1") == (0, None)
     said = {r.getMessage() for r in caplog.records}
-    assert "Sony's menu project: nothing read -- no BDMV/JAR folder" in said
+    assert "its menu project file: nothing read -- no BDMV/JAR folder" in said
     assert all(r.levelno == logging.DEBUG for r in caplog.records)       # (no menu files: not a fault)
     # (a Warner TV disc whose episodes are all another disc's: something to look at)
     jar = tmp_path / "BDMV" / "JAR" / "04518"
@@ -2449,7 +2449,126 @@ def test_a_reader_that_reads_nothing_says_why(tmp_path, monkeypatch, caplog):
     caplog.clear()
     with caplog.at_level(logging.DEBUG, logger=log):
         bdmenus.files_read(str(tmp_path))
-    assert (logging.INFO, "Sony's menu project: nothing read -- its files broke off: ValueError('unpack past the end')"
+    assert (logging.INFO, "its menu project file: nothing read -- its files broke off: ValueError('unpack past the end')"
             ) in [(r.levelno, r.getMessage()) for r in caplog.records]
-    assert bdsony.READER == "Sony's menu project"
+    assert bdsony.READER == "its menu project file"
 
+
+def _radius_methods(page_table=True):
+    """A made-up radius menu's compiled code, Muppets' and Emma's shapes (2026-12-24): [(class entry, method,
+    sequence)] as bdjclass.jar_methods(calls=True) gives them -- the page names' constants; a registry making the
+    shown pages' classes (the main menu's parent never made); the main menu's handlers in the class it extends; an
+    extras page opening the outtakes page and naming a page no class shows (a template's leftover); an outtakes page
+    with handlers for two titles, its page table (words before ids, Sony's) listing a third; a resume pop-up opening
+    the main menu; two sibling copies of the setup page, both made; and the disc's words table (ids then words,
+    Universal's) naming titles of several pages."""
+    get_open = lambda field: [("get", field), ("call", "ab.a(Ljava/lang/String;)V")]
+    play = lambda ident: [("str", ident), ("call", "ab.a(Ljava/lang/String;Ljava/lang/Object;)V")]
+    out = [
+        ("bd.class", "<clinit>()V", [("str", "firstTierMenu"), ("put", "bd.dS"), ("str", "extrasMenu"), ("put", "bd.fK"),
+                                     ("str", "outtakesMenu"), ("put", "bd.fF"), ("str", "resumeMenu"), ("put", "bd.fG"),
+                                     ("str", "setupMenu"), ("put", "bd.fJ"), ("str", "extendedMenu"), ("put", "bd.fX")]),
+        ("bd.class", "b()V", [("new", c) for c in ("bk", "bj", "bp", "bs", "c1", "c2")]),
+        ("js.class", "firstTierMenu_onInit(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("js.class", "tm_ExtrasButton_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", get_open("bd.fK")),
+        ("js.class", "tm_SetupButton_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", get_open("bd.fJ")),
+        ("bk.class", "firstTierMenu_onInit(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("bj.class", "extrasMenu_onLoad(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("bj.class", "SF_Previews_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", play("SF_Previews")),
+        ("bj.class", "Outtakes_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", get_open("bd.fF")),
+        ("bj.class", "extended_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", get_open("bd.fX")),
+        ("bp.class", "outtakesMenu_onInit(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("bp.class", "SF_Play_All_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", play("SF_Play_All")),
+        ("bp.class", "SF_Total_Recoil_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", play("SF_Total_Recoil")),
+        ("bs.class", "resumeMenu_onLoad(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("bs.class", "yesButton_onOK(Ljava/lang/Object;Ljava/lang/Object;)V", get_open("bd.dS")),
+        ("c1.class", "setupMenu_onInit(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("c2.class", "setupMenu_onInit(Ljava/lang/Object;Ljava/lang/Object;)V", []),
+        ("ce.class", "<clinit>()V", [("str", "SF_Play_All"), ("str", "Play All"), ("str", "SF_Total_Recoil"),
+                                     ("str", "Total Recoil"), ("str", "SF_Previews"), ("str", "Previews"),
+                                     ("str", "SF_Music_Video"), ("str", "Music Video")]),
+    ]
+    if page_table:
+        out.append(("dp.class", "a()V", [("str", "Play All"), ("str", "SF_Play_All"), ("str", "Total Recoil"),
+                                         ("str", "SF_Total_Recoil"), ("str", "Expectorating\nExtraterrestrials"),
+                                         ("str", "SF_Expectorating")]))
+        # (the extras page's table: its opener's words the same string as its name, before it -- Muppets' "Outtakes")
+        out.append(("ci.class", "init()V", [("str", "Previews"), ("str", "text_305"), ("str", "SF_Previews"),
+                                            ("str", "Outtakes"), ("str", "font2"), ("str", "text_308"), ("str", "Outtakes"),
+                                            ("str", "Music Video"), ("str", "text_312"), ("str", "SF_Music_Video")]))
+    return out
+
+
+RADIUS_ENTRIES = [{"name": "FPL_MainFeature", "playlist": "00800.mpls"}, {"name": "SF_Play_All", "playlist": "00664.mpls"},
+                  {"name": "SF_Total_Recoil", "playlist": "00737.mpls"}, {"name": "SF_Expectorating", "playlist": "00740.mpls"},
+                  {"name": "SF_Previews", "playlist": "00763.mpls"}, {"name": "SF_Music_Video", "playlist": "00758.mpls"}]
+
+
+def _radius_disc(tmp_path, page_table=True):
+    """A disc folder whose BDMV/JAR/00000.jar holds _radius_methods' classes, built as class files (_class): the
+    main menu's class bk extends js, the setup copies c1 and c2 a shared base."""
+    import zipfile
+    parents = {"bk": "js", "c1": "cb", "c2": "cb"}
+    classes = {}
+    for entry, name, seq in _radius_methods(page_table):
+        classes.setdefault(entry[:-len(".class")], {})[name.split("(")[0]] = seq
+    jar = tmp_path / "BDMV" / "JAR"
+    jar.mkdir(parents=True)
+    with zipfile.ZipFile(jar / "00000.jar", "w") as z:
+        for cls, methods in classes.items():
+            z.writestr(cls + ".class", _class(methods, cls, parents.get(cls, "java/lang/Object")))
+    return str(tmp_path)
+
+
+def test_a_radius_menus_tree_comes_from_its_button_handlers(tmp_path, monkeypatch):
+    """The radius BD-J framework (Sony's Muppets from Space, Universal's Emma, Disney's Winter Soldier 4K; 2026-12-24)
+    keeps its callbacks' names though the classes are scrambled: a page's class names its page (outtakesMenu_onInit,
+    the name one of the code's constants), a button's handler is <button>_onOK, playing a title by its id or opening
+    a page by its constant. Pinned: a page shown by a made class, the main menu's handlers in the class it extends;
+    two made copies of one page (Winter Soldier's template families) and a page no class shows (Emma's Extended
+    Scenes) open nothing; a page's order from its own list, not the disc's words table naming every title (which put
+    Emma's extras on her deleted-scenes page), a title it lists with no handler played (Muppets' Expectorating); the
+    root the framework's main menu, not the resume pop-up reaching it (Muppets' resumeMenu); words from the code's
+    table (Sony's page tables fill the rest: test_a_radius_titles_carry_their_pages_heading_and_way)."""
+    tree = bdradius.radius_tree(_radius_disc(tmp_path, page_table=False), RADIUS_ENTRIES)
+    assert tree["root"] == "firstTierMenu"
+    assert {p: [(b.split("/", 1)[1], tree["buttons"][b]["action"]) for b in page["buttons"]]
+            for p, page in tree["pages"].items()} == {
+        "firstTierMenu": [("tm_ExtrasButton", {"opens": "extrasMenu"})],
+        "extrasMenu": [("SF_Previews", {"plays": 763, "chapter": None}), ("Outtakes", {"opens": "outtakesMenu"})],
+        "outtakesMenu": [("SF_Play_All", {"plays": 664, "chapter": None}), ("SF_Total_Recoil", {"plays": 737, "chapter": None})],
+        "resumeMenu": [("yesButton", {"opens": "firstTierMenu"})]}
+    assert {b: btn["words"] for b, btn in tree["buttons"].items() if btn["words"]} == {
+        "extrasMenu/SF_Previews": "Previews", "outtakesMenu/SF_Play_All": "Play All",
+        "outtakesMenu/SF_Total_Recoil": "Total Recoil"}
+    # (with its page table, the title it lists with no handler of its own is played: Muppets' Expectorating)
+    tree = bdradius.radius_tree(_radius_disc(tmp_path / "t"), RADIUS_ENTRIES)
+    assert [b.split("/", 1)[1] for b in tree["pages"]["outtakesMenu"]["buttons"]] == [
+        "SF_Play_All", "SF_Total_Recoil", "SF_Expectorating"]
+
+
+def test_a_radius_disc_without_page_tables_takes_its_words_from_the_handlers_tree(tmp_path, monkeypatch):
+    """Emma's code (2026-12-24) has no page tables of Sony's kind, so bdsony.menu_texts found none and named nothing:
+    its words come off the button handlers' tree (bdradius), from the code's own words table, ids then words."""
+    root = _radius_disc(tmp_path, page_table=False)
+    assert bdsony.menu_texts(root, RADIUS_ENTRIES) == {"00763.mpls": "Previews", "00664.mpls": "Play All",
+                                                       "00737.mpls": "Total Recoil"}
+
+
+def test_a_radius_titles_carry_their_pages_heading_and_way(tmp_path, monkeypatch):
+    """Muppets from Space (2026-12-24): its outtakes are on a page the extras page's "Outtakes" button opens, as the
+    button handlers' tree (bdradius) shows; project_film hands each title its page's heading and way ("under":
+    "Outtakes", "trail": ["Outtakes"]) to project_labels, as every reader's titles are. The opener's words come from
+    Sony's page table, where its name follows the same string (its words, each state's, then the button's name):
+    only its last place is the name -- taken at every place, the extras' Previews would lose its words to it. A
+    title whose page's opener has no words (the main menu's tm_ExtrasButton) carries none. Words: the page tables'
+    first, the code's own table after (Music Video)."""
+    root = _radius_disc(tmp_path)
+    entries, texts = bdsony.project_film(root, RADIUS_ENTRIES)
+    by = {e["name"]: e for e in entries}
+    assert [(n, by[n].get("under"), by[n].get("trail")) for n in ("SF_Play_All", "SF_Expectorating", "SF_Previews")] == [
+        ("SF_Play_All", "Outtakes", ["Outtakes"]), ("SF_Expectorating", "Outtakes", ["Outtakes"]),
+        ("SF_Previews", None, None)]
+    assert texts == {"00664.mpls": "Play All", "00737.mpls": "Total Recoil", "00740.mpls": "Expectorating Extraterrestrials",
+                     "00763.mpls": "Previews", "00758.mpls": "Music Video"}
+    assert bdsony.project_film(root, []) == ([], {})

@@ -1387,7 +1387,8 @@ class Scan:
         read, cut = (read_words, crops) if pictures else (None, None)   # (no picture opened without them)
         try:
             titles, is_word, names = self.menu_dictionary(rep, args, lambda line: None) if pictures else (None, None, [])
-            entries, texts = bdmenus.menu_project(drive), None
+            # (a menu project: its titles, their words, pages and ways)
+            entries, texts = bdmenus.project_film(drive, bdmenus.menu_project(drive))
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
                 entries, texts = bdmenus.wb_film(drive, read, cut)
             if not entries:               # (a menu template in plain text files: Spider-Man's)
@@ -1410,7 +1411,7 @@ class Scan:
             try:
                 labels = bdmenus.project_labels(rep.get("titles") or [], entries, film,
                                                 lambda n: di.known_film(con, n),
-                                                texts if texts is not None else bdmenus.menu_texts(drive, entries))
+                                                texts)
             finally:
                 con.close()
             if not pictures:              # (only what's unlabelled: test_plain_menu_files_never_undo_a_label)
@@ -1729,7 +1730,7 @@ class Scan:
 
     @staticmethod
     def files_saved(args, rep):
-        """What a disc's menu files say for certain, saved as Sony's menu project's is, with nothing to
+        """What a disc's menu files say for certain, saved as a menu project file's is, with nothing to
         confirm: each title the files number and the show's list names, and those they tie to it, if
         the words on the menu agreed with that list or the show's already settled. Not a title only
         left out of them: that's for you to look at, Other for now. TheDiscDB's names kept where they say the same,
@@ -1767,7 +1768,7 @@ class Scan:
         MakeMKV's own library to open it with (its menus HDMV, or not, the stakeout itself sees)."""
         if not rep or rep.get("format") != "Blu-ray":
             return False
-        if rep.get("bd_project"):            # (its menus in its own files: Sony's menu project)
+        if rep.get("bd_project"):            # (its menus in its own files: a menu project file)
             return True
         from . import bdhdmv
         return bdhdmv.available() and (bdhdmv.aacs_library() is not None or not bdhdmv.encrypted(rep["path"]))
