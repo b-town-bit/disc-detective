@@ -1390,7 +1390,7 @@ class Scan:
             # (a menu project: its titles, their words, pages and ways)
             entries, texts = bdmenus.project_film(drive, bdmenus.menu_project(drive))
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
-                entries, texts = bdmenus.wb_film(drive, read, cut)
+                entries, texts = bdmenus.wb_film(drive, read, cut, is_word=is_word)
             if not entries:               # (a menu template in plain text files: Spider-Man's)
                 entries, texts = bdmenus.template_film(drive)
             if not entries:               # (a template's streams.xml alone, its buttons' art read: Enchanted's)

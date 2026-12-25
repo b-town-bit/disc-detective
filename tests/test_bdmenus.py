@@ -3,7 +3,7 @@ project naming the disc's playlists (Sony's BD-J, Muppets from Space's Blu-ray).
 import os
 import struct
 
-from disc_detective import bdcode, bdlayout, bdmenus, bdsheets, bdsony, bdstreams, bdtable, bdtemplate, bdwarner, bdwatch, bdradius, menutree
+from disc_detective import bdcode, bdlayout, bdmenus, bdsheets, bdsony, bdstreams, bdtable, bdtemplate, bdwarner, bdwatch, bdradius, menus, menutree
 
 
 def entry(name, playlist, fps, seconds):
@@ -810,6 +810,48 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
     assert texts == {"00201.mpls": "The Last Days of Privet Drive"}            # (a menu's capitals, as any's)
     assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
+
+
+def test_a_warner_buttons_reading_is_joined_where_its_object_is_named_as_one_word(tmp_path, monkeypatch):
+    """The Matrix's Blu-ray (2026-12-07): RapidOCR read the Whoa TV spot's button "WHO A", the letters split by their
+    spacing. Its object says "tvspots_whoa.name=whoa": with the dictionary, the reading's two words are joined
+    where the name spells them as one (bdwarner._named_words; test_two_words_are_joined_when_the_disc_spells_them_joined).
+    "TheMatrixTVSpots" keeps its four words. The names never fix spellings (2026-12-25: handed to the read as the
+    disc's spellings, Deathly Hallows part 1's "HagridsMotorbike" made "Hagrids's Motorbike"); no dictionary, no join."""
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "04518").mkdir(parents=True)
+    (jar / "15631").mkdir()
+    (jar / "04518" / "menu_base.prop").write_text(
+        "root.children=matrix_tv_spots\n"
+        "matrix_tv_spots.name=TheMatrixTVSpots\n"
+        "matrix_tv_spots.image=spots_png\n"
+        "matrix_tv_spots.activateMenu=tv_spots_popup,RIGHT,39\n"
+        "tv_spots_popup.children=tvspots_whoa\n"
+        "tvspots_whoa.name=whoa\n"
+        "tvspots_whoa.image=whoa_png\n"
+        "tvspots_whoa.videoStream=25,16029000000\n"
+        "tvspots_whoa.class=com.wb.bdj.menu.SpecialFeatureClipButtonHelper,tvspots_whoa_preview\n")
+    (jar / "15631" / "states.prop").write_text("main_movie.streamIds=100\n")
+    said = {"spots_png": "THE MATRIX TV SPOTS", "whoa_png": "WHO A"}
+    monkeypatch.setattr(bdwarner, "_sheet_reader", lambda folder, read, groups=None: (lambda name: said.get(name, ""), lambda name: None))
+    known = lambda w: w.lower() in {"who", "a", "whoa", "the", "matrix", "tv", "spots"}
+    entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "", is_word=known)
+    assert texts == {"00025.mpls": "Whoa"}
+    assert [e.get("under") for e in entries if e["playlist"] == "00025.mpls"] == ["The Matrix TV Spots"]
+    assert bdmenus.wb_film(str(tmp_path), read=lambda image: "")[1] == {"00025.mpls": "Who A"}
+
+
+def test_two_words_are_joined_when_the_disc_spells_them_joined():
+    """Two words read side by side are never joined ("Up Set"), unless the disc's own files spell the joined word
+    and it's a word: The Matrix's "WHO A" (its button object named "whoa") -> WHOA. Deathly Hallows part 1's objects
+    run real words together ("Lastdays", "Deatheaters", "Playall"): "THE LAST DAYS" stays apart, lastdays being no
+    word (the first try, joining by the name alone, made "The Lastdays of Privet Drive": 2026-12-25)."""
+    words = {"who", "a", "whoa", "the", "last", "days", "up", "set"}
+    known = lambda w: w.lower() in words
+    assert menus.join_split_words("WHO A", known, ["whoa"]) == "WHOA"
+    assert menus.join_split_words("WHO A", known) == "WHO A"
+    assert menus.join_split_words("THE LAST DAYS", known, ["Lastdays"]) == "THE LAST DAYS"
+    assert menus.join_split_words("Up Set", known, ["The", "Matrix"]) == "Up Set"
 
 
 def test_warners_menu_file_fills_the_menu_tree_its_pages_where_a_button_opens_them(tmp_path):
