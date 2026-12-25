@@ -2409,6 +2409,22 @@ def test_mulans_menu_code_its_started_xlet_picks_the_pages_its_builder_gets(tmp_
     assert bdcode._code_switches(lone, {301}, tied={"bb": "b"}) == [("bb", {0: 301}, {})]
 
 
+def test_titles_a_reader_found_but_none_kept_are_logged_with_why(caplog):
+    """Enchanted's saved menu copy (its playlists cut to 1-second pieces): streams_film found 14 titles and
+    model_entries kept none -- every one shorter than a menu card -- with nothing in the log (the ROADMAP's "not
+    covered", 2026-12-24). Now it says so at INFO (its files were there): each a card, or too few kept."""
+    import logging
+    from disc_detective import bdmodel
+    model = {"film": None, "titles": [{"num": n, "kind": "extra", "words": "Scene %d" % n} for n in (1, 2, 3)]}
+    with caplog.at_level(logging.DEBUG, logger="disc_detective"):
+        assert bdmodel.model_entries(model, lambda num: [num], length=lambda num: 1) == ([], {})
+        assert bdmodel.model_entries(dict(model, titles=model["titles"][:1]), lambda num: [num])[0] == []
+        assert bdmodel.model_entries({"film": {"num": 9}, "titles": []}, lambda num: [num]) == ([], {})
+    said = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert said == [(logging.INFO, "the menu files' titles: nothing read -- every title found (3) shorter than a menu card (10 s)"),
+                    (logging.INFO, "the menu files' titles: nothing read -- too few titles kept to read the menus by (1 found)")]
+
+
 def test_a_reader_that_reads_nothing_says_why(tmp_path, monkeypatch, caplog):
     """A menu-file reader that reads nothing logs a short reason, never silence (the dev standards; 2026-12-24): a
     broken reader must not look like a disc with no menus. A disc simply not a reader's kind: DEBUG (most readers on

@@ -1069,13 +1069,13 @@ def read_alone(img, lit=None, at=(0, 0), scale=(1.0, 1.0)):
     return out
 
 
-def read_picture(img, names=(), is_word=None):
+def read_picture(img, names=(), is_word=None, proper=None):
     """A button's picture alone, all there is of it (a Blu-ray menu's art, off its files), read as its name: every
     line of it, the ways read_alone reads (read_ways), while not READ_CONFIDENT; the surest reading put right as a
     crawled button's is (fix_reading) by its other readings, the dictionary (is_word) and names (the film's people,
     and words the disc's own files spell). "" when nothing reads. Never more than the picture's words: a fix only
     swaps a misread word; its words read in two joined and its numbers' slips put right first (tidy_reading), as a
-    crawled button's are.
+    crawled button's are. proper: the film's proper names (film_name_words), a word read all small given its capital.
 
     Example: Enchanted's "5. Nathahiel's Revelatio" -> "5. Nathaniel's Revelation"."""
     # (every line, not read_alone's name_lines: those pick a DVD button's name out of what's around it, and here
@@ -1093,7 +1093,7 @@ def read_picture(img, names=(), is_word=None):
     tried.sort(key=lambda r: -r[1])
     if not tried:
         return ""
-    best, others = tidy_reading(tried[0][0], is_word), [t for t, _s in tried[1:] if t != tried[0][0]]
+    best, others = tidy_reading(tried[0][0], is_word, proper), [t for t, _s in tried[1:] if t != tried[0][0]]
     return fix_reading(best, list(names), is_word, others) or best
 
 
@@ -1127,15 +1127,37 @@ def level_name(lit, lines, worded=(), reach=None):
 MIXED_RE = re.compile(r"\b(?!\d+(?:st|nd|rd|th|d|k|p|s|[a-z])\b)(?![a-z]{1,4}\d+\b)(?=\w*\d)(?=\w*[a-z])[a-z\d]{2,}\b", re.I)
 
 
-def tidy_reading(text, is_word):
+def tidy_reading(text, is_word, proper=None):
     """A button's reading with its words read in two joined (join_split_words: "Nathaniel's Revelat ion"), its
     numbers' slips put right (number_slips: "1O." 10., "3OROCK" 30 ROCK) and a capital read in a word's middle put
-    small (_stray_capitals_fixed: "TaKes"), the dictionary (is_word) and the extras' words what's known: every button
-    reader's step, a crawled page's and a menu file's picture alike. The text as it is without a dictionary."""
+    small (_stray_capitals_fixed: "TaKes"), the dictionary (is_word) and the extras' words what's known; then the
+    film's proper names read all small given their capitals (_proper_capitalized; proper: film_name_words'): every
+    button reader's step, a crawled page's and a menu file's picture alike. The text as it is without a dictionary,
+    but for proper."""
     if not text or is_word is None:
-        return text
+        return _proper_capitalized(text, proper)
     known = lambda w: w.lower() in EXTRAS_VOCAB or is_word(w)
-    return _stray_capitals_fixed(number_slips(join_split_words(text, known), known), is_word)
+    return _proper_capitalized(_stray_capitals_fixed(number_slips(join_split_words(text, known), known), is_word),
+                               proper)
+
+
+def film_name_words(film, names):
+    """The film's own title words that its people's names have too (names: its cast and characters, Scan.film_people's):
+    {word, small: as the title spells it}. Proper names, never an everyday word: Thor: Ragnarok's "Thor", its
+    character's name too; not "Doctor" (Doctor Strange's: no word of the title) nor "Ragnarok" (nobody's name).
+    Small words (SMALL_WORDS) never; a title word in capitals as a whole given just its first. {} without either."""
+    people = {w.lower() for n in names or () for w in re.findall(r"[^\W\d_]+", n or "")}
+    return {w.lower(): (w.capitalize() if w.isupper() else w) for w in re.findall(r"[^\W\d_]+", film or "")
+            if w[:1].isupper() and w.lower() in people and w.lower() not in SMALL_WORDS}
+
+
+def _proper_capitalized(text, proper):
+    """A reading with each word read all small that is one of the film's proper names (proper: film_name_words')
+    spelt as the name is: Thor Ragnarok's small capitals, "Hulk Chases thor Through Sakaar" -> Thor. Never a word
+    after an apostrophe ("Thor's" keeps its s). The text as it is without proper."""
+    if not text or not proper:
+        return text
+    return re.sub(r"(?<![\w'’])[a-z]+(?!\w)", lambda m: proper.get(m.group(0), m.group(0)), text)
 
 
 def _spelt_so(is_word, word):
@@ -1152,7 +1174,9 @@ def _stray_capitals_fixed(text, is_word):
     Toy Story's small capitals, one word misread among plain ones), where the name isn't lettered in capitals as a
     whole (in_capitals: nice_name recases those whole), the word is a dictionary word (is_word) and no well-known
     title spells it so (_spelt_so: "DeLorean", "YouTube", "MacGyver" are kept). A word starting small ("iPhone") or a
-    Mc name never touched; the text as it is with a dictionary that can't tell spellings."""
+    Mc name never touched; the text as it is with a dictionary that can't tell spellings. Where a word was put small,
+    the name's short words read in capitals (SHORT_WORDS, not one with a form of its own: CASE_FORMS' TV, DVD) take
+    the same form: "SeT UP" -> "Set Up"."""
     if not text or text.isupper() or in_capitals(text):
         return text
 
@@ -1161,7 +1185,11 @@ def _stray_capitals_fixed(text, is_word):
         if MC_RE.match(w.lower()) or _spelt_so(is_word, w) is not False or not is_word(w):
             return w
         return w[0] + w[1:].lower()
-    return re.sub(r"\b[A-Z][a-z]*[a-z][A-Z][A-Za-z]*\b", fixed, text)
+    new = re.sub(r"\b[A-Z][a-z]*[a-z][A-Z][A-Za-z]*\b", fixed, text)
+    if new == text:
+        return text
+    short = lambda m: m.group(0).capitalize() if m.group(0).lower() in SHORT_WORDS - set(CASE_FORMS) else m.group(0)
+    return re.sub(r"\b[A-Z]{2,}\b", short, new)
 
 
 def join_split_words(text, known):

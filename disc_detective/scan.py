@@ -1383,10 +1383,12 @@ class Scan:
         def read_words(image, own=()):
             # (every reader's button art read one way, a crawled button's: put right by the film's people, the
             # dictionary and the words the disc's own files spell -- own: Enchanted's notes, "Rarate" Karate)
-            return menus.read_picture(image, list(names) + list(own), is_word)
+            return menus.read_picture(image, list(names) + list(own), is_word, proper)
         read, cut = (read_words, crops) if pictures else (None, None)   # (no picture opened without them)
         try:
             titles, is_word, names = self.menu_dictionary(rep, args, lambda line: None) if pictures else (None, None, [])
+            # (the film's proper names, its title's words its people have: Thor Ragnarok's small capitals read "thor")
+            proper = menus.film_name_words((rep.get("match") or {}).get("name"), names)
             # (a menu project: its titles, their words, pages and ways)
             entries, texts = bdmenus.project_film(drive, bdmenus.menu_project(drive))
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
