@@ -1048,3 +1048,30 @@ def test_a_blu_rays_episode_order_by_its_play_all():
     assert core.play_titles_order(titles)["order"] == ["00002.mpls", "00001.mpls", "00003.mpls"]
     assert core.play_titles_order(titles, [["00009.mpls"]])["order"] == ["00002.mpls", "00001.mpls", "00003.mpls"]
     assert core.play_titles_order([ep(1), ep(201, 94)], [["00001.mpls", "00201.mpls"]]) is None
+
+def test_one_reader_of_our_episode_names():
+    """Our episode names are read back by one reader (naming.episode_in), for rip plans, Edit titles and the rip
+    card's order alike: there were three (2026-12-24 cleanup), one needing the file's ending to find the code at all.
+    The code is found anywhere; the name is what follows it up to the ending, "" when nothing does."""
+    assert naming.episode_in("S (2011)/Season 01/S (2011) - s01e01-e02 - Pilot.mkv") == (1, [1, 2], "Pilot")
+    assert naming.episode_in("S/Season 02/Deleted Scenes/s02e03 - Sc. 4") == (2, [3], "")
+    assert naming.episode_in("S/Season 01/S - s01e04.mkv") == (1, [4], "")
+    assert naming.episode_in("Film (2001)/Film (2001).mkv") is None
+
+
+def test_a_guessed_episodes_two_names_are_joined_as_a_labelled_ones():
+    """Two episodes' names joined with a slash (as a menu has them) are saved as "A & B" whether the scan guessed
+    them or a label gave them (naming.episode_title): the guessed name used to drop the slash ("Pilot Last Baby")."""
+    show = {"kind": "tv", "name": "Show", "year": 2011, "imdb_id": "tt1"}
+    guessed = naming.plex_names(show, 1, {"guess": ["S01E01-E02 Pilot / Last Baby"]})[0]
+    labelled = naming.episode_dest(naming.film_folder("Show", 2011, "tt1"), naming.film_show("Show", 2011), 1, [1, 2],
+                                   "Pilot / Last Baby")
+    assert guessed == labelled and guessed.endswith("Show (2011) - s01e01-e02 - Pilot & Last Baby.mkv")
+
+
+def test_a_films_file_name_is_built_from_its_name_not_cut_off_its_folder():
+    """A film's file begins with naming.film_show, the same as a show's episodes do. plex_names used to cut it off
+    the folder's name at the first " {", which went wrong for a film whose own name holds one (no real disc yet:
+    2026-12-24 cleanup)."""
+    film = {"kind": "movie", "name": "Film {Redux}", "year": 2001, "imdb_id": "tt2"}
+    assert naming.plex_names(film) == ["Film {Redux} (2001) {imdb-tt2}/Film {Redux} (2001).mkv"]

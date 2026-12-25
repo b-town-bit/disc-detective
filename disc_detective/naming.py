@@ -126,29 +126,31 @@ def episode_file(base, show, season, code, title):
     return "%s/%s - %s - %s.mkv" % (season_folder(base, season), show, code.lower(), title)
 
 
+def episode_title(title):
+    """An episode's name as its file holds it: two names joined with a slash, as a menu has them, joined with " & "
+    (a slash would make a folder of the first: "Pilot / Last Baby" -> "Pilot & Last Baby"), then clean."""
+    return clean(re.sub(r"\s*/\s*", " & ", title or ""))
+
+
 def episode_dest(base, show, season, numbers, title):
-    """Where a rip saves an episode, or several in one title (numbers): Plex's "s01e01-e02". (Two names joined
-    with a slash, as a menu has them, would make a folder of the first.)"""
-    return episode_file(base, show, int(season), episode_code(int(season), numbers),
-                        clean(re.sub(r"\s*/\s*", " & ", title or "")))
+    """Where a rip saves an episode, or several in one title (numbers): Plex's "s01e01-e02"."""
+    return episode_file(base, show, int(season), episode_code(int(season), numbers), episode_title(title))
+
+
+EPISODE_CODE = re.compile(r"\bs(\d+)e(\d+)((?:-e\d+)*)", re.I)     # episode_code's form, read back
+EPISODE_NAME = re.compile(r" - (.+?)\.\w+$")                          # episode_file's name after the code
 
 
 def episode_in(dest):
-    """The season and episode numbers a file's name gives ("... - s01e01-e02 - ..." -> (1, [1, 2])), or None."""
-    code = re.search(r"\bs(\d+)e(\d+)((?:-e\d+)*)", dest, re.I)
+    """The season, episode numbers and name a file's name gives (episode_file's: "... - s01e01-e02 - Pilot.mkv" ->
+    (1, [1, 2], "Pilot")), or None. The code is found anywhere; the name is what follows it up to the file's ending,
+    "" when there's none. The one reader of our episode names (rip plans and Edit titles alike)."""
+    code = EPISODE_CODE.search(dest or "")
     if not code:
         return None
-    return int(code.group(1)), [int(code.group(2))] + [int(x) for x in re.findall(r"\d+", code.group(3))]
-
-
-def episode_named(dest):
-    """An episode file's season, episode numbers and name, read back from its whole name (episode_file's: "... -
-    s01e01-e02 - Pilot.mkv" -> (1, [1, 2], "Pilot")), or None. (Two readers of the code: this one reads the name
-    too and needs the file's ending, episode_in finds a code anywhere; cleanup candidate, temp/ROADMAP.md.)"""
-    m = re.search(r"\bs(\d+)e(\d+)((?:-e\d+)*)(?: - (.+?))?\.\w+$", dest, re.I)
-    if not m:
-        return None
-    return int(m.group(1)), [int(m.group(2))] + [int(x) for x in re.findall(r"\d+", m.group(3))], m.group(4) or ""
+    name = EPISODE_NAME.match(dest, code.end())
+    return (int(code.group(1)), [int(code.group(2))] + [int(x) for x in re.findall(r"\d+", code.group(3))],
+            name.group(1) if name else "")
 
 
 def unnamed_episode(base, number):
@@ -219,15 +221,14 @@ def plex_names(cand, season=None, episode_guess=None, sources=None, editions=Non
     base = film_folder(cand["name"], cand.get("year"), cand["imdb_id"])
     sources = list(sources or [])
     tag = lambda i, dest: name_line(sources[i], dest) if i < len(sources) else dest
+    show = film_show(cand["name"], cand.get("year"))
     if cand["kind"] == "movie":
         pt = part if len(sources) <= 1 else None
-        show = base.split(" {")[0]
         if editions:          # one folder, one file per edition: Plex shows them as versions of the film
             return [tag(i, film_file(base, show, clean(editions[src]), pt)) for i, src in enumerate(sources)]
         return [tag(0, film_file(base, show, part=pt))]
     names = []
-    show = film_show(cand["name"], cand.get("year"))
     for i, g in enumerate((episode_guess or {}).get("guess", [])):
         code, _, title = g.partition(" ")
-        names.append(tag(i, episode_file(base, show, season or 0, code, clean(title))))
+        names.append(tag(i, episode_file(base, show, season or 0, code, episode_title(title))))
     return names or [(season_folder(base, season) if season is not None else base) + "/"]

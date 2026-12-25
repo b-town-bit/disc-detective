@@ -198,7 +198,7 @@ def scan_names(rep):
     "episode", "title"}} ("Psych - s01e02 - The Spelling Bee.mkv")."""
     out = {}
     for src, dest in naming.name_lines((rep or {}).get("plex_names")):
-        named = naming.episode_named(dest)
+        named = naming.episode_in(dest)
         if named:
             season, numbers, title = named
             out[src] = {"season": season, "episode": di.episode_value(", ".join(map(str, numbers))), "title": title}
@@ -3917,8 +3917,8 @@ class TitlePicker:
 
         def place(t):
             """Episodes by season and episode as they'll be named (then by title); the rest by title."""
-            code = re.search(r"\bs(\d+)e(\d+)", self.names.get(t["id"], ""), re.I) if t["role"] == Role.EPISODE else None
-            ep = (int(code.group(1)), int(code.group(2))) if code else (9999, t.get("episode_index") or 9999)
+            code = naming.episode_in(self.names.get(t["id"], "")) if t["role"] == Role.EPISODE else None
+            ep = (code[0], code[1][0]) if code else (9999, t.get("episode_index") or 9999)
             return (self.ORDER[self.role(t)], ep, di._natural(t["id"]))
         self.rows = sorted(rows, key=place)
         self.refill()
