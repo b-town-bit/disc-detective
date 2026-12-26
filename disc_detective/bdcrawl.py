@@ -70,8 +70,10 @@ def model_readings(model, titles, log=print, out_dir=None):
         else:
             text = words or under
         if text:
+            # (its way from the menu bar, as the files give it: Edit titles shows it as a crawled page's -- tv_pictures)
+            trail = {"page_trail": x["trail"]} if x.get("trail") else {}
             readings.append(button_picture(dict(plain, title=title, text=text, seconds=lengths[title], bonus=True, kind=kind,
-                                                only_kind=of is not None, of_episode=of, place=[100 + i]), x))
+                                                only_kind=of is not None, of_episode=of, place=[100 + i], **trail), x))
     log(i18n.log("the disc's menu files list {count} of its titles, nothing played", count=len(readings)))
     return {"tv": {"readings": readings, "exact": True, "season": model.get("season"), "disc": model.get("disc"),
                    "played": [r["title"] for r in readings], "promos": [], "promo_said": {}, "play_alls": [],

@@ -692,6 +692,31 @@ FILE_TITLES = [{"id": "00051.mpls", "duration": 2500}, {"id": "00071.mpls", "dur
                {"id": "00201.mpls", "duration": 300}, {"id": "00202.mpls", "duration": 400}]
 
 
+def test_a_tv_discs_extras_get_their_way_from_the_menu_files_as_a_crawled_page_would(tmp_path, monkeypatch):
+    """Arrow's Blu-rays (Warner's menu files, nothing played): an extra's button showed in Edit titles with no way
+    there, though menu_base.prop has the whole tree (wb_film's extras had theirs since 2026-12-14). Now wb_menu gives
+    each extra its way from the menu bar (menutree.title_places), its reading carries it (page_trail), Edit titles'
+    picture shows it as a crawled page's (tv_pictures: page_from its last step) and the namer has it (trail)."""
+    root = wb_disc(tmp_path)
+    prop = os.path.join(root, "BDMV", "JAR", "04518", "menu_base.prop")
+    with open(prop, "a", encoding="latin1") as fh:
+        fh.write("root.children=sf\nsf.images=sf_nor,sf_sel\nbtn2.images=b2_nor,b2_sel\n")
+    said = {"sf_sel": "SPECIAL FEATURES", "b2_sel": "Gag Reel"}
+    monkeypatch.setattr(bdwarner, "_sheet_reader", lambda folder, read, groups=None: (
+        lambda name: said.get(name, ""), lambda name: None))
+    menu = bdmenus.wb_menu(root, "SHOW_S3_D1", read=lambda image: "")
+    trail = {t["num"]: t.get("trail") for t in menu["titles"]}
+    assert trail[202] and trail[202][-1].lower() == "special features"
+    raw = bdcrawl.model_readings(menu, FILE_TITLES)
+    reading = next(r for r in raw["tv"]["readings"] if r["title"] == "00202.mpls")
+    assert reading["page_trail"] == trail[202]
+    reading.update(image="button_00202_mpls.png", rect=[0, 0, 40, 10])
+    shown = menus.tv_pictures(raw["tv"], str(tmp_path))["00202.mpls"]
+    assert shown["page_trail"] == trail[202] and shown["page_from"] == trail[202][-1]
+    found = menus.tv_found(raw["tv"])
+    assert next(e for e in found["extras"] if e["title"] == "00202.mpls")["trail"] == trail[202]
+
+
 def test_episodes_by_their_files_number_are_named_from_the_shows_list(tmp_path):
     """No words read at all (no OCR installed): still every episode, its extra linked."""
     raw = bdcrawl.from_files(wb_disc(tmp_path), "SHOW_S3_D1", FILE_TITLES, read=lambda image: "")

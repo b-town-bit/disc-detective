@@ -7567,6 +7567,8 @@ def tv_found(tv, picks=None, episode_seconds=()):
                 extras[-1]["sing"] = True
             if r.get("via"):                  # (its heading and the way there: for the namer)
                 extras[-1]["via"] = r["via"]
+            if r.get("page_trail"):           # (the way there, the files': for the namer, pages told apart)
+                extras[-1]["trail"] = r["page_trail"]
             if r.get("description"):          # (the words under its button describing it)
                 extras[-1]["description"] = r["description"]
             if r.get("read"):                 # (put right: fix_tv_readings, what was read to show)
@@ -7750,8 +7752,9 @@ def tv_pictures(tv, out_dir, pictures=None, pages=None):
     for r in tv.get("readings") or []:
         if r.get("image"):
             st = tuple(r["page"]) if r.get("page") else None
-            came = page_from(tree, st) if st in states else ""
-            trail = page_trail(tree, st) if st in states else []
+            # (no crawled page: the way the disc's menu files give, its last step the page -- Arrow's, bdcrawl)
+            trail = page_trail(tree, st) if st in states else list(r.get("page_trail") or [])
+            came = page_from(tree, st) if st in states else (trail[-1] if trail else "")
             # (its button drawn lit, the crawl's draw_highlights: the page's button where the reading is)
             lit_by = next((x["highlight"] for x in (states.get(st) or {}).get("buttons") or []
                            if x.get("highlight") and list(x["rect"]) == list(r["rect"])), None)
