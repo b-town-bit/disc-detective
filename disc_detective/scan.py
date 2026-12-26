@@ -1387,8 +1387,9 @@ class Scan:
         read, cut = (read_words, crops) if pictures else (None, None)   # (no picture opened without them)
         try:
             titles, is_word, names = self.menu_dictionary(rep, args, lambda line: None) if pictures else (None, None, [])
-            # (the film's proper names, its title's words its people have: Thor Ragnarok's small capitals read "thor")
-            proper = menus.film_name_words((rep.get("match") or {}).get("name"), names)
+            # (the film's proper names, its title's words its people have: Thor Ragnarok's small capitals read "thor";
+            # the film as the namer has it, naming_film, as a crawled DVD's are put right by)
+            proper = menus.film_name_words(naming_film(rep), names)
             # (a menu project: its titles, their words, pages and ways)
             entries, texts = bdmenus.project_film(drive, bdmenus.menu_project(drive))
             if not entries:               # (Warner's framework: its plain text files, its buttons' art read)
