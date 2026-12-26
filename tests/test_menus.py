@@ -3210,6 +3210,21 @@ def test_the_films_proper_names_read_small_are_given_their_capitals():
     assert menus.film_name_words(None, ["Thor"]) == {} and menus.film_name_words("Thor", []) == {}
 
 
+def test_a_crawled_dvds_extras_get_the_films_proper_names_as_a_blu_rays_do():
+    """Thor: Ragnarok's proper names (2026-12-25): the Blu-ray's menu files got "thor" put right (tidy_reading's
+    proper), a crawled DVD's buttons didn't -- read before the film is known, and put right after the crawl by
+    correct_names, which never had the rule. Now a film's extras and a show's non-episode readings
+    (fix_tv_readings, the show's name: "chuck" Chuck) get the film's proper names there too; no film, as read."""
+    people, is_word = ["Chris Hemsworth", "Thor", "Hulk"], lambda w, spelt=False: not spelt
+    found = {"extras": [{"name": "Hulk Chases thor Through Sakaar"}]}
+    got = menus.correct_names(found, people, is_word, film="Thor: Ragnarok")
+    assert got["extras"][0]["name"] == "Hulk Chases Thor Through Sakaar"
+    assert got["extras"][0]["read"] == "Hulk Chases thor Through Sakaar"
+    assert menus.correct_names(found, people, is_word)["extras"][0]["name"] == "Hulk Chases thor Through Sakaar"
+    tv = {"readings": [{"text": "Episode One"}, {"text": "chuck versus the bloopers"}]}
+    got = menus.fix_tv_readings(tv, {0}, ["Zachary Levi", "Chuck Bartowski"], is_word, film="Chuck")
+    assert [r["text"] for r in got["readings"]] == ["Episode One", "Chuck versus the bloopers"]
+
 def test_a_pages_heading_and_the_button_opening_it_weigh_alike():
     """Of a page's heading and the button it's opened by, the one naming a type says what its titles are: a hub's
     heading ("SPECIAL FEATURES", Hitch's tab bar on every page under it) says only Extra; two types told apart,

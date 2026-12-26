@@ -2437,7 +2437,7 @@ class Scan:
             if orders and tv.get("exact") else None
         got = got or (di.menu_episodes(tv["readings"], orders, match.get("season"), order) if orders else None)
         tv = menus.fix_tv_readings(tv, set((got or {}).get("picks") or {}), names, is_word, raw.get("also"),
-                                   menus.disc_words(raw, is_word, names), raw.get("sure"))
+                                   menus.disc_words(raw, is_word, names), raw.get("sure"), film=naming_film(rep))
         # (the titles the scan already has as episodes: what's too short for one, when the menus name none)
         found = menus.tv_found(tv, (got or {}).get("picks"),
                                [t.get("duration") for t in rep.get("titles") or [] if t.get("role") == Role.EPISODE])
