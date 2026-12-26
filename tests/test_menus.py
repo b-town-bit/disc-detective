@@ -3183,6 +3183,33 @@ def test_a_capital_misread_in_one_words_middle_is_put_small_but_a_names_own_isnt
     assert menus.tidy_reading("Buzz TaKes Manhattan", lambda w: True) == "Buzz TaKes Manhattan"   # (can't tell: as read)
 
 
+def test_a_names_short_words_read_in_capitals_follow_its_fixed_word(tmp_path):
+    """"SeT UP" (a saved label, small capitals misread): its "SeT" put small left "Set UP". Where a word of a name is
+    put small, its short words read in capitals (SHORT_WORDS) take the same form, "Set Up"; one with a form of its
+    own (CASE_FORMS: TV, DVD) keeps it, and a name with no word put small is left as read ("Set UP")."""
+    is_word = lambda w, spelt=False: False if spelt else w.lower() in {"set", "up", "the", "making", "of", "toy", "story"}
+    assert menus.tidy_reading("SeT UP", is_word) == "Set Up"
+    assert menus.tidy_reading("MaKing OF Toy Story", is_word) == "Making Of Toy Story"
+    assert menus.tidy_reading("SeT UP the TV", is_word) == "Set Up the TV"
+    assert menus.tidy_reading("Set UP", is_word) == "Set UP"
+
+
+def test_the_films_proper_names_read_small_are_given_their_capitals():
+    """Thor: Ragnarok's Blu-ray (2026-12-23): its small capitals read "Hulk Chases thor Through Sakaar" and "Getting
+    in touch with your Inner thor". A word of the film's title that its people's names have too is a proper name
+    (menus.film_name_words: Thor, the character's), given its capital wherever it's read all small; never an
+    everyday word of a character's name ("doctor": Doctor Strange's, no word of the title), nor a title word no one
+    is called (Ragnarok), nor a small word, nor what follows an apostrophe."""
+    proper = menus.film_name_words("Thor: Ragnarok", ["Chris Hemsworth", "Thor", "Doctor Strange", "Hulk"])
+    assert proper == {"thor": "Thor"}
+    fix = lambda t: menus.tidy_reading(t, lambda w, spelt=False: not spelt, proper)
+    assert fix("Hulk Chases thor Through Sakaar") == "Hulk Chases Thor Through Sakaar"
+    assert fix("call the doctor about thor's ragnarok") == "call the doctor about Thor's ragnarok"
+    assert menus.tidy_reading("Inner thor", None, proper) == "Inner Thor"          # (no dictionary: still)
+    assert menus.film_name_words("The Lord of the Rings", ["Ian McKellen", "Gandalf", "Lord Elrond"]) == {"lord": "Lord"}
+    assert menus.film_name_words(None, ["Thor"]) == {} and menus.film_name_words("Thor", []) == {}
+
+
 def test_a_pages_heading_and_the_button_opening_it_weigh_alike():
     """Of a page's heading and the button it's opened by, the one naming a type says what its titles are: a hub's
     heading ("SPECIAL FEATURES", Hitch's tab bar on every page under it) says only Extra; two types told apart,

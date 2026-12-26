@@ -6,7 +6,10 @@ import os
 import re
 import struct
 
+from .i18n import N_log
 from .kinds import Role, Type
+
+READER = N_log("the menu files' titles")
 
 
 LENGTH_FIT = 0.02        # a name's running time within this of its playlist's (and 2 s) is its
@@ -222,6 +225,15 @@ def model_entries(model, clips, read=None, crops=None, length=None, pieces=None)
             if name and not whole:
                 texts[pl(c["num"])] = name
     if len(entries) < 2:
+        if model.get("titles"):
+            # (the reader found titles, none kept: say why -- Enchanted's copy, its playlists cut to 1 s, every
+            # title a card; test_titles_a_reader_found_but_none_kept_are_logged_with_why)
+            from .bdfiles import nothing_read
+            found = len(model["titles"])
+            cards = sum(1 for _num, word in machinery if word == "card")
+            why = (N_log("every title found ({found}) shorter than a menu card ({seconds} s)") if cards >= found else
+                   N_log("too few titles kept to read the menus by ({found} found)"))
+            nothing_read(READER, why, theirs=True, found=found, seconds=MENU_CARD_MAX)
         return [], texts
     have = {e["playlist"] for e in entries}
     for num, word in machinery:

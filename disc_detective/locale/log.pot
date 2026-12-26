@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-24 16:30-0600\n"
+"POT-Creation-Date: 2026-12-25 16:21-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -402,6 +402,20 @@ msgstr ""
 #: disc_detective/bdmenus.py
 #, python-brace-format
 msgid "its files broke off: {error}"
+msgstr ""
+
+#: disc_detective/bdmodel.py
+msgid "the menu files' titles"
+msgstr ""
+
+#: disc_detective/bdmodel.py
+#, python-brace-format
+msgid "every title found ({found}) shorter than a menu card ({seconds} s)"
+msgstr ""
+
+#: disc_detective/bdmodel.py
+#, python-brace-format
+msgid "too few titles kept to read the menus by ({found} found)"
 msgstr ""
 
 #: disc_detective/bdradius.py
