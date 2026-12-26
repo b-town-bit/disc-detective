@@ -7035,15 +7035,17 @@ def fix_reading(text, people, is_word, others=None, seen=None):
     return seen_fix(new, seen, people, is_word) if new else new
 
 
-def fix_tv_readings(tv, episodes, people, is_word, also=None, seen=None, sure=None):
+def fix_tv_readings(tv, episodes, people, is_word, also=None, seen=None, sure=None, film=None):
     """tv_titles with its readings that aren't episodes (episodes: the indexes the show's episode list
     took, core.menu_episodes' picks: those are named by it) put right as a film's extras are
-    (fix_reading), and one that isn't readable (readable: by is_word) given another reading of its
-    button that is, if it has one (also: {reading: its other readings}; sure: {reading: how sure},
-    RapidOCR's, a reading SURE_ENOUGH stands). What was read is kept ("read"), to show."""
+    (fix_reading, then the show's proper names: film, _proper_capitalized), and one that isn't readable
+    (readable: by is_word) given another reading of its button that is, if it has one (also: {reading: its
+    other readings}; sure: {reading: how sure}, RapidOCR's, a reading SURE_ENOUGH stands). What was read is
+    kept ("read"), to show."""
     if not tv or not (people or is_word or seen):
         return tv
     also, sure = also or {}, sure or {}
+    proper = film_name_words(film, people)
     known = (lambda w: w.lower() in EXTRAS_VOCAB or is_word(w)) if is_word else None
     readings = []
     for i, r in enumerate(tv.get("readings") or []):
@@ -7051,7 +7053,7 @@ def fix_tv_readings(tv, episodes, people, is_word, also=None, seen=None, sure=No
         if i in episodes or not text:
             readings.append(r)
             continue
-        new = fix_reading(text, people, is_word, also.get(text), seen)
+        new = _proper_capitalized(fix_reading(text, people, is_word, also.get(text), seen), proper)
         if known and sure.get(text, 0) < SURE_ENOUGH and not readable(new, known, True):
             new = next((a for a in also.get(text) or [] if readable(a, known, True)), new)
         r = dict(r, text=new, read=text) if new != text else r
@@ -7104,14 +7106,15 @@ def nice_description(text, people=(), is_word=None, film=None, fix=None):
 def correct_names(found, people, is_word, title_fix=None, seen=None, film=None):
     """found (menu_titles()) with its names put right where they can be: an extra's against the
     film's people (credit_fix), then the words read well elsewhere on the disc (seen_fix; seen:
-    disc_words); an ad's against the films it may advertise (title_fix: a known title, closely,
-    "Ghost Riderm." for Ghost Rider; its other buttons' readings handed on as well, the best match kept). What
-    was read is kept ("read"), to show."""
+    disc_words), then the film's proper names (film: its title, _proper_capitalized: a crawled DVD's "thor" Thor,
+    as a Blu-ray's menu files are read); an ad's against the films it may advertise (title_fix: a known title,
+    closely, "Ghost Riderm." for Ghost Rider; its other buttons' readings handed on as well, the best match kept).
+    What was read is kept ("read"), to show."""
     if not found:
         return found
-    extras = []
+    extras, proper = [], film_name_words(film, people)
     for e in found.get("extras") or []:
-        new = fix_reading(e.get("name"), people, is_word, e.get("also"), seen)
+        new = _proper_capitalized(fix_reading(e.get("name"), people, is_word, e.get("also"), seen), proper)
         e = dict(e, name=new, read=e["name"]) if new != e.get("name") else e
         if e.get("description"):        # (its description's words put right as its name's are, then a sentence)
             said = nice_description(e["description"], people, is_word, film,
