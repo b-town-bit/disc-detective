@@ -104,6 +104,10 @@ updates with `git pull`, or `pip install --upgrade "git+https://github.com/b-tow
 rip with MakeMKV as usual). The ▾ menus hold the rest: other drives or folders,
 Settings, which titles to rip, where to put them.
 
+**Disc images (.iso):** mount the image first (double-click it on Windows or macOS;
+on Linux, Open With > Disk Image Mounter). On Windows it then shows up as a drive in
+the ▾ menu; on macOS and Linux, choose its folder.
+
 **The command line:** the app is a front end to the same commands, so anything it
 does can be done here too.
 
