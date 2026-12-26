@@ -321,7 +321,9 @@ def wb_menu(root, label, read=None, pictures=False, is_word=None):
     another kind of disc, or one its files don't list by this label. "words": a button's words as read (a picture
     to its words) reads them off the menu's sheets, its art ("" without read; an episode's without its number,
     nor what was read on with it at the start: "13] Betrayal", Betrayal);
-    "under": the words of the button that leads to its page; "picture": its button's image (pictures), else None.
+    "under": the words of the button that leads to its page; "trail": the words on its way from the menu bar
+    (menutree.title_places, as wb_film's; none where the tree doesn't reach it); "picture": its button's image
+    (pictures), else None.
     A "scissor" button beside an episode ties a page's extra to that episode (of_episode). is_word: as wb_film's."""
     folder, shared = _wb_folders(root)
     if not folder or not label:
@@ -357,14 +359,20 @@ def wb_menu(root, label, read=None, pictures=False, is_word=None):
         m, e = pressed(o), re.match(r"episode(\d+)scis$", name)
         if m and e and m.group(1) in own:
             scissors[int(m.group(2))] = int(e.group(1))
+    from . import menutree
+    tree = _wb_tree(props)
     titles = [{"num": int(b["playlist"][:5]), "kind": "extra", "words": b["read"], "under": b["under"],
                "of_episode": scissors.get(int(b["playlist"][:5])), "picture": pic(b["button"])}
               for b in _wb_pressed(props, lambda state: state in own, words,
-                                   leave=lambda name: re.match(r"episode\d+scis$", name))]
+                                   leave=lambda name: re.match(r"episode\d+scis$", name), tree=tree)]
     listed = {t["num"] for t in titles}
     for num, number in scissors.items():
         if num not in listed:
             titles.append({"num": num, "kind": "extra", "words": "", "under": "", "of_episode": number, "picture": None})
+    places = menutree.title_places(tree, words)      # (each extra's way from the menu bar: "Special Features")
+    for t in titles:
+        if places.get(t["num"], {}).get("trail"):
+            t["trail"] = places[t["num"]]["trail"]
     season = re.search(r"_S(\d+)(?:_|$)", label, re.I)
     try:
         number = (_props(os.path.join(shared, "disc_set.prop")).get(label) or {}).get("discNum") if shared else None
