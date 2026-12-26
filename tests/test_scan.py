@@ -932,6 +932,36 @@ def test_plain_menu_files_open_no_picture_and_never_undo_a_label(tmp_path, monke
     con.close()
 
 
+def test_a_blu_rays_button_pictures_get_the_proper_names_of_the_film_the_namer_has(monkeypatch, tmp_path):
+    """The film's proper names (menus.film_name_words) for a Blu-ray's button pictures come from the film as the
+    namer has it (scan.naming_film, the scan's best guess), as a crawled DVD's do -- not the IMDb match's name:
+    Raiders of the Lost Ark, saved as "Indiana Jones and the Raiders of the Lost Ark", has Indiana and Jones
+    (its hero's name) to give a capital to; the match's name has no word anyone in it is called."""
+    import types
+    from disc_detective import bdmenus, menus
+    given = []
+    monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
+    monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
+    for name in ("layout_film", "table_film", "code_table_film"):
+        monkeypatch.setattr(bdmenus, name, lambda root, read, crops: ([], {}))
+    monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops, is_word=None: ([], {}))
+
+    def streams(root, read=None, crops=None):
+        read("button picture")
+        return [], {}
+    monkeypatch.setattr(bdmenus, "streams_film", streams)
+    monkeypatch.setattr(menus, "read_picture", lambda image, names, is_word, proper: given.append(proper) or "")
+    monkeypatch.setattr(core, "imdb_open", lambda *a, **k: types.SimpleNamespace(close=lambda: None))
+    s = scan.Scan()
+    s.menu_dictionary = lambda rep, args, log: (None, lambda w, spelt=False: not spelt, ["Harrison Ford", "Indiana Jones"])
+    con = core.library_open(str(tmp_path / "lib.sqlite"))
+    rep = {"format": "Blu-ray", "content_hash": "A" * 32, "kind": "movie", "candidates": [], "discdb": {"hit": None},
+           "best_guess": "Indiana Jones and the Raiders of the Lost Ark (1981)", "match": {"name": "Raiders of the Lost Ark"},
+           "labels": {}, "titles": [{"id": "00001.mpls", "role": "feature", "duration": 6900, "clip_list": "00001"}]}
+    s.bd_menus("E:\\", types.SimpleNamespace(library=con, imdb_dir=str(tmp_path)), rep)
+    assert given == [{"indiana": "Indiana", "jones": "Jones"}]
+    con.close()
+
 def test_a_step_with_no_state_keeps_its_case_files_open(monkeypatch):
     """A step asked for with no state handed in (credits E:\\): the disc identified first, a run within the step's
     session -- the case files still open after it, for the step's own identify again."""

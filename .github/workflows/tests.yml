@@ -28,7 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs in its own workflow (tests-macos.yml): a macOS job GitHub never gives a runner is cancelled,
+        # and a cancelled job marks its whole run failed -- there it fails only its own run
+        os: [ubuntu-latest, windows-latest]
         # the oldest and newest supported
         python: ["3.9", "3.14"]
         # Python 3.9 isn't built for Ubuntu 26.04 (ubuntu-latest since Oct 2026): test it on 24.04
@@ -56,9 +58,6 @@ jobs:
           xvfb-run -a pytest -q
       - name: Tests (Windows)
         if: runner.os == 'Windows'
-        run: pytest -q
-      - name: Tests (macOS)
-        if: runner.os == 'macOS'
         run: pytest -q
       - name: Screenshots
         if: always() && matrix.python == '3.14'

@@ -1,0 +1,48 @@
+name: Tests (macOS)
+
+# The macOS half of tests.yml, apart so that a macOS job GitHub never gives a runner (cancelled, 0 steps: seen
+# 2026-12-25) leaves the Tests run green and shows grey here; a real macOS failure still shows red. Not a required
+# check (macOS is a preview). Keep its steps in step with tests.yml's test job.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# a newer push to the same branch or pull request replaces a run still going
+concurrency:
+  group: tests-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # the oldest and newest supported
+        python: ["3.9", "3.14"]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      # pictures of the app's windows (the newest Python's run), saved below
+      DISC_DETECTIVE_SCREENSHOTS: ${{ matrix.python == '3.14' && format('{0}/screenshots', github.workspace) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - name: Tests (macOS)
+        run: pytest -q
+      - name: Screenshots
+        if: always() && matrix.python == '3.14'
+        # Pictures for a person to look at, not a check: an upload that hangs or fails shouldn't fail the job.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots-${{ runner.os }}
+          path: screenshots/
+          if-no-files-found: ignore
