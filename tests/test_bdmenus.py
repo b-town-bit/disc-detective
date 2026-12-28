@@ -812,6 +812,85 @@ def test_a_warner_film_disc_in_the_frameworks_newer_form_names_its_titles(tmp_pa
     assert [e.get("under") for e in entries] == [None, "Focus Points", "Focus Points"]   # (headings as names, any menu's)
 
 
+def test_a_warner_bonus_disc_with_no_main_movie_has_its_extras_read(tmp_path):
+    """The Hobbit: An Unexpected Journey's theatrical bonus disc (HOBBIT_PART1): its states.prop names no main
+    movie (its states only a header, a disclaimer and a footer), and the reader stopped there ("a TV disc"),
+    so none of its 18 extras was read though its menu_base.prop plays each. No main movie: a bonus disc's
+    extras alone, nothing taken for the film."""
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "04518").mkdir(parents=True)
+    (jar / "15631").mkdir()
+    (jar / "04518" / "images.txt").write_text("sf01_sel_png,sheet.png,0,0,10,10\n")
+    (jar / "04518" / "menu_base.prop").write_text(
+        "sf_carousel.children=newzealand,vidBlogs\n"
+        "newzealand.onEnterPressed=ecController.playEC,ec,201\n"
+        "vidBlogs.onEnterPressed=menuController.activateMenu,vidBlogs_Menu\n"
+        "vidBlogs_Menu.children=btn_vid_playall,btn_vid01\n"
+        "btn_vid_playall.onEnterPressed=ecController.playEC,ecft,222\n"
+        "btn_vid01.onEnterPressed=ecController.playEC,ec,202\n")
+    (jar / "15631" / "states.prop").write_text("header.playlistIds=2\necftfooter.playlistIds=7\n")
+    entries, _texts = bdmenus.wb_film(str(tmp_path))
+    assert [(e["name"], e["playlist"]) for e in entries] == [
+        ("SF_Newzealand", "00201.mpls"), ("SF_Vid_Playall", "00222.mpls"), ("SF_Extra_00202", "00202.mpls")]
+    assert [e.get("unnamed") for e in entries] == [None, None, True]    # ("btn_vid01" only numbers its button)
+
+
+def test_a_warner_button_with_no_words_is_named_by_its_boxs_title(tmp_path, monkeypatch):
+    """The Hobbit Appendices Part 7's English menu: each feature button's picture is an arrow (the Play All's a
+    running time, "04:31:11"), its title only in the box it shows when selected -- title, dates, description. So
+    the buttons were named "04:31:11", "1", or by their objects ("Root Sf 01"). Now a reading with no letter
+    names nothing; a wordless button takes its box's title, the words before its dates ("Oct0Ber 2011": an o read
+    as a zero); a box with no dates names nothing (one of a description alone); an object named only by its place
+    ("root_sf01") leaves its title unnamed, yours to name; "root_intro" is Intro."""
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "04518").mkdir(parents=True)
+    (jar / "15631").mkdir()
+    (jar / "04518" / "images.txt").write_text("x,sheet.png,0,0,10,10\n")
+    lines = ["root.children=root_intro,root_playall,root_sf01,root_sf07,root_sf08"]
+    for button, plays in (("root_intro", 201), ("root_playall", 202), ("root_sf01", 203), ("root_sf07", 209),
+                          ("root_sf08", 210)):
+        lines += ["%s.images=,%s_sel_png,%s_sel_png" % (button, button, button),
+                  "%s.onEnterPressed=ecController.playEC,ec,%d" % (button, plays)]
+        if button.startswith("root_sf"):
+            box = "minimenu_" + button[-2:]
+            # (either form: Five Armies Appendices' names the playlist too)
+            form = "displayPreviewPlaylistMenu,%s,%d,0" % (box, plays) if button == "root_sf08" else "displayPreviewMenu,%s" % box
+            lines += ["%s.onFocused=previewBoxController.%s" % (button, form),
+                      "%s.children=%s_pointer,%s_box,%s_image" % (box, box, box, box),
+                      "%s_pointer.images=HL_pointer_rt_png" % box, "%s_box.images=desc_box_png" % box,
+                      "%s_image.images=mm_sf%s_desc_png" % (box, button[-2:])]
+    (jar / "04518" / "menu_base.prop").write_text("\n".join(lines) + "\n")
+    (jar / "15631" / "states.prop").write_text("ecftfooter.playlistIds=7\n")
+    said = {"root_playall_sel_png": "04:31:11", "root_sf07_sel_png": "1",
+            "mm_sf01_desc_png": "1 DAYS UNTIL 1ST DAY OF SHOOT Our journey begins with the countdown to filming.",
+            "mm_sf07_desc_png": "The Misty Mountains September - October 2011 The Company is soaked in a storm.",
+            "mm_sf08_desc_png": "Goblin Town Oct0Ber 2011 Barry Humphries degenerates into the Great Goblin."}
+    monkeypatch.setattr(bdwarner, "_sheet_reader", lambda folder, read, groups=None: (lambda name: said.get(name, ""), lambda name: None))
+    entries, texts = bdmenus.wb_film(str(tmp_path), read=lambda image: "")
+    assert texts == {"00209.mpls": "The Misty Mountains", "00210.mpls": "Goblin Town"}
+    named = {e["playlist"]: (e["name"], bool(e.get("unnamed"))) for e in entries}
+    assert named["00201.mpls"] == ("SF_Intro", False)
+    assert named["00203.mpls"][1] and named["00202.mpls"][1] is False     # (unnamed, yours; the Play All isn't)
+    assert bdwarner.box_title("Rhosgobel May 2011 Peter Jackson is inspired") == "Rhosgobel"
+    assert bdwarner.box_title("May the Best Man Win: a look back") == ""          # (a month, no year: no dates)
+
+
+def test_warners_english_menu_is_found_whatever_its_case(tmp_path):
+    """The Hobbit's Appendices Part 7 has its menu in seven languages, German's folder (03220) first; its
+    sheets say "composite_HOBBIT_BDX1_ENG_1" in capitals, and only "_eng" in small letters (Arrow's
+    "s1_eng_1") was looked for, so the German menu was read. "_eng" either case, as a name's own part:
+    a "spoken_english" button picture in every language's sheets isn't a sign."""
+    jar = tmp_path / "BDMV" / "JAR"
+    for folder, sheet in (("03220", "DEU"), ("04518", "ENG"), ("05664", "FRA")):
+        (jar / folder).mkdir(parents=True)
+        (jar / folder / "menu_base.prop").write_text("root.children=root_sf01\n")
+        (jar / folder / "images.txt").write_text(
+            "spoken_english_nor_png,composite_HOBBIT_BDX1_%s_1.png,0,0,10,10\n" % sheet)
+    assert os.path.basename(bdwarner._wb_folders(str(tmp_path))[0]) == "04518"
+    (jar / "04518" / "images.txt").write_text("spoken_english_nor_png,composite_HOBBIT_BDX1_1.png,0,0,10,10\n")
+    assert os.path.basename(bdwarner._wb_folders(str(tmp_path))[0]) == "03220"     # (none English: the first)
+
+
 def test_a_warner_buttons_reading_is_joined_where_its_object_is_named_as_one_word(tmp_path, monkeypatch):
     """The Matrix's Blu-ray (2026-12-07): RapidOCR read the Whoa TV spot's button "WHO A", the letters split by their
     spacing. Its object says "tvspots_whoa.name=whoa": with the dictionary, the reading's two words are joined
@@ -2492,7 +2571,7 @@ def test_a_reader_that_reads_nothing_says_why(tmp_path, monkeypatch, caplog):
         assert bdwarner.wb_film(str(tmp_path)) == ([], {})
     got = [(r.levelno, r.getMessage()) for r in caplog.records]
     assert (logging.INFO, "Warner's menu files (TV): nothing read -- no episode button for the disc's label") in got
-    assert (logging.DEBUG, "Warner's menu files: nothing read -- states.prop names no main movie (a TV disc)") in got
+    assert (logging.DEBUG, "Warner's menu files: nothing read -- no main movie in states.prop and no button playing a clip") in got
     # (a film disc's menu_base.prop has no episode buttons: a film, DEBUG)
     (jar / "menu_base.prop").write_text("x.type=Button\n")
     caplog.clear()

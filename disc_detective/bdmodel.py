@@ -415,7 +415,8 @@ def project_labels(titles, entries, film=None, known_film=None, texts=None):
         if e.get("shown") and t.get("duration") and abs(t["duration"] - e["shown"]) > max(TABLE_FIT, 0.02 * e["shown"]):
             word += " (its button shows %d:%02d, it runs %d:%02d: worth a look)" % (
                 *divmod(int(e["shown"]), 60), *divmod(int(round(t["duration"])), 60))
-        if e["name"].startswith("TMPL") or re.search(r"\bmenu\b|\bplay all\b|\bbackground|\bbckgrnd", name, re.I):
+        # (a Play All in one word too: The Hobbit Appendices' "root_playall")
+        if e["name"].startswith("TMPL") or re.search(r"\bmenu\b|\bplay ?all\b|\bbackground|\bbckgrnd", name, re.I):
             continue
         if e["name"].startswith("FPL_"):
             if e.get("language"):

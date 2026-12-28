@@ -7921,21 +7921,25 @@ def identify(root, args):
 
 
 EXTRAS_SHARE = 0.6        # a disc whose longest title is under this share of the film's length
+NOT_MEASURED = (Role.PLAY_ALL, Role.DUPLICATE)    # titles strung from others, or copies: never the film's length
 
 
 def not_the_film(rep, titles, m):
     """Whether a disc matched to a film holds none of it: the scan found no film on it (no
     feature, cut, episode or part: its kind unknown), and its longest title is well short of the
-    film's running time (90 minutes when IMDb doesn't say). A 47-minute special whose one title
-    is the special is the film, not its extras. A show has no such length to go by: found to be a
-    show's, with no episodes, it's that show's bonus disc (Psych's, its one title Psych After Pshow)."""
+    film's running time (90 minutes when IMDb doesn't say). Play Alls and copies aren't measured:
+    a Play All strings other titles together, never the film (The Hobbit's theatrical bonus disc,
+    HOBBIT_PART1: its video blogs' 127-minute Play All against the film's 169). A 47-minute special
+    whose one title is the special is the film, not its extras. A show has no such length to go
+    by: found to be a show's, with no episodes, it's that show's bonus disc (Psych's, its one
+    title Psych After Pshow)."""
     if rep.get("extras_disc") or m.get("kind") not in ("movie", "tv") or rep.get("kind") not in ("unknown", None):
         return False
     if not titles or any(t.get("role") in (Role.FEATURE, Role.VERSION, Role.EPISODE, Role.PART) for t in titles):
         return False
     if m["kind"] == "tv":
         return True
-    longest = max(t.get("duration") or 0 for t in titles) / 60
+    longest = max((t.get("duration") or 0 for t in titles if t.get("role") not in NOT_MEASURED), default=0) / 60
     return longest < EXTRAS_SHARE * (m.get("runtime") or 90)
 
 
