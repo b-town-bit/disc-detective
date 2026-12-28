@@ -113,6 +113,27 @@ def test_scan_names_episodes_from_tvmaze(tvmaze, tmp_path, imdb_dir, monkeypatch
     assert rep.get("episode_guess", {}).get("source") != "TVmaze aired order"
 
 
+def test_an_episode_the_season_doesnt_list_isnt_named_from_the_dialogue(tvmaze, tmp_path, imdb_dir, monkeypatch):
+    """Psych's musical (2026-12-28): a subtitle file named "S07E15-16" made its two halves episodes 15 and 16, an E16
+    no database lists, and the guess "S07E15-E16" with no name. Through the scan, a title the dialogue gives an episode
+    past the season's list is named by the episodes the list has (dialogue.listed_only)."""
+    answers = {"/lookup/shows?imdb=": {"id": 9, "name": "Justified"},
+               "/shows/9/episodes?specials=1": [{"season": 1, "number": i, "name": "Ep %d" % i, "runtime": 60}
+                                                for i in range(1, 14)],
+               "/shows/9/alternatelists": []}
+    monkeypatch.setattr(core, "_tvmaze_fetch",
+                        lambda p: answers["/lookup/shows?imdb="] if p.startswith("/lookup") else answers[p])
+    disc = fixtures.make_tv_bluray(str(tmp_path / "JUSTIFIED"))
+    rep, _ = run(disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True, no_art=True, tvmaze_dir=str(tmp_path / "tvm"))
+    order = [t["id"] for t in sorted((t for t in rep["titles"] if t["role"] == "episode"), key=lambda t: t["episode_index"])]
+    picks = {tid: (k + 1,) for k, tid in enumerate(order)}
+    picks[order[-1]] = (len(order), 99)                  # (no 99 in the season)
+    told = {"show": rep["candidates"][0]["imdb_id"], "season": 1, "picks": picks}
+    said, _ = run(disc, tmp_path, imdb_dir=imdb_dir, no_discdb_online=True, no_art=True,
+                  tvmaze_dir=str(tmp_path / "tvm"), dialogue_episodes=told)
+    assert said["episode_guess"]["guess"][-1] == "S01E%02d Ep %d" % (len(order), len(order))
+
+
 def test_smallville_s10_disc6_as_it_really_is(tvmaze, tmp_path):
     """The real disc: Prophecy (42:19) and both parts of the Finale as one 84-minute title."""
     g = core.tvmaze_season_guess(smallville(tmp_path), 10, 6, [42 * M + 19, 84 * M], "aired", "DVD")

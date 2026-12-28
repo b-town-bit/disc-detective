@@ -427,6 +427,21 @@ def test_an_episode_in_two_titles_is_both_its_parts():
     assert guess["guess"] == ["S07E14 Name 14", "S07E15 Name 15 - pt1", "S07E15 Name 15 - pt2", "S07E16 Name 16"]
 
 
+def test_a_files_episode_range_is_cut_to_the_episodes_the_season_lists():
+    """Psych season 7, run on the user's two halves of the musical (2026-12-28): one of its subtitle files is named
+    "S07E15-16", so both halves matched episodes (15, 16), but the databases list E15 alone, and they were named
+    "S07E15-E16" with no name. Numbers the season doesn't list are dropped; a real double episode (both listed) keeps
+    its range, a lone number is never looked up, and a range nothing is known of stays as it was."""
+    listed = {14, 15}
+    asked = []
+    known = lambda n: asked.append(n) or n in listed
+    picks = {"Title 2": (15, 16), "Title 3": (15, 16), "Title 1": (14,)}
+    assert dialogue.listed_only(picks, known) == {"Title 2": (15,), "Title 3": (15,), "Title 1": (14,)}
+    assert 14 not in asked
+    assert dialogue.listed_only({"Title 1": (14, 15)}, known) == {"Title 1": (14, 15)}
+    assert dialogue.listed_only({"Title 1": (21, 22)}, known) == {"Title 1": (21, 22)}
+
+
 def test_two_titles_one_part_of_an_episode_are_still_neither():
     """Two titles whose words both fall at the episode's start are copies, not its parts: neither named."""
     half = WHOLE_END / 2
