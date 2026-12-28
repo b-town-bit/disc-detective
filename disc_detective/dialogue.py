@@ -672,6 +672,17 @@ def gaps_filled(order, picks, parts=None):
     return {tid: picks.get(tid) or (first + place[tid],) for tid in order} if first >= 1 else None
 
 
+def listed_only(picks, known):
+    """picks ({title id: episode numbers}, Check.episodes') with each title's numbers cut to those its season lists
+    (known(n): the databases name episode n). A subtitle file's name may give a range the databases list as one
+    episode: Psych's musical is "S07E15-16" in one of its files and E15 alone in IMDb and TVmaze, so its halves were
+    named "S07E15-E16" with no name. A lone number, and a range none of whose numbers is listed (nothing to go by),
+    are kept as they are."""
+    def cut(numbers):
+        return (tuple(n for n in numbers if known(n)) if len(numbers) > 1 else ()) or numbers
+    return {tid: cut(numbers) for tid, numbers in picks.items()}
+
+
 def episode_guess(order, picks, season, name, parts=None):
     """A show's disc's episodes (core's episode_guess) as the dialogue tells them, or None to leave them as guessed.
     order: the disc's episode titles' ids, in order; picks: {title id: episode numbers} (Check.episodes');

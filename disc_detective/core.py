@@ -7783,7 +7783,8 @@ def identify(root, args):
         order = [t["id"] for t in sorted(eps, key=lambda t: t.get("episode_index") or 0)]
         name = lambda numbers: episode_name(top["imdb_id"], season, "-".join(map(str, numbers)), "aired",
                                             getattr(args, "tvmaze_dir", None), not args.offline, args.imdb_dir)
-        rep["episode_guess"] = dialogue.episode_guess(order, told["picks"], season, name, told.get("parts")) \
+        picks = dialogue.listed_only(told["picks"], lambda n: name((n,)) is not None)   # (a file's name may say more)
+        rep["episode_guess"] = dialogue.episode_guess(order, picks, season, name, told.get("parts")) \
             or rep.get("episode_guess") or {}
     if rep.get("episode_guess", {}).get("guess") and rep.get("season_note"):
         g = rep["episode_guess"]
