@@ -556,6 +556,21 @@ def test_duplicates_carry_no_guessed_episode_name():
     assert len(rep["plex_names"]) == 3
 
 
+def test_a_label_only_calling_the_film_the_film_keeps_its_edition():
+    """The Hobbit: An Unexpected Journey extended Blu-ray (2026-12-26): its menu files label the film MainMovie, with
+    no name. That dropped the scan's name for it, and with it "{edition-Extended Edition}". A label that agrees and
+    names nothing keeps the scan's name; one naming it, or calling it something else, still replaces it."""
+    film = "00100.mpls -> The Hobbit (2012) {imdb-tt0903624}/The Hobbit (2012) {edition-Extended Edition}.mkv"
+    rep = {"titles": [{"id": "00100.mpls", "role": "feature"}], "plex_names": [film],
+           "labels": {"00100.mpls": {"type": "MainMovie", "title": None, "source": "menus"}}}
+    core.apply_labels(rep["titles"], rep["labels"])
+    assert core.labels_over_guess(rep) == [] and rep["plex_names"] == [film]
+    for lab in ({"type": "MainMovie", "title": "Signature Edition"}, {"type": "Extra", "title": None}):
+        rep["labels"] = {"00100.mpls": lab}
+        core.apply_labels(rep["titles"], rep["labels"])
+        assert core.labels_over_guess(rep) == [film], lab
+
+
 def test_a_discs_tmdb_id_is_found_from_its_imdb_id_and_kept(tmp_path, monkeypatch):
     """TheDiscDB's form finds a film by its TMDB id. From its IMDb id: TMDB's own lookup with a key; without one,
     Wikidata's (only the IMDb id sent); a show's is a series id; kept with the disc, in a library of any age."""
