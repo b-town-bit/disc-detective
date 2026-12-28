@@ -1060,7 +1060,10 @@ ISO639_2 = {"eng": "en", "spa": "es", "fra": "fr", "fre": "fr", "deu": "de", "ge
             "jpn": "ja", "por": "pt", "nld": "nl", "dut": "nl", "zho": "zh", "chi": "zh", "kor": "ko",
             "rus": "ru", "ces": "cs", "cze": "cs", "ron": "ro", "rum": "ro", "tha": "th", "pol": "pl",
             "hun": "hu", "tur": "tr", "swe": "sv", "dan": "da", "nor": "no", "fin": "fi", "ell": "el",
-            "gre": "el", "heb": "he", "ara": "ar", "hin": "hi", "ind": "id", "ukr": "uk", "vie": "vi"}
+            "gre": "el", "heb": "he", "ara": "ar", "hin": "hi", "ind": "id", "ukr": "uk", "vie": "vi",
+            # (every LANG_NAMES language: Harry Potter 1's Slovak clip says "slk")
+            "slk": "sk", "slo": "sk", "slv": "sl", "hrv": "hr", "bul": "bg", "isl": "is", "ice": "is", "cat": "ca",
+            "msa": "ms", "may": "ms", "tam": "ta", "tel": "te"}
 
 
 def _bd_lang(b):
@@ -2456,10 +2459,15 @@ EDITION_SPELLED = {"ED": "Edition", "ANNIV": "Anniversary", "DIR": "Director's",
                    "COLLECTORS": "Collector's"}
 
 
+def _edition_words(text):
+    """text as editions are read from it: upper case, apostrophes gone, punctuation and underscores spaces."""
+    return re.sub(r"[_.\-:;,!/|()\[\]]+", " ", re.sub(r"['\u2019]", "", (text or "").upper()))
+
+
 def edition_in(text):
     """The edition a disc's name, label or cover banner names, as a cover would ("Swan Princess (Special
     Edition)" -> "Special Edition", IRON_GIANT_SIGNATURE_EDITION -> "Signature Edition"), or None."""
-    s = re.sub(r"[_.\-:;,!/|()\[\]]+", " ", re.sub(r"['\u2019]", "", (text or "").upper()))
+    s = _edition_words(text)
     m = EDITION_RE.search(s)
     if not m:
         return None
@@ -2470,13 +2478,21 @@ def edition_in(text):
 # an edition that's a cut of the film (it changes what plays), not a release's packaging ("Special", "Diamond",
 # "Steelbook"): only these name a lone film's Plex edition on their own (the user's, 2026-12-23)
 CUT_RE = re.compile(r"\b(?:extended|director's|unrated|uncut|theatrical|final)\b|\bcut$", re.I)
+# the film as it was in cinemas: the base film, never an edition of its own (the user's, 2026-12-26)
+BASE_CUT_RE = re.compile(r"\btheatrical\b", re.I)
+# a cut word ending a name on its own, as the cut it is ("The Hobbit: An Unexpected Journey Extended", the disc's own
+# name; TheDiscDB's "World War Z (Extended)"): "Edition" or "Cut" added, as names give them in full
+BARE_CUTS = {"EXTENDED": "Extended Edition", "UNRATED": "Unrated Cut", "UNCUT": "Uncut", "DIRECTORS": "Director's Cut"}
 
 
 def cut_in(text):
-    """The cut of the film a name gives (edition_in, of cut words alone: CUT_RE): "The Fellowship of the Ring:
-    Extended Edition" -> "Extended Edition"; "Diamond Edition", a release's packaging, -> None."""
-    ed = edition_in(text)
-    return ed if ed and CUT_RE.search(ed) else None
+    """The cut of the film a name gives (edition_in, of cut words alone: CUT_RE), or a cut word ending it alone
+    (BARE_CUTS, filled out): "The Fellowship of the Ring: Extended Edition" -> "Extended Edition", HOBBIT_PART1_EXTENDED
+    -> "Extended Edition". None for a release's packaging ("Diamond Edition") and for the theatrical cut, the base
+    film (BASE_CUT_RE: "Theatrical Cut", "(Theatrical)")."""
+    words = _edition_words(text).split()
+    ed = edition_in(text) or (BARE_CUTS.get(words[-1]) if words else None)
+    return ed if ed and CUT_RE.search(ed) and not BASE_CUT_RE.search(ed) else None
 
 
 def lone_cut(texts, film):
@@ -8777,16 +8793,20 @@ def labelled_episodes(labels):
 def labels_over_guess(rep):
     """The scan's guessed names, minus the ones no title should carry: a duplicate (the same video
     as another title, after your labels said which copy counts) needs no name of its own, nor a
-    title you've labelled (your label names it). Recomputed from the scan's names each time, so
+    title you've labelled (your label names it). A label calling the scan's film the film and naming nothing keeps
+    the scan's name: it adds nothing, and the name has the film's edition (The Hobbit's extended Blu-ray, its menu
+    files' MainMovie: "{edition-Extended Edition}"). Recomputed from the scan's names each time, so
     clearing a label brings a guess back. Returns the names dropped."""
     if "scan_plex_names" not in rep:
         rep["scan_plex_names"] = list(rep.get("plex_names") or [])
     roles = {t["id"]: t.get("role") for t in rep.get("titles") or []}
     mine = rep.get("labels") or {}
+    agrees = lambda src, lab: lab.get("type") == Type.MAIN_MOVIE and not lab.get("title") and roles.get(src) == Role.FEATURE
     keep, dropped = [], []
     for n in rep["scan_plex_names"]:
         src = n.partition(" -> ")[0].strip()
-        if roles.get(src) in (Role.DUPLICATE, Role.SEGMENT, Role.PROMO) or (mine.get(src) or {}).get("type"):
+        lab = mine.get(src) or {}
+        if roles.get(src) in (Role.DUPLICATE, Role.SEGMENT, Role.PROMO) or (lab.get("type") and not agrees(src, lab)):
             dropped.append(n)
         else:
             keep.append(n)

@@ -206,6 +206,22 @@ def test_a_lone_films_cut_and_part_name_it_together():
     assert core.cut_in("Bambi Diamond Edition") is None and core.cut_in("SPECIAL_EDITION") is None
     assert core.lone_cut([None, "Fellowship", "FOTR_EXTENDED_EDITION"], "The Fellowship of the Ring") == "Extended Edition"
     assert core.lone_cut(["Film: The Final Cut"], "Film: The Final Cut") is None
+
+
+def test_a_cut_word_ending_a_name_alone_is_its_cut_filled_out_and_theatrical_is_none():
+    """The Hobbit: An Unexpected Journey extended Blu-ray (2026-12-26): its own name ("...Unexpected Journey Extended")
+    and label (HOBBIT_PART1_EXTENDED) end in a bare "Extended", read as no cut, so its film had no Plex edition.
+    A cut word ending a name alone is the cut, filled out (Extended Edition, Unrated Cut). The theatrical cut is the
+    base film (the user's): never an edition, bare or in full. Not a cut the film's own name holds (South Park)."""
+    assert core.cut_in("The Hobbit: An Unexpected Journey Extended") == "Extended Edition"
+    assert core.lone_cut([None, "The Hobbit: An Unexpected Journey Extended", "The Hobbit", "HOBBIT_PART1_EXTENDED"],
+                         "The Hobbit: An Unexpected Journey") == "Extended Edition"
+    assert core.cut_in("Drag Me to Hell (Unrated)") == "Unrated Cut" and core.cut_in("World War Z (Extended)") == \
+        "Extended Edition"
+    assert core.cut_in("Needful Things Theatrical") is None and core.cut_in("The Shining (U.S. Theatrical)") is None
+    assert core.cut_in("Blade Runner: Theatrical Cut") is None
+    assert core.lone_cut(["South Park: Bigger, Longer & Uncut"], "South Park: Bigger, Longer & Uncut") is None
+    assert core.cut_in("The Extended Family Christmas") is None     # (not at the end: the name's own word)
     assert naming.part_tail("Extended Edition - pt1") == ("Extended Edition", 1)
     assert naming.part_tail("pt2") == ("", 2)
     # however a label writes it (the user's "Extended Edition - part 1", 2026-12-23): one part, written back as "pt1"

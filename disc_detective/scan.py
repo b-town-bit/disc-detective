@@ -23,6 +23,7 @@ import time
 
 from . import core as di
 from . import i18n
+from . import language_menus
 from . import naming
 from .kinds import Role, Type, join_title
 
@@ -445,8 +446,11 @@ def naming_film(rep):
 
 def detected_for(rep, found):
     """What the menus found (menus.menu_titles()) as labels for this scan's titles: the titles you
-    or TheDiscDB named are left be (not those the menus' files named, saved: theirs to say again, read better)."""
+    or TheDiscDB named are left be (not those the menus' files named, saved: theirs to say again, read better).
+    A language page's unread buttons are named by their titles' audio first (language_menus)."""
     from . import menus
+    audio = {t["id"]: [a.get("lang") for a in t.get("audio") or []] for t in rep.get("titles") or []}
+    found = language_menus.name_language_buttons(found, lambda n: audio.get(menu_title_id(n)) or [])
     keep = {tid for tid, lab in (rep.get("labels") or {}).items() if lab.get("source") != di.LABEL_MENUS} | discdb_named(rep)
     di.prefer_played(rep, menu_played(found), menu_unread(found), keep,
                      feature=menu_title_id(found["feature"]) if found.get("feature") else None)
