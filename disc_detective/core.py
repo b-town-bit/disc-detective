@@ -4656,6 +4656,58 @@ def imdb_initials_named(con, label, facts):
              "source": "IMDb", "votes": votes}]
 
 
+# (a series word, then a short run of letters: "HOBBIT_BOTFA_EE_BONUS", "The Hobbit AUJ: The Appendices Part 7")
+SERIES_THEN_INITIALS = re.compile(r"^(?:the[\s_]+)?([A-Za-z]{3,})[\s_:.\-]+([A-Za-z]{2,6})(?![A-Za-z])", re.I)
+SERIES_MIN_VOTES = 5000      # a film this well known, at least, to be named by its initials alone
+ARTICLES = ("the", "a", "an")
+
+
+def _initials_after(title, word):
+    """The initials of a title's words after word (its first time, a whole word), with and without a leading
+    article: "The Hobbit: The Battle of the Five Armies", "hobbit" -> {"TBOTFA", "BOTFA"}; "An Unexpected Journey"
+    keeps its "An" too (AUJ). An empty set when the word isn't in it or nothing follows it."""
+    words = re.findall(r"[A-Za-z0-9']+", title or "")
+    at = next((i for i, w in enumerate(words) if w.lower() == word), None)
+    rest = words[at + 1:] if at is not None else []
+    if not rest:
+        return set()
+    forms = {"".join(w[0] for w in rest).upper()}
+    if rest[0].lower() in ARTICLES and len(rest) > 1:
+        forms.add("".join(w[0] for w in rest[1:]).upper())
+    return forms
+
+
+def imdb_series_initials(con, texts, facts):
+    """The Hobbit Appendices: a series word, then the initials of the rest of the film's title ("HOBBIT_BOTFA_EE_BONUS",
+    "The Hobbit AUJ: The Appendices Part 7..."). texts: the label and the disc's own names, each read the same way. One
+    well-known film (SERIES_MIN_VOTES, out by the disc's mastering) with that word and those initials after it: that
+    film, as imdb_initials_named's; [] for none, or several (no guess between them). Needs no running time: a bonus
+    disc has none of the film's. The word and the initials both have to agree, so a word followed by any short word
+    finds nothing (HOBBIT_PART1: no Hobbit film goes on "P...")."""
+    import math
+    master_year = int(facts["mastered"][:4]) if facts.get("mastered") else 9999
+    for text in texts:
+        m = SERIES_THEN_INITIALS.match((text or "").strip())
+        if not m:
+            continue
+        word, letters = m.group(1).lower(), m.group(2).upper()
+        rows = con.execute(
+            "SELECT t.id, t.type, t.title, t.year, t.runtime, COALESCE(r.votes, 0) FROM titles t "
+            "LEFT JOIN ratings r ON r.id = t.id WHERE t.type IN ('movie', 'video', 'tvMovie') "
+            "AND t.title LIKE ? AND t.year <= ? AND COALESCE(r.votes, 0) >= ?",
+            ("%" + word + "%", master_year, SERIES_MIN_VOTES)).fetchall()
+        films = [r for r in rows if letters in _initials_after(r[2], word)]
+        if len(films) != 1:
+            continue
+        (fid, ttype, title, year, runtime, votes) = films[0]
+        why = "%s: the \"%s\" film whose title goes on %s after it; %s votes" % (
+            text, word.capitalize(), letters, format(votes, ","))
+        return [{"kind": "movie", "imdb_id": tt(fid), "_n": fid, "name": title, "year": year, "type": ttype,
+                 "runtime": runtime, "score": round(85 + min(15, 3 * math.log10(votes + 1)), 1), "why": why,
+                 "source": "IMDb", "votes": votes}]
+    return []
+
+
 def imdb_initials_numbered(con, label, facts):
     """HP4, LOTR_2, POTC3, HP5_PHOENIX: a franchise's initials and a film number (and maybe a
     word of its title). The franchise is the best-known run of films whose titles start with words
@@ -7586,7 +7638,10 @@ def identify(root, args):
                         # LOTR_FELLOWSHIP_TH_D2: the label names a film, whatever the titles' lengths
                         # made of the disc (41 and 21 minutes: two "episodes"). Far shorter than the
                         # film: its special-features disc
-                        named = imdb_initials_named(con, rep["label"], facts)
+                        # (or a series word and the rest's initials, in the label or the disc's own names: The
+                        # Hobbit Appendices, "HOBBIT_BOTFA_EE_BONUS" -- test_a_series_word_and_initials_name_the_film)
+                        named = imdb_initials_named(con, rep["label"], facts) or imdb_series_initials(
+                            con, [rep["label"]] + list((rep.get("bd_meta") or {}).get("names") or []), facts)
                         if named:
                             rep["candidates"] = named
                             longest = max((t["duration"] for t in titles if t["role"] != Role.DUPLICATE), default=0)

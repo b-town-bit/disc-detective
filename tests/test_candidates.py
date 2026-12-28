@@ -180,6 +180,24 @@ def test_code_labels_try_the_title_initials(imdb):
     assert core.imdb_initials(imdb, "BCS0NNW1", {"mastered": "2010-05"}) == []   # no feature length
 
 
+def test_a_series_word_and_initials_name_the_film(imdb):
+    """The Hobbit Appendices name their film by a series word, then the initials of the rest of its title: label
+    HOBBIT_BOTFA_EE_BONUS, disc name "The Hobbit BOTFA: The Appendices Part 12: Here at Journey's End". Scanned with
+    an empty library they were taken for The Hobbit (1977): "The Hobbit" alone was searched. Both the word and the
+    initials must agree on one film; no running time needed (a bonus disc has none of the film's)."""
+    name = lambda texts, facts=None: [(c["name"], c["year"]) for c in core.imdb_series_initials(imdb, texts, facts or {})]
+    assert name(["HOBBIT_BOTFA_EE_BONUS"]) == [("The Hobbit: The Battle of the Five Armies", 2014)]
+    # (the disc's own name when the label says nothing: AUJ keeps its "An")
+    assert name(["HOBBIT_PART1_EXTENDED_BONUS", "The Hobbit AUJ: The Appendices Part 7"]) == [
+        ("The Hobbit: An Unexpected Journey", 2012)]
+    assert name(["HOBBIT_DOS"]) == [("The Hobbit: The Desolation of Smaug", 2013)]       # (its "The" left off)
+    c = core.imdb_series_initials(imdb, ["HOBBIT_BOTFA_EE_BONUS"], {})
+    assert core.is_probable(c)
+    assert name(["HOBBIT_PART1"]) == []                                       # (no Hobbit film goes on "P...")
+    assert name(["HOBBIT_BOTFA"], {"mastered": "2013-01"}) == []              # (not out yet)
+    assert name(["SHREK"]) == [] and name(["HOBBIT"]) == []                   # (a word alone: no initials)
+
+
 def test_initials_with_a_word_of_the_title(imdb):
     """LOTR_FELLOWSHIP_TH_D2: a franchise's initials and a word of its film's title: both have to agree."""
     c = core.imdb_initials_named(imdb, "AT_FIEVEL_D2", {"mastered": "2003-12"})
