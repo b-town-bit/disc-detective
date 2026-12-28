@@ -1,12 +1,12 @@
 """A Blu-ray's menus from its own files, before anything is played (no VLC, no Java): the readers, one module
-per menu family (bdwarner, bdtemplate, bdstreams, bdtable, bdlayout, bdcode, bdsony) over shared steps (bdfiles,
+per menu family (bdwarner, bdtemplate, bdstreams, bdtable, bdlayout, bdcode, bdsony, bdjive) over shared steps (bdfiles,
 bdsheets, bdmodel), and previews (bdwatch). This module names them for callers (__all__) and holds what spans every
 reader: which one names a disc's titles (files_read), the files' words for the log (files_lines) and the names the
 files give the disc (menu_file_titles). The menus' AV streams are encrypted (AACS); these files aren't."""
 import os
 import struct
 
-from . import bdcode, bdlayout, bdsony, bdstreams, bdtable, bdtemplate, bdwarner
+from . import bdcode, bdjive, bdlayout, bdsony, bdstreams, bdtable, bdtemplate, bdwarner
 from .bdcode import (  # noqa: F401 (named for callers: __all__)
     BUTTON_PLACE, CODE_AD_ROLES, CODE_EXTRA_ROLES, CODE_FILM_ROLE, CODE_ROWS_MIN, CODE_ROW_FIELDS,
     CODE_TIME_FIT, COUNT_REACH, LABEL_PLACE_MIN, LANGUAGE_LIST_MIN, NUMBER_BEFORE_GROUP, PLAY_ALL_ALONE_RE,
@@ -16,6 +16,8 @@ from .bdfiles import (  # noqa: F401 (named for callers: __all__)
     CONTENT_EXTS, FRAMEWORK_FILES, PLAYLIST_WORDS, TEMPLATE_FILES, _framework, content_files,
     crawlable, menu_program, menu_style, playlist_mentions, style_line)
 from .bdfiles import nothing_read
+from .bdjive import (  # noqa: F401 (named for callers: __all__)
+    jive_film)
 from .bdlayout import (  # noqa: F401 (named for callers: __all__)
     layout_film)
 from .bdmodel import (  # noqa: F401 (named for callers: __all__)
@@ -56,7 +58,7 @@ __all__ = ["AD_COPY_FIT", "Aacs", "BROKEN_LENGTH", "BUTTON_PLACE", "CODE_AD_ROLE
            "WB_HEADER_READ", "WB_HEADER_TAIL", "WB_HEADER_WORDS", "WB_PAGE_HOPS", "WB_TICKS", "audio_stream",
            "button_texts", "button_words", "clip_encrypted", "clip_part", "clip_path", "code_names", "code_table",
            "code_table_film", "content_files", "crawlable", "decryption_dirs", "files_lines", "files_read",
-           "find_ffplay", "language_copies", "layout_film", "menu_file_titles", "menu_languages", "menu_program",
+           "find_ffplay", "jive_film", "language_copies", "layout_film", "menu_file_titles", "menu_languages", "menu_program",
            "menu_project", "menu_style", "menu_texts", "project_film", "menus_ad_text", "menus_nice", "menus_play_all",
            "mmbd_library", "model_entries", "nice", "playlist_mentions", "playlist_pieces", "playlist_readers",
            "playlists", "project_labels", "project_pieces", "project_play_alls", "project_title", "straight_pieces",
@@ -75,7 +77,8 @@ def files_read(root, label=None):
              (bdlayout.READER, lambda: [e for e in layout_film(root)[0] if not e.get("machinery")]),
              (bdtable.READER, lambda: table_film(root)[0]),
              (bdcode.READER,
-              lambda: [e for e in code_table_film(root)[0] if not e.get("machinery")]))   # (its logo, cards: not titles)
+              lambda: [e for e in code_table_film(root)[0] if not e.get("machinery")]),   # (its logo, cards: not titles)
+             (bdjive.READER, lambda: [e for e in jive_film(root)[0] if not e.get("machinery")]))
     for name, read in tries:
         try:
             found = read() or []

@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-28 10:20-0600\n"
+"POT-Creation-Date: 2026-12-28 15:45-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -377,6 +377,18 @@ msgstr ""
 
 #: disc_detective/bdhdmv.py
 msgid "hdmv-menus: no button plays one of the scan's titles"
+msgstr ""
+
+#: disc_detective/bdjive.py
+msgid "its BD-Jive scene and playlist database"
+msgstr ""
+
+#: disc_detective/bdjive.py
+msgid "no playlist database in its .jar files"
+msgstr ""
+
+#: disc_detective/bdjive.py
+msgid "no scene class building its pages"
 msgstr ""
 
 #: disc_detective/bdlayout.py
