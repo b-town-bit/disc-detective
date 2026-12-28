@@ -2709,3 +2709,241 @@ def test_a_radius_titles_carry_their_pages_heading_and_way(tmp_path, monkeypatch
     assert texts == {"00664.mpls": "Play All", "00737.mpls": "Total Recoil", "00740.mpls": "Expectorating Extraterrestrials",
                      "00763.mpls": "Previews", "00758.mpls": "Music Video"}
     assert bdsony.project_film(root, []) == ([], {})
+
+
+
+# ---- BD-Jive (Shrek Forever After's layout: a scrambled scene class, page classes, a playlist database) ----
+
+class _Serialized:
+    """Java's serialization format written by hand, as ObjectOutputStream writes it (handles counted the same way):
+    objects of classes with int and String fields, arrays of them, class descriptions written once then referred
+    back to -- the shapes a Blu-print project's playlist database has."""
+    def __init__(self):
+        self.out, self.n, self.strings, self.descs = bytearray(b"\xac\xed\x00\x05"), 0, {}, {}
+
+    def handle(self):
+        self.n += 1
+        return 0x7E0000 + self.n - 1
+
+    def utf(self, s):
+        self.out += struct.pack(">H", len(s.encode())) + s.encode()
+
+    def string(self, s):
+        if s in self.strings:
+            self.out += b"\x71" + struct.pack(">I", self.strings[s])
+            return
+        self.out += b"\x74"
+        self.utf(s)
+        self.strings[s] = self.handle()
+
+    def desc(self, name, fields):
+        """fields: [(type char, name, its class's name for "L" / "[")]."""
+        if name in self.descs:
+            self.out += b"\x71" + struct.pack(">I", self.descs[name])
+            return
+        self.out += b"\x72"
+        self.utf(name)
+        self.out += b"\x00" * 8
+        self.descs[name] = self.handle()
+        self.out += b"\x02" + struct.pack(">H", len(fields))
+        for kind, fname, cls in fields:
+            self.out += kind.encode()
+            self.utf(fname)
+            if cls:
+                self.string(cls)
+        self.out += b"\x78\x70"
+
+    def obj(self, name, fields, values):
+        self.out += b"\x73"
+        self.desc(name, fields)
+        self.handle()
+        for (kind, _f, _c), v in zip(fields, values):     # (ints before objects, as the reader takes them)
+            if kind == "I":
+                self.out += struct.pack(">i", v)
+        for (kind, _f, _c), v in zip(fields, values):
+            if kind != "I":
+                v()
+
+    def array(self, name, items):
+        self.out += b"\x75"
+        self.desc(name, [])
+        self.handle()
+        self.out += struct.pack(">i", len(items))
+        for item in items:
+            item()
+
+
+def _jive_database(rows):
+    """A Blu-print project (Shrek's 00000/BlurayDataBase.dat, made up): one disc listing rows, (playlist, type,
+    name) each, as serialized PlayList objects."""
+    w = _Serialized()
+    playlist = [("I", "playListId", None), ("L", "playListContent_Type", "Ljava/lang/String;"),
+                ("L", "playlistName", "Ljava/lang/String;")]
+    plays = [lambda r=r: w.obj("x.PlayList", playlist, [r[0], lambda: w.string(r[1]), lambda: w.string(r[2])])
+             for r in rows]
+    disc = lambda: w.obj("x.Disc", [("[", "playList", "[Lx/PlayList;")],
+                         [lambda: w.array("[Lx.PlayList;", plays)])
+    w.obj("x.BlurayProject", [("L", "blurayProjectName", "Ljava/lang/String;"), ("[", "disc", "[Lx/Disc;")],
+          [lambda: w.string("Made_Up_BD"), lambda: w.array("[Lx.Disc;", [disc])])
+    return bytes(w.out)
+
+
+def test_a_serialized_java_object_is_read_as_plain_data():
+    """A Blu-print project's playlist database (Shrek Forever After's BlurayDataBase.dat, 2026-12-28) read without
+    Java: objects as dicts of their fields, arrays as lists, a class description or string written once and referred
+    back to after (every PlayList after the first); bytes that aren't a serialized stream None; one breaking off an
+    error, never a made-up object."""
+    import pytest
+    from disc_detective import jserial
+    data = _jive_database([(61, "CAT_FEATURE", "09_Movie"), (222, "CAT_BONUS_FEATURE", "DS_FairyTale")])
+    got = jserial.read(data)
+    assert got["blurayProjectName"] == "Made_Up_BD"
+    rows = got["disc"][0]["playList"]
+    assert [(r["playListId"], r["playListContent_Type"], r["playlistName"]) for r in rows] == [
+        (61, "CAT_FEATURE", "09_Movie"), (222, "CAT_BONUS_FEATURE", "DS_FairyTale")]
+    assert rows[1]["_class"] == "x.PlayList"
+    assert jserial.read(b"PK\x03\x04 a zip") is None
+    with pytest.raises((ValueError, struct.error, IndexError)):
+        jserial.read(data[:len(data) // 2])
+
+
+JIVE_KEY = 0x2A
+
+
+def _scrambled(s):
+    return "".join(chr(ord(c) ^ JIVE_KEY) for c in s)
+
+
+def _jive_disc(tmp_path, database=True):
+    """A made-up BD-Jive disc in Shrek Forever After's shapes (2026-12-28): a scene class, its strings scrambled,
+    listing two sheets, boxing each picture's two states (unlit first) and building the pages -- the main menu (its
+    Extras button), its pop-up after it (opening the main menu), Extras (Special Features opening a page; Shrek's
+    Yule Log, its one name played on the event one case starts; Previews starting another), Special Features
+    (Spotlight; Deleted Scenes opening a page), Deleted Scenes (Play All and two scenes) and a previews page no
+    button opens (the engine's events do: its poster button plays a trailer); page classes whose
+    switch case opens a page and whose play method reads a list of names another class sets up; the playlist
+    database naming each playlist and its type (the film, extras, a trailer, the menu loop, a dub card); the
+    playlists. Returns (root, read): read gives each picture's words by its colour on the sheet."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    single = {61: 5000, 119: 800, 123: 1800, 222: 120, 223: 90, 80: 150, 66: 600, 55: 12}
+    for n, secs in single.items():
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, secs * T)], 1))
+    (pl / "00225.mpls").write_bytes(_mpls([("%05d" % n, 0, single[n] * T) for n in (222, 223)], 1))
+    said = {"iMM_EXTRAS_": "EXTRAS", "iEX_SF_": "Special Features", "iEX_YULE_": "Shrek's Yule Log",
+            "iEX_PRE_": "Previews", "iSF_SPOT_": "Spotlight On Shrek", "iSF_DS_": "Deleted Scenes",
+            "iDS_ALL_": "Play All", "iDS_ONE_": "Fairy-tale Creatures Attack", "iDS_TWO_": "Gingy Attack (Test)",
+            "iMM_SELECTOR": "", "iPRE_POSTER_": "", "iPOP_HOME_": "Main Menu"}
+    sheet = Image.new("RGBA", (100, 20 * len(said) * 2), (0, 0, 0, 0))
+    colour, pictures = {}, []
+    for k, name in enumerate(list(said) * 2):           # (each picture's unlit state, then its lit one)
+        grey = 10 + 12 * k
+        sheet.paste((grey, grey, grey, 255), (0, 20 * k, 100, 20 * k + 20))
+        colour[grey] = said[name] if k < len(said) else "LIT, NOT READ"
+    folder = tmp_path / "BDMV" / "JAR" / "00001" / "res" / "ENG"
+    folder.mkdir(parents=True)
+    sheet.save(folder / "Sheet_ENG.png")
+    for k, name in enumerate(said):
+        box = lambda at: [("new", "com/t/d"), ("int", 0), ("int", 0), ("int", 20 * at), ("int", 100), ("int", 20),
+                          ("call", "com/t/d.<init>(IIIII)V")]
+        pictures += box(k) + box(k + len(said)) + [("str", _scrambled(name))]
+    page = lambda t, cls, buttons, under=(): (
+        [("str", _scrambled(t)), ("str", cls)] +
+        [op for i, b in enumerate(buttons) for op in (("str", _scrambled("rItem_%d" % (i + 1))), ("str", _scrambled(b)))] +
+        [op for u in under for op in (("str", _scrambled("n" + u[1:])), ("str", _scrambled(u)))])
+    pages = (page("tMain", "scripts.TMain", [], ["tMainMenu", "tPopup"]) +
+             page("tMainMenu", "scripts.mm.TMainMenu", ["iMM_EXTRAS_"], ["tExtras"]) +
+             [("str", _scrambled("rCursor")), ("str", _scrambled("iMM_SELECTOR"))] +
+             page("tExtras", "scripts.TExtras", ["iEX_SF_", "iEX_YULE_", "iEX_PRE_"], ["tExtrasSF"]) +
+             page("tExtrasSF", "scripts.TExtrasSF", ["iSF_SPOT_", "iSF_DS_"], ["tExtrasDS"]) +
+             page("tExtrasDS", "scripts.TExtrasDS", ["iDS_ALL_", "iDS_ONE_", "iDS_TWO_"]) +
+             page("tPopup", "scripts.TPopup", ["iPOP_HOME_"]) +
+             page("tPreviews", "scripts.TPreviews", ["iPRE_POSTER_"]))
+    sheets = [("int", 0), ("str", _scrambled("ENG/Sheet_ENG.png")), ("int", 1), ("str", _scrambled("res/ENG/")),
+              ("int", 2), ("str", _scrambled("Other_ENG.png"))]
+    opens = lambda cls: ("call", "scripts/%s.h()Lscripts/%s;" % (cls, cls))
+    equals = ("call", "java/lang/String.equals(Ljava/lang/Object;)Z")
+    names = lambda field, ns: [("int", len(ns))] + [op for i, n in enumerate(ns) for op in (("int", i), ("str", n))] + \
+        [("put", "scripts/common/Consts." + field)]
+    classes = {
+        "a/a.class": _class({"b": pictures, "c": pages, "a": sheets}, "a/a"),
+        "scripts/TMain.class": _class({"x": []}, "scripts/TMain"),
+        "scripts/TPopup.class": _class({"b": [("switch", 1), ("case", 0), opens("mm/TMainMenu")]}, "scripts/TPopup"),
+        "scripts/mm/TMainMenu.class": _class({"b": [("switch", 1), ("case", 0), opens("TExtras")]}, "scripts/mm/TMainMenu"),
+        # (Extras: a page, the Yule Log by its one name on the event case 1 starts, Previews on another event)
+        "scripts/TExtras.class": _class({
+            "a": [("str", "TIMER_ID_HIDE_GRAPHICS"), equals, ("str", "TIMER_ID_START_PLAYLIST"), ("call", "g.t(I)V"),
+                  ("str", "TIMER_ID_START_PLAYLIST"), equals, ("str", "00086"), ("call", "g.c(I)V"),
+                  ("str", "Shreks_Yule_Log"), ("call", "g.a(I)V")],
+            "b": [("switch", 3), ("case", 0), opens("TExtrasSF"), ("case", 1), ("str", "TIMER_ID_START_PLAYLIST"),
+                  ("case", 2), ("str", "TIMER_ID_HIDE_GRAPHICS")]}, "scripts/TExtras"),
+        "scripts/TExtrasSF.class": _class({
+            "a": [("str", "TIMER_ID_START_PLAYLIST"), equals, ("get", "scripts/common/Consts.u"), ("call", "g.a(I)V")],
+            "b": [("switch", 2), ("case", 0), ("str", "TIMER_ID_START_PLAYLIST"), ("case", 1), opens("TExtrasDS")]},
+            "scripts/TExtrasSF"),
+        "scripts/TExtrasDS.class": _class({"a": [("get", "scripts/common/Consts.v")]}, "scripts/TExtrasDS"),
+        "scripts/TPreviews.class": _class({"a": [("get", "scripts/common/Consts.w")]}, "scripts/TPreviews"),
+        "scripts/common/Consts.class": _class({"<clinit>": names("u", ["Bonus_SpotLight", ""]) +
+                                                names("v", ["DS_PlayAll", "DS_FairyTale", "DS_Gingy"]) +
+                                                names("w", ["TL_Other"])}, "scripts/common/Consts"),
+    }
+    with zipfile.ZipFile(tmp_path / "BDMV" / "JAR" / "00000.jar", "w") as z:
+        for entry, data in classes.items():
+            z.writestr(entry, data)
+        if database:
+            z.writestr("00000/BlurayDataBase.dat", _jive_database([
+                (61, "CAT_FEATURE", "09_Movie"), (119, "CAT_BONUS_FEATURE", "Bonus_SpotLight"),
+                (123, "CAT_BONUS_FEATURE", "Shreks_Yule_Log"),
+                (225, "CAT_BONUS_FEATURE", "DS_PlayAll"), (222, "CAT_BONUS_FEATURE", "DS_FairyTale"),
+                (223, "CAT_BONUS_FEATURE", "DS_Gingy"), (80, "CAT_BONUS_FEATURE", "TL_Other"),
+                (66, "CAT_MAIN_MENU_LOOP", "Main_Menu"), (55, "CAT_DUB_CARD", "DUB_CARDS_FRA")]))
+
+    def read(picture):
+        grey = picture.convert("L").getpixel((picture.width // 2, picture.height // 2))
+        return colour.get(grey, "")
+    return str(tmp_path), read
+
+
+def test_a_bd_jive_menu_is_read_from_its_scene_and_playlist_database(tmp_path):
+    """Shrek Forever After (2026-12-28): its menu in BD-Jive's files, no Java run. The scene class (strings scrambled,
+    its key found by the sheets' names) gives each page's buttons and pictures; a page's switch case opens a page; its
+    play method's list names what each button plays, in the playlist database, or its one name is played by the one
+    case starting the event it's played on (Shrek's Yule Log; Previews, starting another, plays nothing named). The film the database's feature; each
+    title a button plays named by its button (the unlit picture read) with its way there; the menu loop and the dub
+    card the menu's own; the main menu the scene's first page with buttons, never its pop-up (which reaches more,
+    through it: Shrek's tPopup); a page no way from the main menu reaches (Shrek's previews, opened by the engine's events)
+    left to the scan. Without reading pictures, the same titles by their database names. Before: no reader fitted,
+    its 74-second deleted scene junk."""
+    from disc_detective import bdjive
+    root, read = _jive_disc(tmp_path)
+    entries, texts = bdjive.jive_film(root, read=read)
+    by = {e["playlist"]: e for e in entries}
+    assert by["00061.mpls"]["name"] == "FPL_MainFeature"
+    assert [by[p]["name"] for p in ("00119.mpls", "00225.mpls", "00222.mpls", "00223.mpls")] == [
+        "SF_Bonus_SpotLight", "SF_DS_PlayAll", "SF_DS_FairyTale", "SF_DS_Gingy"]
+    assert texts["00119.mpls"] == "Spotlight On Shrek" and texts["00123.mpls"] == "Shrek's Yule Log"
+    assert texts["00222.mpls"] == "Fairy-tale Creatures Attack" and texts["00223.mpls"] == "Gingy Attack (Test)"
+    assert by["00222.mpls"]["trail"] == ["EXTRAS", "Special Features", "Deleted Scenes"]
+    assert by["00123.mpls"]["trail"] == ["EXTRAS"]
+    assert (by["00066.mpls"]["machinery"], by["00055.mpls"]["machinery"]) == ("menu", "card")
+    assert "00080.mpls" not in by
+    plain, plain_texts = bdjive.jive_film(root)
+    assert {e["playlist"] for e in plain} == set(by) and not plain_texts
+    from disc_detective import bdjclass
+    jar = os.path.join(root, "BDMV", "JAR", "00000.jar")
+    methods = bdjclass.jar_methods(jar, calls=True)
+    assert bdjive.jive_tree(root, bdjive.scene(methods), methods, bdjive.database(jar))["root"] == "tMainMenu"
+
+
+def test_a_bd_jive_disc_without_a_playlist_database_isnt_read(tmp_path, caplog):
+    """Megamind's BD-Jive layout has no playlist database (2026-12-08): not this reader's, said why, nothing named."""
+    import logging
+    from disc_detective import bdjive
+    root, _read = _jive_disc(tmp_path, database=False)
+    with caplog.at_level(logging.DEBUG, logger="disc_detective"):
+        assert bdjive.jive_film(root) == ([], {})
+    assert any("no playlist database" in r.getMessage() for r in caplog.records)

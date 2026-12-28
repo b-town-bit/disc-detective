@@ -1408,6 +1408,8 @@ class Scan:
                 entries, texts = bdmenus.table_film(drive, read, cut)
             if not entries:               # (that table compiled into its code, its pages' button art read: Toy Story 2's)
                 entries, texts = bdmenus.code_table_film(drive, read, cut)
+            if not entries:               # (BD-Jive's scene and playlist database, its buttons' art read: Shrek Forever After's)
+                entries, texts = bdmenus.jive_film(drive, read, cut)
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False
