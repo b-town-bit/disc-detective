@@ -65,6 +65,11 @@ def _props(path):
     return out
 
 
+# (a picture of the English menu: "_eng" then "_", a digit or the end of its name, either case -- The Hobbit Appendices'
+# German folder sorts first: test_warners_english_menu_is_found_whatever_its_case; never "spoken_english" buttons)
+ENGLISH_SHEET = re.compile(r"_eng(?=[_.\d,]|$)", re.I | re.M)
+
+
 def _wb_folders(root):
     """Warner's BD-J framework (com.wb.bdj; Arrow S1 D1's): the folder of its English menu files, whose
     images.txt names its sheets, or the first with any; and the one with its states.prop. (None, None)."""
@@ -77,10 +82,11 @@ def _wb_folders(root):
     states = next((f for f in folders if os.path.isfile(os.path.join(f, "states.prop"))), None)
 
     def english(folder):
-        """True when a Warner menu folder's images.txt names English pictures ("_eng"); False without one."""
+        """True when a Warner menu folder's images.txt names English pictures (Arrow's "s1_eng_1", The Hobbit's
+        "composite_HOBBIT_BDX1_ENG_1"); False without one."""
         try:
             with open(os.path.join(folder, "images.txt"), encoding="latin1") as fh:
-                return "_eng" in fh.read()
+                return bool(ENGLISH_SHEET.search(fh.read()))
         except OSError:
             return False
     return next((f for f in menus_at if english(f)), menus_at[0] if menus_at else None), states
@@ -238,13 +244,71 @@ def _wb_pressed(props, own, words, leave=lambda name: False, tree=None):
     return out
 
 
+# (selected, a button shows this box; the form naming its playlist too: Five Armies Appendices', "...PlaylistMenu,
+# minimenu_01,203,0")
+_PREVIEW_BOX = re.compile(r"previewBoxController\.displayPreview(?:Playlist)?Menu,(\w+)")
+HAS_LETTER = re.compile(r"[^\W\d_]")              # (a reading with no letter -- "04:31:11", "1" -- names nothing)
+MONTHS = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+          "november", "december")
+_MONTH = "(?:%s)" % "|".join(m.replace("o", "[o0]") for m in MONTHS)    # (an o read as a zero: "Oct0Ber")
+# (a box's dates under its title: months, then a year -- "September - October 2011", "May & July 2011")
+BOX_DATES = re.compile(r"\b%s\b(?:\W+%s\b)*\W+(?:19|20)\d\d\b" % (_MONTH, _MONTH), re.I)
+BOX_TITLE_WORDS = 8     # a box's title is at most this many words before its dates
+PLACE_WORDS = {"btn", "button", "root"}     # (the framework's words for where an object is: no name)
+MIN_NAME_LETTERS = 4    # an object name's word this long or longer can name its title ("sf", "vid", "01" can't)
+
+
+def _names_something(parts):
+    """Whether a button object's name, in words (NAME_WORDS: "root_sf01" Root, Sf, 01), says what it plays: a word of
+    MIN_NAME_LETTERS letters or more besides the framework's PLACE_WORDS -- "Lastdays", "Newzealand" do; The Hobbit
+    Appendices' "root_sf01", its bonus disc's "btn_vid01" only number their buttons."""
+    return any(p.isalpha() and len(p) >= MIN_NAME_LETTERS and p.lower() not in PLACE_WORDS for p in parts)
+
+
+def _box_pictures(props):
+    """Each preview box a button shows when selected ("onFocused=previewBoxController.displayPreviewMenu,
+    minimenu_07", or displayPreviewPlaylistMenu), by its object: its own picture, the one image among its children's no other box shows -- the
+    Appendices' "mm_sf07_desc_png"; its frame and pointer are every box's. A box with no one such image left out."""
+    from collections import Counter
+    boxes = {m.group(1) for o in props.values() for m in [_PREVIEW_BOX.match(o.get("onFocused") or "")]
+             if m and m.group(1) in props}
+    shown = {box: {_own_image(props.get(c) or {}) for c in (props[box].get("children") or "").split(",") if c} - {""}
+             for box in boxes}
+    uses = Counter(image for images in shown.values() for image in images)
+    own = {box: [image for image in images if uses[image] == 1] for box, images in shown.items()}
+    return {box: images[0] for box, images in own.items() if len(images) == 1}
+
+
+def box_title(text):
+    """A preview box's title, as read: its words before the dates under it ("The Misty Mountains September - October
+    2011 The Company is soaked..." -> "The Misty Mountains"); "" when no dates follow within BOX_TITLE_WORDS words (a
+    box of a description alone: "1 DAYS UNTIL 1ST DAY OF SHOOT Our journey begins..."). The dates: month names,
+    then a year (BOX_DATES), so a title's own "May" or "March" isn't taken for them."""
+    m = BOX_DATES.search(text or "")
+    title = text[:m.start()].strip(" -\u2013\u2014,") if m else ""
+    return title if HAS_LETTER.search(title) and len(title.split()) <= BOX_TITLE_WORDS else ""
+
+
+def _button_words(b, props, boxes, words):
+    """A clip button's words (_wb_pressed's) and the picture they're from: its own picture's reading where it has a
+    letter; else, where its selected box has a title (box_title), that: The Hobbit Appendices' English buttons are an
+    arrow and a running time, each feature's title only in its box. ("", its picture) for neither."""
+    if HAS_LETTER.search(b["read"] or ""):
+        return b["read"], b["button"]
+    m = _PREVIEW_BOX.match((props.get(b["object"]) or {}).get("onFocused") or "")
+    box = boxes.get(m.group(1)) if m else None
+    title = box_title(words(box)) if box else ""
+    return (title, box) if title else ("", b["button"])
+
+
 WB_TICKS = 1e9          # a Warner menu file's running times, in these a second ("206000000000": 206 s)
 
 
 def wb_film(root, read=None, crops=None, is_word=None):
     """A film disc's titles as Warner's BD-J framework's plain text files have them: (entries, texts), the shape of
     menu_project() and menu_texts(), for project_labels. The film is states.prop's main movie ("main_movie.
-    streamIds=100", Half-Blood Prince's; "playlistIds=100", Deathly Hallows part 1's: FPL_MainFeature). Each special
+    streamIds=100", Half-Blood Prince's; "playlistIds=100", Deathly Hallows part 1's: FPL_MainFeature); none named,
+    a bonus disc's (The Hobbit's), its special features alone, nothing taken for the film. Each special
     feature a button that plays a clip, in either of the framework's forms, as the file has it:
     - its helper a SpecialFeatureClipButton, "millennium.videoStream=200,206000000000" (Half-Blood Prince's), named
       "SF_The_Millennium_Bridge" from its name there;
@@ -271,13 +335,12 @@ def wb_film(root, read=None, crops=None, is_word=None):
     # part 1's playlistIds; the main movie's own, never another state's -- warnings and the menu's loop have theirs)
     ids = next((v for k, v in main.items() if k.endswith("Ids") and re.match(r"\d", v or "")), "")
     m = re.match(r"(\d+)", ids)
-    if not m:
-        # (no main movie: a TV disc, Arrow's -- wb_menu's)
-        return nothing_read(READER_FILM, N_log("states.prop names no main movie (a TV disc)")) or ([], {})
-    # (no running time given -- Deathly Hallows part 1's has none -- none to doubt it by, not 0 s)
+    # (no running time given -- Deathly Hallows part 1's has none -- none to doubt it by, not 0 s). No main movie:
+    # a bonus disc, its extras alone (The Hobbit's: test_a_warner_bonus_disc_with_no_main_movie_has_its_extras_read);
+    # a TV disc never gets here (the scan reads it with wb_menu)
     film = {"num": int(m.group(1)),
-            "seconds": float(main["duration"]) / WB_TICKS if (main.get("duration") or "").isdigit() else None}
-    titles, seen = [], {film["num"]}
+            "seconds": float(main["duration"]) / WB_TICKS if (main.get("duration") or "").isdigit() else None} if m else None
+    titles, seen = [], {film["num"]} if film else set()
     pic = lambda name: picture(name) if (crops is not None and name) else None
     from . import menutree
     tree = _wb_tree(props)
@@ -295,15 +358,23 @@ def wb_film(root, read=None, crops=None, is_word=None):
         titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(parts), "seconds": int(v.group(2)) / WB_TICKS,
                        "words": words(_own_image(o)), "picture": pic(_own_image(o)), "whole": False,
                        "under": (menutree.heading(tree, btn["page"], words) or "") if btn["page"] is not None else ""})
+    boxes = _box_pictures(props) if read else {}
     for b in _wb_pressed(props, lambda state: True, words, tree=tree):
         num = int(b["playlist"][:5])
         if num in seen:
             continue
         seen.add(num)
-        parts = NAME_WORDS.findall(re.sub(r"^button_?", "", b["object"], flags=re.I))
-        # (as any menu's: "THE RETURN OF GRIPHOOK", The Return of Griphook)
-        titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(p.capitalize() for p in parts),
-                       "words": b["read"], "picture": pic(b["button"]), "under": b["under"], "whole": False})
+        parts = [p for p in NAME_WORDS.findall(re.sub(r"^button_?", "", b["object"], flags=re.I))
+                 if p.lower() not in PLACE_WORDS]       # ("root_intro": Intro)
+        said, shown = _button_words(b, props, boxes, words)
+        # (as any menu's: "THE RETURN OF GRIPHOOK", The Return of Griphook; an object named only by its place,
+        # "root_sf01", no name: yours to give, as an unread button's)
+        titles.append({"num": num, "kind": "extra", "name": "SF_" + "_".join(p.capitalize() for p in parts)
+                       if _names_something(parts) else None,
+                       "words": said, "picture": pic(shown), "under": b["under"], "whole": False})
+    if not film and not titles:
+        # (no main movie and no button playing a clip: a TV disc's, Arrow's -- wb_menu's -- or none to read)
+        return nothing_read(READER_FILM, N_log("no main movie in states.prop and no button playing a clip")) or ([], {})
     places = menutree.title_places(tree, words)      # (each title's way from the menu bar: "Special Features")
     for t in titles:
         if places.get(t["num"], {}).get("trail"):

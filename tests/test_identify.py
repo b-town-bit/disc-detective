@@ -449,6 +449,21 @@ def test_a_shows_disc_with_no_episodes_is_its_bonus_disc():
     assert not core.not_the_film({"kind": "unknown"}, [], show)
 
 
+def test_a_bonus_discs_long_play_all_isnt_measured_against_the_film():
+    """The Hobbit: An Unexpected Journey's theatrical bonus disc (HOBBIT_PART1, no BONUS word):
+    its longest title the video blogs' 127-minute Play All, over 0.6 of the film's 169, so the
+    disc was taken for one that might hold the film, and the rip plan's fallback ripped a 15-minute
+    blog as the film. A Play All (or a copy) strings other titles together: never the film's
+    length. Its blogs alone (15 minutes at most) are well short: the film's extras disc."""
+    film = {"name": "The Hobbit: An Unexpected Journey", "year": 2012, "kind": "movie", "runtime": 169}
+    blogs = [{"id": "002%02d.mpls" % n, "role": "extra", "duration": 883} for n in range(2, 12)]
+    play_all = {"id": "00222.mpls", "role": "play-all", "duration": 7628}
+    copy = {"id": "00225.mpls(1)", "role": "duplicate", "duration": 7628}
+    assert core.not_the_film({"kind": "unknown"}, blogs + [play_all, copy], film)
+    # a long extra that isn't a Play All still counts: it could be the film
+    assert not core.not_the_film({"kind": "unknown"}, blogs + [dict(play_all, role="extra")], film)
+
+
 def test_a_disc_with_none_of_its_film_is_its_extras_disc():
     """Speed Racer's DVD game disc (SRTMDGFF2_DES): named Speed Racer by you, but nothing on it
     is the film (its longest title 30 minutes, the film 135): the film's special-features disc.
