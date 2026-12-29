@@ -2018,7 +2018,21 @@ def test_a_copy_is_shown_as_one(gui, tmp_path, monkeypatch):
     d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
     assert list(d.differ_icons) == ["Title 1"] and d.discdb_note is None
     assert dd_app.discdb_tip(rep["discdb_differs"]["Title 1"]) == "TheDiscDB names this title Short “Ye Olden Days”, "         "but the disc's menus say Extra “Love Letters”. The menus' name is used: TheDiscDB may need a correction."
+    # (Detect titles reading the button, its name now TheDiscDB's: the warning goes -- Kung Fu Panda 3's 00330, its
+    # scan's name the table's "Gallery Auto")
+    rep["discdb_disagrees"] = ["Title 1", "Title 3", "Title 4"]
     d.close()
+    d = dd_app.TitlesDialog(root, app, rep["content_hash"], "Film", rep=rep)
+    dd_app.took_discdb_word(rep, {"discdb_differs": {}, "titles": rep["titles"]})
+    assert "discdb_differs" not in rep and "discdb_disagrees" not in rep
+    d.detected()
+    assert not d.differ_icons and d.discdb_note is None
+    d.close()
+    # (one still differing: kept, the rest gone)
+    rep["discdb_differs"] = {"Title 1": {"ours": {"type": "Extra", "title": "Love Letters"},
+                                          "theirs": {"type": "Short", "title": "Ye Olden Days"}}}
+    dd_app.took_discdb_word(rep, {"discdb_differs": dict(rep["discdb_differs"])})
+    assert list(rep["discdb_differs"]) == ["Title 1"]
     del rep["discdb_differs"]
     # (the film in a language its menus offer that isn't watched here, a dub: under Show more with the rest)
     # -- a greyed row at the bottom, as a copy's, its pencil bringing in the film by its language's name

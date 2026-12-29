@@ -1293,6 +1293,16 @@ def test_a_sing_along_button_naming_no_song_keeps_its_words():
     assert menus.sing_along("Sing-Along: Under The Sea") == "Sing-Along: Under The Sea"
 
 
+def test_a_sing_along_word_inside_a_title_keeps_the_title():
+    """Kung Fu Panda 3's button "Everybody Loves a Panda Party - Karaoke with Po" came out "Sing-Along: Everybody
+    Loves a Panda Party - with Po": the kind's word taken out of the middle of the title. Words on both sides of it:
+    the title's own, kept as it reads; the kind before or after the song still reshaped."""
+    assert menus.sing_along("Everybody Loves a Panda Party - Karaoke with Po") == \
+        "Everybody Loves a Panda Party - Karaoke with Po"
+    assert menus.sing_along("Karaoke: Everybody Loves a Panda Party") == "Sing-Along: Everybody Loves a Panda Party"
+    assert menus.sing_along("Everybody Loves a Panda Party Karaoke") == "Sing-Along: Everybody Loves a Panda Party"
+
+
 def test_deleted_alternate_and_extended_scenes_endings_and_openings_are_deleted():
     """The Lion King's "Deleted & Alternate Scenes" page gave its five scenes as plain extras ("&" no word to the
     pattern, "alternate" not in it): now any of deleted, alternate, extended (additional, unused) before scenes,
