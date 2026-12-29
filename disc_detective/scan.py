@@ -1410,6 +1410,8 @@ class Scan:
                 entries, texts = bdmenus.code_table_film(drive, read, cut)
             if not entries:               # (BD-Jive's scene and playlist database, its buttons' art read: Shrek Forever After's)
                 entries, texts = bdmenus.jive_film(drive, read, cut)
+            if not entries:               # (onQ's playlist table: the film and the menu's own by name, The Dark Knight 4K's)
+                entries, texts = bdmenus.onq_film(drive, read, cut)
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False
@@ -1669,7 +1671,7 @@ class Scan:
                 rep["staked_out"] = True          # (its titles still wait for you in Edit titles)
             return rep
         vlc = self.vlc()
-        if not self.stakeout_in_scan(rep, vlc):
+        if not self.stakeout_in_scan(rep, vlc) or self.files_instead(rep):
             return self.menus_witness(drive, args, rep)
         self.step("detect")
         di.step("stakeout")
@@ -1763,6 +1765,27 @@ class Scan:
             rep["labels"] = mine
             di.logger.info(i18n.log("the disc's menu files settle {saved} of its titles: saved", saved=saved))
             keep_cleaner_names(rep, con)      # (saved after the menus' read: TheDiscDB's cleaner names kept here too)
+
+    @staticmethod
+    def files_instead(rep):
+        """Whether a Blu-ray film's menus are left to its menu files (bd_menus reads them after menus): a menu no
+        crawl can read (Java), whose files one of our readers names titles from. Logged when so; any failure is
+        False (the crawl tries, as before). Never for a show: bd_menus reads films only.
+
+        Example: The Dark Knight 4K, onQ: its table read, no "couldn't read this disc's menus" notice."""
+        if rep.get("format") != "Blu-ray" or rep.get("kind") == "tv" or rep.get("from_sample") or not rep.get("path"):
+            return False
+        from . import bdmenus
+        try:
+            if bdmenus.crawlable(bdmenus.menu_style(rep["path"])):
+                return False
+            named, reader = bdmenus.files_read(rep["path"], rep.get("label"))
+        except Exception:
+            return False
+        if named:
+            di.logger.info(i18n.log("menus: a Java menu, its titles read from its files ({reader}): no crawl to try",
+                                    reader=i18n.log(reader)))
+        return bool(named)
 
     def stakeout_in_scan(self, rep, vlc):
         """Whether the scan goes on stakeout ahead of being asked: VLC to do it with (or a Blu-ray's menus

@@ -1029,11 +1029,40 @@ def test_a_scan_goes_on_after_an_unsupported_menu_style(monkeypatch, caplog):
     a.stakeout = unsupported
     a.menus_witness = lambda drive, args, rep, staked=False: rep
     monkeypatch.setattr(menus, "find_vlc", lambda setting=None: "vlc")
+    # (a Java menu none of our readers reads: never the drive's real disc)
+    monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "BD-J", "framework": "onQ"})
+    monkeypatch.setattr(bdmenus, "files_read", lambda root, label=None: (0, None))
     rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie", "status": "unidentified", "candidates": []}
     with caplog.at_level("INFO", logger=core.logger.name):
         got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
     assert got["path"] == "E:\\" and "menu_raw" not in got
     assert "no menu answered" not in caplog.text
+    assert told == ["unsupported"]
+
+
+def test_a_java_menu_its_files_read_is_not_crawled_in_a_scan(monkeypatch, caplog):
+    """The Dark Knight 4K (onQ): its playlist table read (bd_menus, after), but Detect titles in the scan still
+    tried the crawl first and told the user it couldn't read the disc's menus. A Java menu whose files name its
+    titles: no crawl tried, nothing to tell."""
+    from disc_detective import bdhdmv
+    monkeypatch.setattr(bdhdmv, "available", lambda: True)
+    monkeypatch.setattr(bdhdmv, "aacs_library", lambda: "libmmbd.so")
+    told = []
+    a = fixtures.settings_scan({"bluray_menus": True, "detect_in_scan": "unknown"}, notice=told.append)
+    a.menu_files = lambda rep, pictures=True: None
+    a.stakeout = lambda rep, vlc: pytest.fail("its files read: no crawl to try")
+    a.menus_witness = lambda drive, args, rep, staked=False: rep
+    monkeypatch.setattr(menus, "find_vlc", lambda setting=None: "vlc")
+    monkeypatch.setattr(bdmenus, "menu_style", lambda root: {"menu": "BD-J", "framework": "onQ"})
+    monkeypatch.setattr(bdmenus, "files_read", lambda root, label=None: (1, "its onQ playlist table"))
+    rep = {"format": "Blu-ray", "path": "E:\\", "content_hash": "AB", "kind": "movie", "status": "unidentified", "candidates": []}
+    with caplog.at_level("INFO", logger=core.logger.name):
+        got = a.menus("E:\\", types.SimpleNamespace(), dict(rep))
+    assert told == [] and "menu_raw" not in got
+    assert "its titles read from its files (its onQ playlist table): no crawl to try" in caplog.text
+    # a show's disc: bd_menus reads films only, so the crawl is tried as before
+    a.stakeout = lambda rep, vlc: (_ for _ in ()).throw(menus.Unsupported("BD-J, onQ"))
+    a.menus("E:\\", types.SimpleNamespace(), dict(rep, kind="tv"))
     assert told == ["unsupported"]
 
 

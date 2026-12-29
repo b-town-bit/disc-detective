@@ -125,7 +125,7 @@ PIECE_BUMPER = 2         # s: a piece this short in a playlist is a bumper or a 
 
 def model_entries(model, clips, read=None, crops=None, length=None, pieces=None):
     """A disc's menus as its files say, in one shape, made into (entries, texts), the shape of menu_project() and
-    menu_texts(), for project_labels; ([], {}) with nothing but the film. model:
+    menu_texts(), for project_labels; ([], {}) with nothing but the film (and none of the menu's own). model:
       "film": {"num", "spoken"?, "audio"?, "seconds"?} (or None) -- the film, its language and the audio stream (from 1) the
         menu plays, its running time as the files give it;
       "versions": [{"num", "language", "spoken"?, "audio"?}] -- the film in the menu's other languages;
@@ -224,7 +224,9 @@ def model_entries(model, clips, read=None, crops=None, length=None, pieces=None)
                                 spoken=c["language"], language=c["language"], copy_of=pl(num)))
             if name and not whole:
                 texts[pl(c["num"])] = name
-    if len(entries) < 2:
+    # (a film and the menu's own, no titles looked for: kept -- The Dark Knight's onQ table, its Japanese copy's film
+    # and a 6-minute warning; test_a_film_and_the_menus_own_alone_are_kept)
+    if len(entries) < 2 and (model.get("titles") or not (film and machinery)):
         if model.get("titles"):
             # (the reader found titles, none kept: say why -- Enchanted's copy, its playlists cut to 1 s, every
             # title a card; test_titles_a_reader_found_but_none_kept_are_logged_with_why)
