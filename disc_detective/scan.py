@@ -1412,6 +1412,8 @@ class Scan:
                 entries, texts = bdmenus.jive_film(drive, read, cut)
             if not entries:               # (onQ's playlist table: the film and the menu's own by name, The Dark Knight 4K's)
                 entries, texts = bdmenus.onq_film(drive, read, cut)
+            if not entries:               # (menu elements built in code, its buttons' art read: Kung Fu Panda 3's)
+                entries, texts = bdmenus.element_film(drive, read, cut)
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False

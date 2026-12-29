@@ -900,7 +900,7 @@ def test_plain_menu_files_open_no_picture_and_never_undo_a_label(tmp_path, monke
     given = []
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
     monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
-    for name in ("layout_film", "table_film", "code_table_film", "jive_film", "onq_film"):
+    for name in ("layout_film", "table_film", "code_table_film", "jive_film", "onq_film", "element_film"):
         monkeypatch.setattr(bdmenus, name, lambda root, read, crops: ([], {}))
     monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops, is_word=None: ([], {}))
     entries = [{"name": "FPL_MainFeature", "playlist": "00001.mpls", "fps": None, "seconds": None},
@@ -942,7 +942,7 @@ def test_a_blu_rays_button_pictures_get_the_proper_names_of_the_film_the_namer_h
     given = []
     monkeypatch.setattr(bdmenus, "menu_project", lambda root: [])
     monkeypatch.setattr(bdmenus, "template_film", lambda root: ([], {}))
-    for name in ("layout_film", "table_film", "code_table_film", "jive_film", "onq_film"):
+    for name in ("layout_film", "table_film", "code_table_film", "jive_film", "onq_film", "element_film"):
         monkeypatch.setattr(bdmenus, name, lambda root, read, crops: ([], {}))
     monkeypatch.setattr(bdmenus, "wb_film", lambda root, read, crops, is_word=None: ([], {}))
 

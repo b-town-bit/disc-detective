@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-29 10:19-0600\n"
+"POT-Creation-Date: 2026-12-29 10:47-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -259,6 +259,18 @@ msgstr ""
 #: disc_detective/bdcrawl.py
 #, python-brace-format
 msgid "the disc's menu files list {count} of its titles, nothing played"
+msgstr ""
+
+#: disc_detective/bdelements.py
+msgid "its menu elements built in code"
+msgstr ""
+
+#: disc_detective/bdelements.py
+msgid "no playlist table built in its code"
+msgstr ""
+
+#: disc_detective/bdelements.py
+msgid "its playlist table's rows unreadable"
 msgstr ""
 
 #: disc_detective/bdfiles.py
