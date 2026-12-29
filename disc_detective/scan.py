@@ -1414,6 +1414,8 @@ class Scan:
                 entries, texts = bdmenus.onq_film(drive, read, cut)
             if not entries:               # (menu elements built in code, its buttons' art read: Kung Fu Panda 3's)
                 entries, texts = bdmenus.element_film(drive, read, cut)
+            if not entries:               # (BD-Jive's layers, each slot's script read, its art read: Megamind's)
+                entries, texts = bdmenus.layers_film(drive, read, cut)
             if not entries:
                 di.logger.info(i18n.log("menus: no reader of menu files fits this disc"))
                 return False
