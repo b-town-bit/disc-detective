@@ -3021,3 +3021,124 @@ def test_a_disc_without_a_readable_onq_table_says_why(tmp_path, caplog):
     assert (logging.DEBUG, "its onQ playlist table: nothing read -- no onQ config naming a playlist table") in said
     assert (logging.INFO, "its onQ playlist table: nothing read -- its playlist table unreadable") in said
     assert bdonq.table_path(_onq_disc(tmp_path / "off", where="file:///vfs/../../secret.xml")) is None
+
+
+# ---- menu elements built in code (Kung Fu Panda 3's) ----
+
+ELEMENT_INIT = "di.<init>(Ljava/lang/String;Ldi;)V"
+ELEMENT_ATTR = "di.a(Ljava/lang/String;Ljava/lang/String;)V"
+
+
+def _element(tag, **attrs):
+    """The code making one element as Kung Fu Panda 3's does: new; its tag; <init>; each attribute's key, value, a()."""
+    ops = [("new", "di"), ("str", tag), ("call", ELEMENT_INIT)]
+    for k, v in attrs.items():
+        ops += [("str", k), ("str", v), ("call", ELEMENT_ATTR)]
+    return ops
+
+
+def _rows(*rows):
+    """The playlist table's code: (name, number[, page it opens])."""
+    ops = _element("playlist-metadata")
+    for name, num, *page in rows:
+        ops += _element("playlist", name=name, id="%05d" % num, **({"menu": page[0]} if page else {}))
+    return ops
+
+
+def _page(page, *buttons):
+    """A page's code: the page, then each button (its attributes)."""
+    ops = _element("menu", id=page, visible="false")
+    for b in buttons:
+        ops += _element("button", **b)
+    return ops
+
+
+ELEMENT_ROWS = [("Feature", 800), ("Feature UK", 802), ("AV01 Everybody Loves Panda Party", 200),
+                ("Gallery Inst ENG", 290), ("Gallery Auto", 330), ("World of Dreamworks", 300, "menu_wod_main"),
+                ("Shrek", 310, "menu_wod_shrek"), ("WoD01 Shrek I'm A Believer", 210), ("_SP01 Ice Age 5", 231),
+                ("Copyright ENG", 100), ("TCFHE Logo 7 Sec", 72), ("Dub Credits SPA", 171), ("Menu Loop", 192),
+                ("FP01 Ice Age 5", 250), ("Dutch Age", 78)]
+
+
+def _element_disc(tmp_path, rows=ELEMENT_ROWS, sheet=False):
+    """A disc whose menu is elements built in code (Kung Fu Panda 3's, cut down): its table, the main menu (its
+    Extras button linked by its key handler's code), the extras page, Sneak Peeks and World of DreamWorks' pages;
+    sheet: the main menu's and the first extra's button pictures on a sheet (12 x 4 and 20 x 6)."""
+    import zipfile
+    from PIL import Image
+    jar = tmp_path / "BDMV" / "JAR"
+    jar.mkdir(parents=True)
+    classes = {
+        "hi": _rows(*rows),
+        "d": _page("menu_ao", {"id": "mm_play", "normaltexture": "mm_play_s.png"},
+                   {"id": "mm_extras", "normaltexture": "mm_extras_s.png"}),
+        "im": [("str", "mm_extras"), ("str", "menu_extras"), ("call", "s.a(Ljava/lang/String;Ljava/lang/String;)V")],
+        "n": _page("menu_extras",
+                   {"id": "extras_party", "playitem": "AV01 Everybody Loves Panda Party", "normaltexture": "extras_party_s.png"},
+                   {"id": "extras_gal", "playitem": "Gallery Inst ENG", "auto_gallery": "Gallery Auto"},
+                   {"id": "extras_wod", "playitem": "World of Dreamworks"},
+                   {"id": "extras_sp", "submenu": "extras_menu_sneak_peek"}),
+        "ix": _page("extras_menu_sneak_peek", {"id": "extras_sp01", "playitem": "SP01 Ice Age 5"}),
+        "ar": _page("menu_wod_main", {"id": "wod_mm_shrek", "playitem": "Shrek"}),
+        "bp": _page("menu_wod_shrek", {"id": "wod_shrek", "playitem": "WoD01 Shrek I'm A Believer"},
+                    {"id": "wod_shrek_back", "playitem": "World of Dreamworks"}),
+        "fj": [("str", "eng"), ("call", "java.lang.String.equals(Ljava/lang/Object;)Z"),
+               ("str", "vfs://eng/extras01_main.png"), ("call", "t.a(Ljava/lang/String;)Lc;")]
+              + [op for name, box in (("mm_extras_s.png", (0, 0, 12, 4)), ("extras_party_s.png", (0, 4, 20, 6)))
+                 for op in [("str", name), ("new", "jg")] + [("int", v) for v in box + (0, 0, 1, 1)]
+                 + [("call", "jg.<init>(Lc;IIIIIIII)V")]],
+    }
+    with zipfile.ZipFile(jar / "04001.jar", "w") as z:
+        for name, ops in classes.items():
+            z.writestr(name + ".class", _class({"a": ops}, this=name, parent="java/lang/Object"))
+    if sheet:
+        (jar / "04001" / "eng").mkdir(parents=True)
+        Image.new("RGBA", (20, 10), (255, 255, 255, 255)).save(jar / "04001" / "eng" / "extras01_main.png")
+    return str(tmp_path)
+
+
+def test_menu_elements_built_in_code_name_the_film_its_extras_and_the_menus_own(tmp_path):
+    """Kung Fu Panda 3 (21D10E25, 2026-12-29): every piece of its menu is an element built in code -- the playlist
+    table, each page and its buttons, the picture sheets. The scan took its sneak peeks and forced previews for
+    extras and junked the short World of DreamWorks clips and a music video. Now: "Feature" the film (its copies
+    left to the scan); each title a button reached from the main menu plays (the main menu's Extras opening its
+    page as its key handler's code says) an extra by its row's name; a gallery's own show, not the instructions
+    before it; a page opened by its row ("World of Dreamworks" its menu_wod_main); a row named with "_" before it
+    when the button names it without ("_SP01 Ice Age 5"); the menu's own by its rows' loops and words (Copyright a
+    warning, Logo, Dub a card, Menu); rows no word places (a forced preview, "Dutch Age") left to the scan."""
+    entries, texts = bdmenus.element_film(_element_disc(tmp_path))
+    assert [(e["playlist"], e["name"], e.get("machinery")) for e in entries] == [
+        ("00800.mpls", "FPL_MainFeature", None),
+        ("00200.mpls", "SF_Everybody_Loves_Panda_Party", None), ("00330.mpls", "SF_Gallery_Auto", None),
+        ("00231.mpls", "SF_Ice_Age_5", None), ("00210.mpls", "SF_Shrek_I'm_A_Believer", None),
+        ("00300.mpls", "TMPL_00300", "menu"), ("00310.mpls", "TMPL_00310", "menu"), ("00100.mpls", "TMPL_00100", "warning"),
+        ("00072.mpls", "TMPL_00072", "logo"), ("00171.mpls", "TMPL_00171", "card"), ("00192.mpls", "TMPL_00192", "menu")]
+    assert texts == {}
+    assert bdmenus.files_read(_element_disc(tmp_path / "again")) == (5, "its menu elements built in code")   # (the film and its four)
+
+
+def test_menu_elements_button_pictures_are_cut_from_their_sheets_and_read(tmp_path):
+    """A button's picture ("normaltexture") cut from the sheet the code loads ("vfs://eng/extras01_main.png", found
+    under any JAR folder) by the box the code gives it, read for its words; the button opening its page names its
+    heading (under). The main menu's Extras: its words the extras' heading."""
+    words = {(24, 8): "Extras", (40, 12): "Everybody Loves Panda Party"}
+    entries, texts = bdmenus.element_film(_element_disc(tmp_path, sheet=True), read=lambda image: words.get(image.size, ""))
+    party = next(e for e in entries if e["playlist"] == "00200.mpls")
+    assert texts["00200.mpls"] == "Everybody Loves Panda Party" and party["under"] == "Extras"
+
+
+def test_menu_elements_with_two_films_or_none_name_no_film_and_say_why(tmp_path, caplog):
+    """Two rows named "Feature" (which one the menu plays isn't said) name no film, never a guess; its extras still
+    named. No .jar holding a playlist table: another kind of disc (DEBUG). A table with no rows readable: its own
+    code not understood (INFO, kept in the log file)."""
+    import logging
+    rows = [r if r[0] != "Feature UK" else ("Feature", 802) for r in ELEMENT_ROWS]
+    entries, _texts = bdmenus.element_film(_element_disc(tmp_path / "two", rows))
+    assert "FPL_MainFeature" not in [e["name"] for e in entries] and "00200.mpls" in [e["playlist"] for e in entries]
+    (tmp_path / "none" / "BDMV" / "JAR").mkdir(parents=True)
+    with caplog.at_level(logging.DEBUG, logger="disc_detective"):
+        assert bdmenus.element_film(str(tmp_path / "none")) == ([], {})
+        assert bdmenus.element_film(_element_disc(tmp_path / "empty", rows=[])) == ([], {})
+    said = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert (logging.DEBUG, "its menu elements built in code: nothing read -- no playlist table built in its code") in said
+    assert (logging.INFO, "its menu elements built in code: nothing read -- its playlist table's rows unreadable") in said
