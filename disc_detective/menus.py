@@ -7839,8 +7839,14 @@ SING_NO_SONG = r"(?:mode|version|edition|on|off)"     # (the one word after "Sin
 def sing_along(name):
     """A sing-along's name, its kind first, as TheDiscDB's Music titles have theirs: "Sing-Along: <song>" -- The Great
     Mouse Detective's "The World's Greatest Criminal Mind Sing-Along Song", "Sing-Along: The World's Greatest Criminal
-    Mind"."""
-    song = SING_RE.sub("", re.sub(r"\b(sing\W{0,2}alongs?)\s+songs?\b", r"\1", name or "", flags=re.I))
+    Mind". Its kind's word in the middle of a name is the title's own: the name kept as it reads."""
+    collapsed = re.sub(r"\b(sing\W{0,2}alongs?)\s+songs?\b", r"\1", name or "", flags=re.I)
+    kind = SING_RE.search(collapsed)
+    if kind and re.search(r"\w", collapsed[:kind.start()]) and re.search(r"\w", collapsed[kind.end():]):
+        # (words on both sides: Kung Fu Panda 3's "Everybody Loves a Panda Party - Karaoke with Po" lost its "Karaoke"
+        # and became "Sing-Along: ... - with Po"; test_a_sing_along_word_inside_a_title_keeps_the_title)
+        return " ".join(name.split())
+    song = SING_RE.sub("", collapsed)
     song = " ".join(song.split()).strip(" :-–—")
     # (the song in quotes, more words after it the kind's: Robin Hood's '"OO-DE-LALLY" DISNEY SING-ALONG SONG',
     # its first quote not read, its last read as an apostrophe -- the song, "Oo-De-Lally", ends at it)

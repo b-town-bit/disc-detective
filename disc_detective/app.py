@@ -144,6 +144,29 @@ def discdb_tip(differ):
              "may need a correction.", theirs=discdb_said(differ["theirs"]), ours=discdb_said(differ["ours"]))
 
 
+def discdb_note_text(odd):
+    """Edit titles' note on TheDiscDB naming many titles otherwise than the menus (odd: their ids)."""
+    return ui_n("TheDiscDB names {count} title otherwise than this disc's menus ({titles}). The menus' names are used: "
+                "worth a look, and maybe corrections for TheDiscDB.",
+                "TheDiscDB names {count} titles otherwise than this disc's menus ({titles}). The menus' names are "
+                "used: worth a look, and maybe corrections for TheDiscDB.", len(odd), count=len(odd), titles=", ".join(odd))
+
+
+DISCDB_WORD = ("discdb_differs", "discdb_disagrees")     # a scan's keys on where TheDiscDB names titles otherwise
+
+
+def took_discdb_word(rep, got):
+    """Where TheDiscDB names titles otherwise, as Detect titles' answer (got) works it out again from the menus it
+    read, put on rep: a key its answer leaves out dropped. Kung Fu Panda 3's 00330: its scan named it by the table
+    ("Gallery Auto"), TheDiscDB "Gallery of Epic Artfulness"; Detect titles read the button, the same as TheDiscDB's,
+    and the warning stayed (test_a_copy_is_shown_as_one, its Detect titles part)."""
+    for k in DISCDB_WORD:
+        if got.get(k):
+            rep[k] = got[k]
+        else:
+            rep.pop(k, None)
+
+
 def discdb_icon(parent, differ):
     """The warning icon by a title TheDiscDB names otherwise than the menus, its note on hover; None if they agree."""
     if not differ or not isinstance(differ.get("ours"), dict) or not isinstance(differ.get("theirs"), dict):
@@ -2962,6 +2985,7 @@ class App:
                 msg = req.error["message"]
             self.post(self.tell, lambda: self.detect_done(rep, None, msg))
             return
+        took_discdb_word(rep, got)            # (what the menus now say, against TheDiscDB: either way)
         if named and named[-1].get("files"):  # (its menus in its own files, read again: no stakeout)
             for k in ("titles", "labels", "detected", "bd_project", "menu_pictures", "staked_out"):
                 if k in got:
@@ -4125,13 +4149,8 @@ class TitlesDialog:
         odd = (rep or {}).get("discdb_disagrees") or []
         self.discdb_note = None
         if odd and not review:
-            self.discdb_note = ttk.Label(
-                body, text=ui_n("TheDiscDB names {count} title otherwise than this disc's menus ({titles}). The "
-                                "menus' names are used: worth a look, and maybe corrections for TheDiscDB.",
-                                "TheDiscDB names {count} titles otherwise than this disc's menus ({titles}). The "
-                                "menus' names are used: worth a look, and maybe corrections for TheDiscDB.",
-                                len(odd), count=len(odd), titles=", ".join(odd)),
-                style="DeskSub.TLabel", wraplength=720, justify="left")
+            self.discdb_note = ttk.Label(body, text=discdb_note_text(odd), style="DeskSub.TLabel", wraplength=720,
+                                         justify="left")
             self.discdb_note.pack(anchor="w", pady=(0, 10))
         # a disc of several films (the disc on the desk): which film each title is, and its name
         self.film_cells = {}
@@ -4319,6 +4338,7 @@ class TitlesDialog:
         g = self.area.inner
         for w in g.winfo_children():
             w.destroy()
+        self.differ_icons = {}                    # (drawn again with the rows, as differs now has them)
         heads = (N_("TITLE"), N_("LENGTH"), N_("TYPE"), N_("NAME"), N_("S"), N_("E")) + \
             ((N_("FILM"),) if self.collection else ()) + (N_("CONFIRM?"), "")
         self.cols = {h: c for c, h in enumerate(heads)}
@@ -4877,6 +4897,14 @@ class TitlesDialog:
         if self.detect_btn:
             self.detect_btn.config(state="normal")
         self.locked = False
+        self.differs = (self.rep or {}).get("discdb_differs") or {}    # (worked out again from what was read)
+        odd = (self.rep or {}).get("discdb_disagrees") or []
+        if self.discdb_note is not None:          # (its count as it now stands; none left: gone)
+            if odd:
+                self.discdb_note.config(text=discdb_note_text(odd))
+            else:
+                self.discdb_note.destroy()
+                self.discdb_note = None
         self.extras_of(self.rep)          # (whose film each extra is: the menus just said)
         self.load()
         self.refill()
