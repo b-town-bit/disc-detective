@@ -4111,6 +4111,7 @@ def test_a_disc_taken_out_during_the_scans_stakeout_ends_the_scan(gui, monkeypat
     app = dd_app.App(root)
     monkeypatch.setattr(dd_scan.Scan, "stakeout_in_scan", lambda self, rep, vlc: True)
     monkeypatch.setattr(dd_scan.Scan, "menu_files", lambda self, rep, pictures=True: None)
+    monkeypatch.setattr(dd_scan.Scan, "files_instead", staticmethod(lambda rep: False))   # (never the real disc in E:)
     monkeypatch.setattr(dd_scan.Scan, "stakeout", lambda self, rep, vlc: (_ for _ in ()).throw(menus.Cancelled()))
     monkeypatch.setattr(dd_scan.Scan, "menus_witness", lambda self, drive, args, rep, staked=False: dict(rep, witnessed=True))
     rep = {"content_hash": "9" * 32, "format": "Blu-ray", "kind": "movie", "path": "E:\\", "titles": []}

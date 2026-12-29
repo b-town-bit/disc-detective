@@ -2947,3 +2947,77 @@ def test_a_bd_jive_disc_without_a_playlist_database_isnt_read(tmp_path, caplog):
     with caplog.at_level(logging.DEBUG, logger="disc_detective"):
         assert bdjive.jive_film(root) == ([], {})
     assert any("no playlist database" in r.getMessage() for r in caplog.records)
+
+
+def test_a_film_and_the_menus_own_alone_are_kept():
+    """The Dark Knight 4K's onQ table (2026-12-28) names its film and the menu's own -- logos, warnings, cards, menu
+    loops -- and no extras (the disc has none). model_entries dropped everything with no title beside the film, so its
+    341-second "WRN_Europe", 36 warning cards, stayed an extra. A film with the menu's own is kept; a film alone still
+    isn't (test_titles_a_reader_found_but_none_kept_are_logged_with_why)."""
+    from disc_detective import bdmodel
+    entries, texts = bdmodel.model_entries({"film": {"num": 33}, "titles": [], "machinery": [(9, "warning"), (0, "logo")]},
+                                           lambda num: [num])
+    assert [(e["playlist"], e["name"], e.get("machinery")) for e in entries] == [
+        ("00033.mpls", "FPL_MainFeature", None), ("00009.mpls", "TMPL_00009", "warning"), ("00000.mpls", "TMPL_00000", "logo")]
+    assert texts == {}
+
+
+ONQ_TABLE = """<?xml version="1.0"?>
+<playlist-metadata>
+\t<disc name="UHD-1_Film" id="1" />
+\t<playlist name="Logo" id="00000" duration_ms="15557" />
+\t<playlist name="Menu_Intro" id="00002" duration_ms="82916" />
+\t<playlist name="WRN_Europe" id="00009" duration_ms="341341" />
+\t<playlist name="NONE_4K_Environment" id="00024" duration_ms="6006" />
+\t<playlist name="DUB_Credit_FRE" id="00027" duration_ms="10010" />
+\t<playlist name="LANG_SELECT_BG" id="00032" duration_ms="10010" />
+\t<playlist name="Feature" id="00033" duration_ms="9132248" />
+\t<playlist name="Menus" id="00034" duration_ms="5945940" />
+\t<playlist name="Feature_JPN" id="00020" duration_ms="9132248" />
+</playlist-metadata>
+"""
+
+
+def _onq_disc(tmp_path, table=ONQ_TABLE, where="file:///vfs/BDMV/JAR/00003/playlists.xml"):
+    """A disc with an onQ config naming its playlist table (The Dark Knight 4K's, cut down)."""
+    jar = tmp_path / "BDMV" / "JAR"
+    (jar / "00003").mkdir(parents=True)
+    (jar / "onQClient.cfg").write_text("\napp.playlist-meta.file=%s\ndebug.enableConsole=false\n" % where, encoding="utf-8")
+    (jar / "00003" / "playlists.xml").write_text(table, encoding="utf-8")
+    return str(tmp_path)
+
+
+def test_an_onq_playlist_table_names_the_film_and_the_menus_own(tmp_path):
+    """The Dark Knight 4K (4C7D8D17, 2026-12-28): its onQ config names JAR/00003/playlists.xml, a row per playlist
+    with its authors' name. The scan took 00009 (WRN_Europe, 341 s of warning cards) for an extra. Now "Feature" is
+    the film, a name's first word the menu's own (WRN a warning, Logo, Menu/Menus/LANG a menu, DUB a card); its
+    Japanese copy (Feature_JPN, the same clip) and a name no word places (NONE_4K_Environment) are left to the scan."""
+    entries, texts = bdmenus.onq_film(_onq_disc(tmp_path))
+    assert [(e["playlist"], e.get("machinery")) for e in entries] == [
+        ("00033.mpls", None), ("00000.mpls", "logo"), ("00002.mpls", "menu"), ("00009.mpls", "warning"),
+        ("00027.mpls", "card"), ("00032.mpls", "menu"), ("00034.mpls", "menu")]
+    assert entries[0]["name"] == "FPL_MainFeature" and texts == {}
+    assert bdmenus.files_read(_onq_disc(tmp_path / "again")) == (1, "its onQ playlist table")
+
+
+def test_an_onq_table_with_two_films_names_neither(tmp_path):
+    """A film is the one row named exactly "Feature": two such rows (which one the menu plays isn't in the table)
+    name no film -- never a guess -- and with no film the table gives nothing (model_entries: the menu's own kept only
+    beside the film)."""
+    table = ONQ_TABLE.replace('name="Feature_JPN"', 'name="Feature"')
+    entries, _texts = bdmenus.onq_film(_onq_disc(tmp_path, table))
+    assert entries == []
+
+
+def test_a_disc_without_a_readable_onq_table_says_why(tmp_path, caplog):
+    """No onQ config: another kind of disc (DEBUG). A config naming a path off the disc ("..") isn't followed. A
+    table there but not XML: its own files not understood (INFO, kept in the log file)."""
+    import logging
+    from disc_detective import bdonq
+    with caplog.at_level(logging.DEBUG, logger="disc_detective"):
+        assert bdmenus.onq_film(str(tmp_path)) == ([], {})
+        assert bdmenus.onq_film(_onq_disc(tmp_path / "broken", table="<playlist-metadata><playlist")) == ([], {})
+    said = [(r.levelno, r.getMessage()) for r in caplog.records]
+    assert (logging.DEBUG, "its onQ playlist table: nothing read -- no onQ config naming a playlist table") in said
+    assert (logging.INFO, "its onQ playlist table: nothing read -- its playlist table unreadable") in said
+    assert bdonq.table_path(_onq_disc(tmp_path / "off", where="file:///vfs/../../secret.xml")) is None

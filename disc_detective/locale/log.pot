@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-28 15:45-0600\n"
+"POT-Creation-Date: 2026-12-29 10:19-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -428,6 +428,18 @@ msgstr ""
 #: disc_detective/bdmodel.py
 #, python-brace-format
 msgid "too few titles kept to read the menus by ({found} found)"
+msgstr ""
+
+#: disc_detective/bdonq.py
+msgid "its onQ playlist table"
+msgstr ""
+
+#: disc_detective/bdonq.py
+msgid "no onQ config naming a playlist table"
+msgstr ""
+
+#: disc_detective/bdonq.py
+msgid "its playlist table unreadable"
 msgstr ""
 
 #: disc_detective/bdradius.py
@@ -1723,6 +1735,13 @@ msgstr ""
 #: disc_detective/scan.py
 #, python-brace-format
 msgid "the disc's menu files settle {saved} of its titles: saved"
+msgstr ""
+
+#: disc_detective/scan.py
+#, python-brace-format
+msgid ""
+"menus: a Java menu, its titles read from its files ({reader}): no crawl "
+"to try"
 msgstr ""
 
 #: disc_detective/scan.py
