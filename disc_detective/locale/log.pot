@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-29 10:47-0600\n"
+"POT-Creation-Date: 2026-12-29 12:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -401,6 +401,18 @@ msgstr ""
 
 #: disc_detective/bdjive.py
 msgid "no scene class building its pages"
+msgstr ""
+
+#: disc_detective/bdjivelayers.py
+msgid "its BD-Jive scene and layer scripts"
+msgstr ""
+
+#: disc_detective/bdjivelayers.py
+msgid "no scene class building layers with slots"
+msgstr ""
+
+#: disc_detective/bdjivelayers.py
+msgid "no slot's code plays a playlist"
 msgstr ""
 
 #: disc_detective/bdlayout.py

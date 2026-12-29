@@ -2949,6 +2949,239 @@ def test_a_bd_jive_disc_without_a_playlist_database_isnt_read(tmp_path, caplog):
     assert any("no playlist database" in r.getMessage() for r in caplog.records)
 
 
+
+def _assembled(methods, this):
+    """A class file of the given methods ({name + type: [op]}), assembled: ("int", n) sipush, ("str", s) ldc_w,
+    ("get", "cls.f") getstatic, ("call" / "static" / "special", "cls.m(type)") invokevirtual / -static / -special,
+    ("new", cls), ("dup",), ("aload" / "iload" / "istore", n), ("iadd",), ("if_icmpne" / "ifeq" / "goto", label),
+    ("label", name), ending in return -- for bdjpaths, which follows a method's branches."""
+    pool, at = [], {}
+
+    def const(key, raw):
+        if key not in at:
+            pool.append(raw)
+            at[key] = len(pool)
+        return at[key]
+    utf8 = lambda s: const(("u", s), b"\x01" + struct.pack(">H", len(s.encode())) + s.encode())
+    klass = lambda c: const(("c", c), b"\x07" + struct.pack(">H", utf8(c)))
+
+    def ref(v, method=True):
+        cls, name = v.split("(")[0].rsplit(".", 1) if method else v.rsplit(".", 1)
+        kind = utf8(v[len(v.split("(")[0]):] if method else "Lhd;")
+        nt = const(("nt", name, kind), b"\x0c" + struct.pack(">HH", utf8(name), kind))
+        return const(("r", v), (b"\x0a" if method else b"\x09") + struct.pack(">HH", klass(cls), nt))
+    sizes = {"int": 3, "str": 3, "get": 3, "call": 3, "static": 3, "special": 3, "new": 3, "dup": 1, "aload": 2,
+             "iload": 2, "istore": 2, "iadd": 1, "if_icmpne": 3, "ifeq": 3, "goto": 3, "label": 0}
+    jump = lambda op: lambda v, pc, where: op + struct.pack(">h", where[v] - pc)
+    encode = {"int": lambda v, pc, where: b"\x11" + struct.pack(">h", v),
+              "str": lambda v, pc, where: b"\x13" + struct.pack(
+                  ">H", const(("s", v), b"\x08" + struct.pack(">H", utf8(v)))),
+              "get": lambda v, pc, where: b"\xb2" + struct.pack(">H", ref(v, method=False)),
+              "call": lambda v, pc, where: b"\xb6" + struct.pack(">H", ref(v)),
+              "static": lambda v, pc, where: b"\xb8" + struct.pack(">H", ref(v)),
+              "special": lambda v, pc, where: b"\xb7" + struct.pack(">H", ref(v)),
+              "new": lambda v, pc, where: b"\xbb" + struct.pack(">H", klass(v)),
+              "dup": lambda v, pc, where: b"\x59", "iadd": lambda v, pc, where: b"\x60",
+              "label": lambda v, pc, where: b"",
+              "aload": lambda v, pc, where: b"\x19" + bytes([v]), "iload": lambda v, pc, where: b"\x15" + bytes([v]),
+              "istore": lambda v, pc, where: b"\x36" + bytes([v]),
+              "if_icmpne": jump(b"\xa0"), "ifeq": jump(b"\x99"), "goto": jump(b"\xa7")}
+    built = []
+    for name, ops in methods.items():
+        where, pc = {}, 0
+        for op in ops:
+            if op[0] == "label":
+                where[op[1]] = pc
+            pc += sizes[op[0]]
+        code, pc = b"", 0
+        for op in ops:
+            code += encode[op[0]](op[1] if len(op) > 1 else None, pc, where)
+            pc += sizes[op[0]]
+        code += b"\xb1"
+        attr = struct.pack(">HHI", 9, 9, len(code)) + code + struct.pack(">HH", 0, 0)
+        mname, mdesc = name[:name.index("(")], name[name.index("("):]
+        built.append(struct.pack(">HHHH", 9, utf8(mname), utf8(mdesc), 1) + struct.pack(">HI", utf8("Code"), len(attr))
+                     + attr)
+    this_at = klass(this)
+    return (b"\xca\xfe\xba\xbe" + struct.pack(">HHH", 0, 49, len(pool) + 1) + b"".join(pool)
+            + struct.pack(">HHHH", 0x21, this_at, 0, 0) + struct.pack(">HH", 0, len(built)) + b"".join(built)
+            + struct.pack(">H", 0))
+
+
+LIT = "x.y.M()I"                                     # (the lit slot's number, as Megamind's layers ask it)
+REGISTER = "x.d.a(Ljava/lang/String;I)V"
+SEND = "x.e.a(Lx/aj;ILjava/lang/String;)V"
+HAND_ON = "x.e.a(Lx/aj;I)V"
+
+
+def _lit(*then):
+    """A layer method's start in Megamind's shape: the lit slot's number kept (local 1), its graphic "gbtn" + it."""
+    return [("get", "x.v.V"), ("call", LIT), ("istore", 1), ("get", "x.v.V"), ("new", "java/lang/StringBuffer"),
+            ("dup",), ("str", "gbtn"), ("special", "java/lang/StringBuffer.<init>(Ljava/lang/String;)V"), ("iload", 1),
+            ("call", "java/lang/StringBuffer.append(I)Ljava/lang/StringBuffer;"),
+            ("call", "java/lang/StringBuffer.toString()Ljava/lang/String;"),
+            ("call", "x.y.e(Ljava/lang/String;)Lx/ab;"), *then]
+
+
+def _opens(nested):
+    """A nested page opened, its way from the scene's top: lNested, nMM, ..., nested; then a(OPEN, 0)."""
+    return [("get", "x.v.V"), ("str", "lNested"), ("call", "x.ae.e(Ljava/lang/String;)Lx/y;"), ("str", nested),
+            ("call", "x.y.f(Ljava/lang/String;)Lx/w;"), ("call", "x.w.m()Lx/ae;"), ("int", 1), ("int", 0),
+            ("call", "x.ae.a(II)V")]
+
+
+def _plays_bonus(base):
+    """The register "Bonus" set to base + the lit slot, then the event "PlayBonus" sent (Megamind's Previews)."""
+    return [("str", "Bonus"), ("iload", 1), ("int", base), ("iadd",), ("static", REGISTER),
+            ("get", "x.v.ac"), ("aload", 0), ("int", 5), ("str", "PlayBonus"), ("call", SEND)]
+
+
+def _if_slot(k, then, label):
+    return [("iload", 1), ("int", k), ("if_icmpne", label), *then, ("label", label)]
+
+
+def test_a_methods_paths_follow_the_branches_its_known_values_take():
+    """bdjpaths (Megamind, 2026-12-29): a layer's code checks which slot is lit -- "if slot == 2: Bonus = 100,
+    PlayBonus" -- where bdjclass's sequence (no branches, no sums) ran every slot's actions together. With the lit
+    slot's number known, only its branch is followed and its sum worked out; not known, both ways; two known
+    strings compared (String.equals) decide; "gbtn" + an unknown number is a Joined, its last piece the call
+    answering it."""
+    from disc_detective import bdjpaths
+    code, pool = bdjpaths.method_codes(_assembled({"e()V": _lit(
+        *_if_slot(2, [("str", "Bonus"), ("int", 100), ("static", REGISTER)], "other"),
+        *_plays_bonus(170))}, "L"))["e()V"]
+    sets = lambda path: [args for ref, _on, args in path if ref.endswith(REGISTER[REGISTER.index("("):])]
+    assert [sets(p) for p in bdjpaths.walk(code, pool, known={LIT: 2})] == [[["Bonus", 100], ["Bonus", 172]]]
+    assert [sets(p) for p in bdjpaths.walk(code, pool, known={LIT: 0})] == [[["Bonus", 170]]]
+    paths = bdjpaths.walk(code, pool)
+    assert len(paths) == 2
+    joined = next(a for p in paths for _r, _o, args in p for a in args if isinstance(a, bdjpaths.Joined))
+    assert joined.parts[0] == "gbtn" and joined.parts[1].ref == LIT
+    handler, hpool = bdjpaths.method_codes(_assembled({"a(Ljava/lang/String;)V": [
+        ("aload", 1), ("str", "PlayBonus"), ("call", "java/lang/String.equals(Ljava/lang/Object;)Z"),
+        ("ifeq", "end"), ("static", "x.a.play()V"), ("label", "end")]}, "H"))["a(Ljava/lang/String;)V"]
+    played = lambda event: [[r for r, _o, _a in p] for p in bdjpaths.walk(handler, hpool, params={1: event})]
+    assert played("PlayBonus") == [["x.a.play()V"]] and played("WOD") == [[]]
+
+
+def _layers_disc(tmp_path):
+    """A made-up layered BD-Jive disc in Megamind's shapes (2026-12-29): a scene class, its strings scrambled,
+    listing two sheets and building the pages -- the main menu (Play: an event sent with no number set; Extras: its
+    layer's code opens Extras when slot 1 is lit), Extras (The Button of Doom: Bonus = 100, PlayBonus; Previews handed on to its after-press
+    method, which opens Previews) and Previews (two trailers: Bonus = 170 + the slot); the event handler playing
+    "00" + Bonus on PlayBonus; each sheet's index beside it; the playlists. Returns (root, read): read gives each
+    picture's words by its colour on the sheet."""
+    import zipfile
+    from PIL import Image
+    from tests.fixtures import _mpls
+    T = 45000
+    pl = tmp_path / "BDMV" / "PLAYLIST"
+    pl.mkdir(parents=True)
+    for n, secs in {0: 5700, 100: 950, 170: 63, 171: 128, 50: 12}.items():
+        (pl / ("%05d.mpls" % n)).write_bytes(_mpls([("%05d" % n, 0, secs * T)], 1))
+    said = {"MM": {"PLAY": "PLAY", "EXTRAS": "EXTRAS"},
+            "EX": {"EX_DOOM": "Megamind: The Button of Doom", "EX_PRE": "Previews", "PRE_KFP2": "Kung Fu Panda 2",
+                   "PRE_RANGO": "Rango"}}
+    colour = {}
+    for k, (folder, pictures) in enumerate(said.items()):
+        where = tmp_path / "BDMV" / "JAR" / "00500" / "images" / "ENG" / folder
+        where.mkdir(parents=True)
+        sheet = Image.new("RGBA", (100, 40 * len(pictures)), (0, 0, 0, 0))
+        index = []
+        for i, (name, words) in enumerate(pictures.items()):
+            grey, lit = 20 + 40 * k + 8 * i, 200
+            sheet.paste((grey, grey, grey, 255), (0, 40 * i, 100, 40 * i + 20))
+            sheet.paste((lit, lit, lit, 255), (0, 40 * i + 20, 100, 40 * i + 40))
+            colour[grey] = words
+            index += ["%s$1,0,%d,100,20" % (name, 40 * i + 20), "%s$0,0,%d,100,20" % (name, 40 * i)]
+        sheet.save(where / ("%s.png" % folder))
+        (where / ("%s.txt" % folder)).write_text("\n".join(index) + "\n", encoding="utf-8")
+    s = lambda v: ("str", _scrambled(v))
+    layer = lambda name, cls, slots: [s(name), ("str", cls)] + [
+        op for k, pic in slots.items() for op in (s("gbtn%d" % k), s("i" + pic))]
+    scene = ([("int", 0), s("images/ENG/MM/MM.png"), ("int", 1), s("images/ENG/EX/EX.png")] +
+             [s("tMM"), ("str", "scripts.TIMELINE_tMM")] + layer("lMM", "scripts.LAYER_tMM_lMM", {0: "PLAY", 1: "EXTRAS"}) +
+             [s("nEX"), s("tEX")] +
+             [s("tEX"), ("str", "scripts.TIMELINE_tEX")] + layer("lEX", "scripts.LAYER_tEX_lEX", {0: "EX_DOOM", 1: "EX_PRE"}) +
+             [s("nEX_PRE"), s("tEX_PRE")] +
+             [s("tEX_PRE"), ("str", "scripts.TIMELINE_tEX_PRE")] +
+             layer("lEX_PRE", "scripts.LAYER_tEX_PRE_lEX_PRE", {0: "PRE_KFP2", 1: "PRE_RANGO"}))
+    hand_on = [("get", "x.v.ac"), ("aload", 0), ("int", 5), ("call", HAND_ON)]
+    builder = "java/lang/StringBuffer"
+    classes = {
+        "b/a.class": _assembled({"g()V": scene}, "b/a"),
+        "scripts/LAYER_tMM_lMM.class": _assembled({"e()V": _lit(*_if_slot(0, [  # (Play: an event, no number set)
+            ("get", "x.v.ac"), ("aload", 0), ("int", 5), ("str", "PlayBonus"), ("call", SEND)], "on"), *hand_on), "j()V": [
+            ("get", "x.v.V"), ("call", LIT), ("istore", 1), *_if_slot(1, _opens("nEX"), "end")]}, "scripts/LAYER_tMM_lMM"),
+        "scripts/LAYER_tEX_lEX.class": _assembled({"e()V": _lit(
+            ("iload", 1), ("int", 0), ("if_icmpne", "on"), ("str", "Bonus"), ("int", 100), ("static", REGISTER),
+            ("get", "x.v.ac"), ("aload", 0), ("int", 5), ("str", "PlayBonus"), ("call", SEND), ("goto", "end"),
+            ("label", "on"), *hand_on, ("label", "end")),
+            "j()V": [("get", "x.v.V"), ("call", LIT), ("istore", 1), *_if_slot(1, _opens("nEX_PRE"), "end")]},
+            "scripts/LAYER_tEX_lEX"),
+        "scripts/LAYER_tEX_PRE_lEX_PRE.class": _assembled({"e()V": _lit(*_plays_bonus(170))},
+                                                         "scripts/LAYER_tEX_PRE_lEX_PRE"),
+        "scripts/TIMELINE_tMM.class": _assembled({"a()V": []}, "scripts/TIMELINE_tMM"),
+        "scripts/TIMELINE_tEX.class": _assembled({"a()V": []}, "scripts/TIMELINE_tEX"),
+        "scripts/TIMELINE_tEX_PRE.class": _assembled({"a()V": []}, "scripts/TIMELINE_tEX_PRE"),
+        # (the event handler: PlayBonus plays "00" + Bonus)
+        "scripts/Jive_Listener.class": _assembled({"a(Ljava/lang/String;)V": [
+            ("aload", 1), ("str", "PlayBonus"), ("call", "java/lang/String.equals(Ljava/lang/Object;)Z"),
+            ("ifeq", "end"), ("new", builder), ("dup",), ("str", "00"),
+            ("special", builder + ".<init>(Ljava/lang/String;)V"), ("str", "Bonus"),
+            ("static", "x.d.b(Ljava/lang/String;)I"), ("call", builder + ".append(I)Ljava/lang/StringBuffer;"),
+            ("call", builder + ".toString()Ljava/lang/String;"), ("static", "x.a.a(Ljava/lang/String;)V"),
+            ("label", "end")]}, "scripts/Jive_Listener"),
+    }
+    with zipfile.ZipFile(tmp_path / "BDMV" / "JAR" / "00000.jar", "w") as z:
+        for entry, data in classes.items():
+            z.writestr(entry, data)
+
+    def read(picture):
+        grey = picture.convert("L").getpixel((picture.width // 2, picture.height // 2))
+        return colour.get(grey, "")
+    return str(tmp_path), read
+
+
+def test_a_layered_bd_jive_menu_is_read_from_its_layers_scripts(tmp_path):
+    """Megamind (2026-12-29): BD-Jive with no playlist database -- its buttons are a layer's graphic slots, one
+    script per layer acting on the lit one. Each slot's action from its layer's code, walked for that slot only
+    (bdjpaths): a nested page opened (Extras, Previews: by the after-press method the press hands on to), a playlist
+    played by the event sent after a number register was set, "00" + it as the event handler builds it (The Button
+    of Doom 100, Previews 170 + the slot; the same event with no number set plays nothing named). Each title named by its slot's picture (cut off its sheet by the index
+    beside it, the unlit state, read) with its way there; without reading, by the picture's name. Before: no reader
+    fitted, Megamind's 62-second Mega Rap and 97-second deleted scene junk."""
+    from disc_detective import bdjivelayers
+    root, read = _layers_disc(tmp_path)
+    entries, texts = bdjivelayers.layers_film(root, read=read)
+    by = {e["playlist"]: e for e in entries}
+    assert set(by) == {"00100.mpls", "00170.mpls", "00171.mpls"}
+    assert texts == {"00100.mpls": "Megamind: The Button of Doom", "00170.mpls": "Kung Fu Panda 2",
+                     "00171.mpls": "Rango"}
+    assert by["00100.mpls"]["trail"] == ["EXTRAS"] and by["00171.mpls"]["trail"] == ["EXTRAS", "Previews"]
+    plain, plain_texts = bdjivelayers.layers_film(root)
+    assert {e["playlist"]: e["name"] for e in plain} == {
+        "00100.mpls": "EX_DOOM", "00170.mpls": "PRE_KFP2", "00171.mpls": "PRE_RANGO"} and not plain_texts
+    assert bdmenus.files_read(root) == (3, bdjivelayers.READER)
+    from disc_detective import bdjclass
+    jar = os.path.join(root, "BDMV", "JAR", "00000.jar")
+    codes = bdjivelayers._jar_codes(jar)
+    tree = bdjivelayers.layers_tree(root, bdjivelayers.scene(bdjclass.jar_methods(jar, calls=True)),
+                                    lambda cls: codes.get(cls, {}), lambda event: [])
+    assert tree["root"] == "tMM"
+
+
+def test_a_bd_jive_scene_without_layer_slots_isnt_read_as_layers(tmp_path, caplog):
+    """Shrek Forever After's BD-Jive scene (2026-12-28) lists buttons, not layer slots: not this reader's, said why
+    (its own reader, bdjive, names its titles); a disc with no .jar the same."""
+    import logging
+    from disc_detective import bdjivelayers
+    root, _read = _jive_disc(tmp_path / "shrek")
+    with caplog.at_level(logging.DEBUG, logger="disc_detective"):
+        assert bdjivelayers.layers_film(root) == ([], {})
+        assert bdjivelayers.layers_film(str(tmp_path / "none")) == ([], {})
+    assert any("no scene class building layers with slots" in r.getMessage() for r in caplog.records)
+
 def test_a_film_and_the_menus_own_alone_are_kept():
     """The Dark Knight 4K's onQ table (2026-12-28) names its film and the menu's own -- logos, warnings, cards, menu
     loops -- and no extras (the disc has none). model_entries dropped everything with no title beside the film, so its

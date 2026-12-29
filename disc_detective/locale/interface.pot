@@ -10,7 +10,7 @@ msgstr ""
 "Project-Id-Version: Disc Detective 0.6.dev0\n"
 "Report-Msgid-Bugs-To: https://github.com/b-town-bit/disc-detective/issues"
 "\n"
-"POT-Creation-Date: 2026-12-21 13:19-0600\n"
+"POT-Creation-Date: 2026-12-29 12:07-0600\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -52,6 +52,19 @@ msgid ""
 "TheDiscDB names this title {theirs}, but the disc's menus say {ours}. The"
 " menus' name is used: TheDiscDB may need a correction."
 msgstr ""
+
+#: disc_detective/app.py
+#, python-brace-format
+msgid ""
+"TheDiscDB names {count} title otherwise than this disc's menus "
+"({titles}). The menus' names are used: worth a look, and maybe "
+"corrections for TheDiscDB."
+msgid_plural ""
+"TheDiscDB names {count} titles otherwise than this disc's menus "
+"({titles}). The menus' names are used: worth a look, and maybe "
+"corrections for TheDiscDB."
+msgstr[0] ""
+msgstr[1] ""
 
 #: disc_detective/app.py
 #, python-brace-format
@@ -1376,19 +1389,6 @@ msgstr ""
 #: disc_detective/app.py
 msgid " What Detect titles finds is saved once you confirm it."
 msgstr ""
-
-#: disc_detective/app.py
-#, python-brace-format
-msgid ""
-"TheDiscDB names {count} title otherwise than this disc's menus "
-"({titles}). The menus' names are used: worth a look, and maybe "
-"corrections for TheDiscDB."
-msgid_plural ""
-"TheDiscDB names {count} titles otherwise than this disc's menus "
-"({titles}). The menus' names are used: worth a look, and maybe "
-"corrections for TheDiscDB."
-msgstr[0] ""
-msgstr[1] ""
 
 #: disc_detective/app.py
 msgid "Collection name"

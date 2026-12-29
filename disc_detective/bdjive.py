@@ -8,7 +8,8 @@ database (Shrek Forever After, 2026-12-28). Found by structure, never by studio:
   names by button (a static array another class sets up: "DS_PlayAll", "DS_FairyTale"...) or one name;
 - the playlist database (the "Blu-print" authoring tool's project, serialized Java: jserial): each name's playlist
   number and type ("CAT_FEATURE", "CAT_DUB_CARD"...).
-Reads files only; never guesses a link the code doesn't state. Megamind's layout (no database) isn't this one."""
+Reads files only; never guesses a link the code doesn't state. Megamind's layout (no database, each layer's
+script acting on its lit slot) is bdjivelayers'."""
 import os
 import re
 import zipfile
